@@ -8,26 +8,32 @@ institutional counterparties.
 
 ## The demonstration
 
-`media/Cross-chain programmable compliance demonstration.mp4` (3:15) shows the toolkit on a payment that is cross-border,
-cross-currency and cross-chain: 1000 EURX, a euro token, from a French financial institution to one in Singapore, on two test
-networks connected by LayerZero.
+`media/Cross-chain programmable compliance demonstration.mp4` (3:49) shows the toolkit on a payment that is cross-border,
+cross-currency and cross-chain: a French financial institution sends 1000 EURX, a euro token, and an institution in Singapore
+receives Singapore dollar tokens, on two test networks connected by LayerZero. It opens on one question: how can a ledger trust
+the compliance checks of a payment that comes from another ledger? It answers in three parts: verifying the parties, applying
+compliance requirements, and exchanging trusted information.
 
 - Each institution performs its own checks. The data stays with the institution; only the proof is shared.
 - Before any value moves, each institution checks who is on the other side with a verifiable LEI credential (vLEI): which
   institution, who may act for it, and whether this wallet is theirs. The credentials are test credentials under a test root,
   not GLEIF's.
-- Just before the payment, a verifier checks each credential and its status and signs an attestation bound to this payment.
-  The ledger checks that signature, accepts it for one hour, and only once.
-- The paying institution signs the transaction and attaches a proof that the party is not on the demo sanctions list. The
-  chain does not screen any party: the institution screens, and the ledger checks the proof.
+- Just before the payment, a verification service that both ledgers recognise checks each credential and its status. It signs
+  one attestation per party, for this payment only. Each ledger checks that signature, and accepts the attestation once, if it
+  is less than one hour old.
+- The paying institution signs the transaction. For each party, it attaches a proof that the party is not on the demo sanctions
+  list. The chain does not screen any party: the institution screens, and the ledger checks the proof.
 - On each ledger the Policy Wrapper holds the token and one proof per check; its Policy Manager verifies each proof before the
-  token moves. The token is locked, and a LayerZero message carries its compliance passport to the other ledger; two
-  independent networks, LayerZero's DVNs, must both confirm the message. The wrapper on the arrival ledger checks the
-  passport's proofs against its own rules, verifies the payee, then delivers. Each ledger records the credential it relied upon.
+  token moves. The euro token is locked, and a LayerZero message carries the token's compliance passport to the other ledger;
+  two independent networks on LayerZero (DVNs) must both confirm the message. A matching euro token, backed by a prefunded
+  reserve, is then created on the Singapore ledger, swapped into Singapore dollar tokens on the best route, and the wrapper on
+  that ledger checks the passport's proofs against its own rules, verifies the payee, then delivers. Each ledger records the
+  credential it relied upon.
 - If the counterparty is on a sanctions list, no proof can be made and nothing moves. The same outcome applies to a party
   without a credential, a revoked credential, an agent beyond its mandate, someone else's attestation, or a replay.
-- Project SIMFONIA proposes interoperable trust lists of recognised issuers, and supervisory confirmation that firms may rely
-  on verified credentials. Credentials support each institution's compliance checks. They do not replace them.
+- To rely on credentials across borders, institutions need to know which issuers to trust. Project SIMFONIA proposes
+  interoperable trust lists of recognised issuers, and supervisory confirmation that firms may rely on verified credentials.
+  Credentials support each institution's compliance checks. They do not replace them.
 
 The film's figures come from the compliant pass of 2026-11-13, `examples/corridor-fx/live-result-2026-11-13-compliant.json`:
 1000 EURX delivered as 1433.03 SGDX through the USD pivot, at 1.4330 SGD per EUR. The lock (Sepolia block 12127496) and the

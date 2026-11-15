@@ -1,5 +1,11 @@
 # Changelog of the pack
 
+## Demonstration material (2026-11-15)
+
+- `media/Cross-chain programmable compliance demonstration.mp4` replaced (3:49): the same run of 2026-11-13, a clearer
+  opening for the session of 19 November; the README section follows the new film.
+- The pack version is unchanged (0.1.1): no contract, ABI or tracker changed.
+
 ## Demonstration material (2026-11-14)
 
 - `media/Cross-chain programmable compliance demonstration.mp4` (3:15), and a README section on what it shows.
