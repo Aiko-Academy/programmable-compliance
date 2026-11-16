@@ -1,5 +1,12 @@
 # Changelog of the pack
 
+## Demonstration material (2026-11-16)
+
+- `media/Cross-chain programmable compliance demonstration.mp4` replaced (3:49): the official LayerZero logo, from the
+  LayerZero brand kit, on the corridor chip, on the label "delivers the message" and on the end card, in place of the
+  symbol with the name set in the film's type. Nothing else in the film changed.
+- The pack version is unchanged (0.1.1): no contract, ABI or tracker changed.
+
 ## Demonstration material (2026-11-15)
 
 - `media/Cross-chain programmable compliance demonstration.mp4` replaced (3:49): the same run of 2026-11-13, a clearer
