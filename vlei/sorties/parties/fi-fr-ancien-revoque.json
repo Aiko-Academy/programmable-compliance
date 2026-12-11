@@ -1,0 +1,29 @@
+{
+  "party": "fi-fr-ancien-revoque",
+  "label": "Former holder at FI FR (Former Head of Operations), whose OOR is REVOKED: negative case of the demonstration",
+  "warning": "TEST data: test root (not GLEIF), fictional LEIs prefixed DEMO.",
+  "lei": "DEMO00FIFRPAYER00119",
+  "role": "OOR",
+  "roleTitle": "Head of Operations",
+  "credentialSaid": "ELNXiyrf9f0jZyXb02Rud5NsU61RBdXu_a-OI0OhSIXe",
+  "holderAid": "EN6N73uc_fxamLtdilHjsrfEzrK5OckO_5KK_-Nve70S",
+  "rootAid": "EE5Cp9A0qLhGiRnD8E1xwkudKZKMLzhyzwnHmp7Zgkpu",
+  "schemaSaid": "EBNaNu-M9P5cgrnfl2Fvymy4E_jvxxyjb70PRtiANlJy",
+  "issuedAt": "2026-12-11T12:54:06.647136+00:00",
+  "legalEntityAid": "EO8sYJyBQWwVtX3biP4RMZaPiAwMJNSRqC_ZAaTppLP_",
+  "verdictAtExport": false,
+  "verifiedAt": "2026-12-11T12:58:26Z",
+  "presentation": "vlei/sorties/presentations/oor-pers-fifr-ancien.cesr",
+  "verifierCall": "vlei/vlei-verifier presentation --cesr vlei/sorties/presentations/oor-pers-fifr-ancien.cesr --said ELNXiyrf9f0jZyXb02Rud5NsU61RBdXu_a-OI0OhSIXe --config vlei/sorties/config-verificateur.json",
+  "contract": {
+    "since": "repository root (paths relative to the caller's current folder)",
+    "input": "text CESR stream: the holder's KEL, then `kli vc export --full` of the credential (issuers' KELs, the registry's and the credential's TEL, chained credentials); --cesr - for standard input",
+    "output": "one JSON object on standard output: verdict, reasons[], lei, role, roleTitle, credentialSaid, holderAid, issuerChain[], telStatus, checkedAt (UTC), freshness",
+    "exitCodes": {
+      "0": "verdict true",
+      "1": "verdict false",
+      "2": "usage or internal error"
+    }
+  },
+  "bindingCall": "vlei/vlei-verifier binding verify --binding <binding.json> --cesr vlei/sorties/presentations/oor-pers-fifr-ancien.cesr --config vlei/sorties/config-verificateur.json --chain-id <chainId> --address <0x...>"
+}

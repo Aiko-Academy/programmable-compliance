@@ -4,7 +4,9 @@
 #   ./ecosystem.sh install        Python 3.12.14 venv, local libsodium, pinned sources
 #   ./ecosystem.sh up               3 KERI witnesses and schema server (idempotent, 127.0.0.1 only)
 #   ./ecosystem.sh issue          AIDs, OOBI, registries, credentials, exports (idempotent)
-#   ./ecosystem.sh issue --reset   complete reset then issuance
+#   ./ecosystem.sh issue --reset --reset-confirm <root AID|none>   complete reset then issuance
+#   ./ecosystem.sh reset --reset-confirm <root AID|none>   stops, deletes .etat and the generated outputs; the
+#                                 current root AID (read in .etat/registre.json), or none without a state, must be repeated
 #   ./ecosystem.sh revoke         revokes the demonstration OOR (pers-fifr-ancien) through its registry
 #   ./ecosystem.sh renew-mandate  reissues the agent's Transfer Mandate alone (30 days); root, AIDs, other credentials untouched
 #   ./ecosystem.sh export         CESR presentations and JSON records into sorties/
@@ -186,6 +188,20 @@ down() {
   done
 }
 
+# A reset deletes the keystores of the test root: it must name the root it deletes (the current root AID, or none
+# when there is no state), so a reset typed in the wrong tree never destroys a live root.
+reset_guard() {
+  local confirm="${1:-}" current=none
+  if [[ -e "$ETAT/registre.json" ]]; then
+    current="$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1]))["aids"]["racine"])' "$ETAT/registre.json")"
+  elif [[ -e "$ETAT" ]]; then
+    echo "reset refused: $ETAT exists without a registry; read it and remove it by hand" >&2; exit 2
+  fi
+  if [[ -z "$confirm" || "$confirm" != "$current" ]]; then
+    echo "reset refused: --reset-confirm must repeat the current root AID ($current)" >&2; exit 2
+  fi
+}
+
 do_reset() {
   dire "reset: stopping, deleting .etat (keystores, secrets, witnesses) and the generated outputs"
   down
@@ -198,6 +214,7 @@ prove_lei() {
   # Fictitious LEIs (DEMO prefix, ISO 17442 check digits): queries the public GLEIF API, 404 expected,
   # with a positive witness (a GLEIF LEI, 200 expected). Timestamped proof in sorties/.
   dire "proof of absence of the fictitious LEIs in GLEIF (api.gleif.org)"
+  mkdir -p "$ICI/sorties"  # a fresh tree has no sorties/ yet: the proof is the first file written there
   "$PY" "$ICI/tools/lei.py" prouver "$ICI/config/entities.json" "$ICI/sorties/preuve-lei-absents-gleif.json" >/dev/null
 }
 
@@ -216,8 +233,14 @@ case "$cmd" in
   install) do_install ;;
   up) up ;;
   down) down ;;
+  reset)
+    [[ "${1:-}" == "--reset-confirm" ]] || { echo "usage: ecosystem.sh reset --reset-confirm <root AID|none>" >&2; exit 2; }
+    reset_guard "${2:-}"; do_reset ;;
   issue)
-    if [[ "${1:-}" == "--reset" ]]; then do_reset; fi
+    if [[ "${1:-}" == "--reset" ]]; then
+      [[ "${2:-}" == "--reset-confirm" ]] || { echo "usage: ecosystem.sh issue --reset --reset-confirm <root AID|none>" >&2; exit 2; }
+      reset_guard "${3:-}"; do_reset
+    fi
     up
     prove_lei || dire "WARNING: GLEIF absence proof not renewed (network?), the previous one stays in sorties/"
     "$PY" "$ICI/tools/orchestrator.py" issue
@@ -236,5 +259,5 @@ case "$cmd" in
     ;;
   export) up; "$PY" "$ICI/tools/orchestrator.py" export ;;
   status) show_status ;;
-  *) sed -n '2,17p' "$0"; exit 2 ;;
+  *) sed -n '2,19p' "$0"; exit 2 ;;
 esac

@@ -1,0 +1,38 @@
+{
+  "party": "fi-fr-agent-mandate",
+  "label": "Agent of FI FR, holder of a Transfer Mandate issued by FI FR's OOR",
+  "warning": "TEST data: test root (not GLEIF), fictional LEIs prefixed DEMO.",
+  "lei": "DEMO00FIFRPAYER00119",
+  "role": "MANDAT",
+  "roleTitle": "Head of Payments",
+  "credentialSaid": "EPGJnurAGfBhzABhhRwojU-bUl5PR4SdgLVdo94d6P17",
+  "holderAid": "EGKPHT47_VaoO8GmCRrC5lcSMU9lsu3SVscVEpjBNkEB",
+  "rootAid": "EE5Cp9A0qLhGiRnD8E1xwkudKZKMLzhyzwnHmp7Zgkpu",
+  "schemaSaid": "EGRu3n2o-pRa03-WoWSs3L51vbIi77FAJMjaVhm37kfK",
+  "issuedAt": "2026-12-11T12:55:12.996092+00:00",
+  "legalEntityAid": "EO8sYJyBQWwVtX3biP4RMZaPiAwMJNSRqC_ZAaTppLP_",
+  "verdictAtExport": true,
+  "verifiedAt": "2026-12-11T12:58:27Z",
+  "presentation": "vlei/sorties/presentations/mandat-agent-fifr.cesr",
+  "verifierCall": "vlei/vlei-verifier mandate --cesr vlei/sorties/presentations/mandat-agent-fifr.cesr --said EPGJnurAGfBhzABhhRwojU-bUl5PR4SdgLVdo94d6P17 --config vlei/sorties/config-verificateur.json",
+  "contract": {
+    "since": "repository root (paths relative to the caller's current folder)",
+    "input": "text CESR stream: the holder's KEL, then `kli vc export --full` of the credential (issuers' KELs, the registry's and the credential's TEL, chained credentials); --cesr - for standard input",
+    "output": "one JSON object on standard output: verdict, reasons[], lei, role, roleTitle, credentialSaid, holderAid, issuerChain[], telStatus, checkedAt (UTC), freshness",
+    "exitCodes": {
+      "0": "verdict true",
+      "1": "verdict false",
+      "2": "usage or internal error"
+    }
+  },
+  "mandate": {
+    "agentAid": "EGKPHT47_VaoO8GmCRrC5lcSMU9lsu3SVscVEpjBNkEB",
+    "maxAmount": "250000.00",
+    "asset": "EURX",
+    "validUntil": "2027-01-10T12:55:12Z",
+    "purpose": "Cross-chain transfer EURX to SGDX, Programmable Compliance demo corridor",
+    "issuerAid": "EGlrz5h26JxTcALOAMaCvimWmOh3Mh7zWylYXUjq16lG",
+    "oorSaid": "EJnJr1rPfAc6Hd-32H6hJysPvTn4obb1sU4KHnaWqrgo"
+  },
+  "intentCall": "vlei/vlei-verifier intent --cesr vlei/sorties/presentations/mandat-agent-fifr.cesr --said EPGJnurAGfBhzABhhRwojU-bUl5PR4SdgLVdo94d6P17 --config vlei/sorties/config-verificateur.json --amount <decimal> --asset <asset> [--a <ISO 8601 UTC>]"
+}

@@ -1,0 +1,20 @@
+{
+  "_note": "PINNED root: AID of the TEST root of this ecosystem (stands in for GLEIF External, it is not GLEIF). In production it would be GLEIF External's published AID.",
+  "rootAid": "EE5Cp9A0qLhGiRnD8E1xwkudKZKMLzhyzwnHmp7Zgkpu",
+  "allowedSchemas": [
+    "EBfdlu8R27Fbx-ehrqwImnK-8Cm79sqbAQ4MmvEAYqao",
+    "ENPXp1vQzRF6JwIuS-mp2U8Uf1MoADoP_GqQ62VsDZWY",
+    "EKA57bKBKxr_kN7iN5i7lMUxpMG-s19dRcmov1iDxz-E",
+    "EBNaNu-M9P5cgrnfl2Fvymy4E_jvxxyjb70PRtiANlJy",
+    "EH6ekLjSr8V32WyFbGe1zXjTzFs9PkTYmupJ9H65O14g",
+    "EEy9PkikFcANV1l7EHukCeXqrzT1hNZjGlUk7wuMO5jw",
+    "EGRu3n2o-pRa03-WoWSs3L51vbIi77FAJMjaVhm37kfK"
+  ],
+  "mandateSchema": "EGRu3n2o-pRa03-WoWSs3L51vbIi77FAJMjaVhm37kfK",
+  "witnesses": {
+    "BPZ-qNUjtdgtsrBpjCUvPvfeDlOZwCo_gUhNI7RFOXcQ": "http://127.0.0.1:5642",
+    "BLXsQl7uEoUW-vS05qutVfHPG6g4qFOBNWTfc0Yg9lTe": "http://127.0.0.1:5643",
+    "BBEZIFBUFFDsS5M_wT6F03Wt1njqMU8nnBe2KdIJQlUJ": "http://127.0.0.1:5644"
+  },
+  "freshness": "required"
+}

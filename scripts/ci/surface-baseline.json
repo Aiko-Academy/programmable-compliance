@@ -1,12 +1,1 @@
-[
-  {
-    "path": "vlei/config/entities.json",
-    "rule": "brand",
-    "count": 1
-  },
-  {
-    "path": "vlei/tests/test_lei.py",
-    "rule": "brand",
-    "count": 1
-  }
-]
+[]

@@ -23,5 +23,5 @@ def test_proof_of_absence_gleif():
     assert p["verdict"] is True
     assert p["positiveControl"]["httpStatus"] == 200
     assert {x["lei"] for x in p["fictionalLeis"]} == {
-        "DEMO00QVITESTGL1PC75", "DEMO00FIFRPAYER00119", "DEMO00FISG1BENEF0172"}
+        "DEMO00QVITESTPC00183", "DEMO00FIFRPAYER00119", "DEMO00FISG1BENEF0172"}
     assert all(x["httpStatus"] == 404 for x in p["fictionalLeis"])

@@ -1,0 +1,29 @@
+{
+  "party": "fi-fr-payeur",
+  "label": "FI FR (payer's bank), holder of the Head of Payments OOR",
+  "warning": "TEST data: test root (not GLEIF), fictional LEIs prefixed DEMO.",
+  "lei": "DEMO00FIFRPAYER00119",
+  "role": "OOR",
+  "roleTitle": "Head of Payments",
+  "credentialSaid": "EJnJr1rPfAc6Hd-32H6hJysPvTn4obb1sU4KHnaWqrgo",
+  "holderAid": "EGlrz5h26JxTcALOAMaCvimWmOh3Mh7zWylYXUjq16lG",
+  "rootAid": "EE5Cp9A0qLhGiRnD8E1xwkudKZKMLzhyzwnHmp7Zgkpu",
+  "schemaSaid": "EBNaNu-M9P5cgrnfl2Fvymy4E_jvxxyjb70PRtiANlJy",
+  "issuedAt": "2026-12-11T12:53:14.852943+00:00",
+  "legalEntityAid": "EO8sYJyBQWwVtX3biP4RMZaPiAwMJNSRqC_ZAaTppLP_",
+  "verdictAtExport": true,
+  "verifiedAt": "2026-12-11T12:58:23Z",
+  "presentation": "vlei/sorties/presentations/oor-pers-fifr.cesr",
+  "verifierCall": "vlei/vlei-verifier presentation --cesr vlei/sorties/presentations/oor-pers-fifr.cesr --said EJnJr1rPfAc6Hd-32H6hJysPvTn4obb1sU4KHnaWqrgo --config vlei/sorties/config-verificateur.json",
+  "contract": {
+    "since": "repository root (paths relative to the caller's current folder)",
+    "input": "text CESR stream: the holder's KEL, then `kli vc export --full` of the credential (issuers' KELs, the registry's and the credential's TEL, chained credentials); --cesr - for standard input",
+    "output": "one JSON object on standard output: verdict, reasons[], lei, role, roleTitle, credentialSaid, holderAid, issuerChain[], telStatus, checkedAt (UTC), freshness",
+    "exitCodes": {
+      "0": "verdict true",
+      "1": "verdict false",
+      "2": "usage or internal error"
+    }
+  },
+  "bindingCall": "vlei/vlei-verifier binding verify --binding <binding.json> --cesr vlei/sorties/presentations/oor-pers-fifr.cesr --config vlei/sorties/config-verificateur.json --chain-id <chainId> --address <0x...>"
+}

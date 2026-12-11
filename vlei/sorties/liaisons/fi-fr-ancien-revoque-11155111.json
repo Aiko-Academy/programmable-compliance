@@ -1,0 +1,30 @@
+{
+  "statement": {
+    "type": "vlei-wallet-binding",
+    "chainId": 11155111,
+    "address": "0x7C0984484391D6cD7bFc68d12D1fD3c48f1BbB38",
+    "holderAid": "EN6N73uc_fxamLtdilHjsrfEzrK5OckO_5KK_-Nve70S",
+    "credentialSaid": "ELNXiyrf9f0jZyXb02Rud5NsU61RBdXu_a-OI0OhSIXe",
+    "nonce": "211087b49cd4db11afd7ebdc3b48113e",
+    "validUntil": 1799585889
+  },
+  "canonical": "{\"address\":\"0x7C0984484391D6cD7bFc68d12D1fD3c48f1BbB38\",\"chainId\":11155111,\"credentialSaid\":\"ELNXiyrf9f0jZyXb02Rud5NsU61RBdXu_a-OI0OhSIXe\",\"holderAid\":\"EN6N73uc_fxamLtdilHjsrfEzrK5OckO_5KK_-Nve70S\",\"nonce\":\"211087b49cd4db11afd7ebdc3b48113e\",\"type\":\"vlei-wallet-binding\",\"validUntil\":1799585889}",
+  "signatures": [
+    "AABZIGfRpdPSjQQjyUxNLPhJZ2cQqSvpG5ixDvU_WuLM_pCsxBgcqqYGlADcAwwTlBK0U04buqSa56LZvcqmtekL"
+  ],
+  "signer": {
+    "aid": "EN6N73uc_fxamLtdilHjsrfEzrK5OckO_5KK_-Nve70S",
+    "sn": 0,
+    "event": "EN6N73uc_fxamLtdilHjsrfEzrK5OckO_5KK_-Nve70S",
+    "keys": [
+      "DCxCVfITNbrVRvz75N4B4uJkaZ545wzjGCE_QZY-VB20"
+    ]
+  },
+  "algorithm": "KERI Ed25519, CESR indexed signature over the canonical form (sorted keys, no spaces)",
+  "signedAt": "2026-12-11T12:58:10Z",
+  "evm": {
+    "address": "0x7C0984484391D6cD7bFc68d12D1fD3c48f1BbB38",
+    "signature": "0x1a3cc64a19a248fd38b681f46208b1d288f063dff2b6d8b41b1907f209d2c4796abbdd9739d3e3a1fe7f5089d09a502b53e839229d85bc01280eed7bd56ed3e51c",
+    "schema": "EIP-191 over the canonical form"
+  }
+}

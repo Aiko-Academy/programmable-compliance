@@ -1,0 +1,38 @@
+{
+  "api": "https://api.gleif.org/api/v1/lei-records/",
+  "verdict": true,
+  "fictionalLeis": [
+    {
+      "lei": "DEMO00FIFRPAYER00119",
+      "url": "https://api.gleif.org/api/v1/lei-records/DEMO00FIFRPAYER00119",
+      "httpStatus": 404,
+      "checkedAt": "2026-12-11T12:56:45Z",
+      "absentFromGleif": true,
+      "iso17442CheckDigitsValid": true
+    },
+    {
+      "lei": "DEMO00FISG1BENEF0172",
+      "url": "https://api.gleif.org/api/v1/lei-records/DEMO00FISG1BENEF0172",
+      "httpStatus": 404,
+      "checkedAt": "2026-12-11T12:56:45Z",
+      "absentFromGleif": true,
+      "iso17442CheckDigitsValid": true
+    },
+    {
+      "lei": "DEMO00QVITESTPC00183",
+      "url": "https://api.gleif.org/api/v1/lei-records/DEMO00QVITESTPC00183",
+      "httpStatus": 404,
+      "checkedAt": "2026-12-11T12:56:46Z",
+      "absentFromGleif": true,
+      "iso17442CheckDigitsValid": true
+    }
+  ],
+  "positiveControl": {
+    "lei": "506700GE1G29325QX363",
+    "role": "positive control (GLEIF public LEI)",
+    "url": "https://api.gleif.org/api/v1/lei-records/506700GE1G29325QX363",
+    "httpStatus": 200,
+    "checkedAt": "2026-12-11T12:56:46Z",
+    "expected": 200
+  }
+}

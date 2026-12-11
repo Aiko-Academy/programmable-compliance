@@ -484,6 +484,10 @@ PARTIES = {
                             "label": "FI SG1 (beneficiary's bank), holder of the Head of Treasury OOR"},
     "fi-fr-agent-mandate": {"credential": "mandat-agent-fifr", "entite": "le-fifr",
                             "label": "Agent of FI FR, holder of a Transfer Mandate issued by FI FR's OOR"},
+    # the negative case of the refusal-vlei pass: its OOR is revoked after its binding is signed (ecosystem.sh revoke)
+    "fi-fr-ancien-revoque": {"credential": "oor-pers-fifr-ancien", "entite": "le-fifr",
+                             "label": "Former holder at FI FR (Former Head of Operations), whose OOR is REVOKED: "
+                                      "negative case of the demonstration"},
 }
 
 
