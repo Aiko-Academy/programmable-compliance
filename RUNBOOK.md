@@ -339,21 +339,25 @@ were compiled from an earlier version. The procedure it follows is:
 4. read the on-chain code with `eth_getCode` at the address, and strip its CBOR metadata the same way;
 5. compare. Equal, outside metadata and immutables, means the deployed contract is this source.
 
-The script is `scripts/verifier-bytecode.mjs`; the five LayerZero corridor contracts have no source in this
-repository and are checked by their ABI fingerprint only.
+The script is `scripts/verifier-bytecode.mjs`. For the cross-chain corridor on Sepolia and Arbitrum Sepolia,
+`node scripts/check-bytecode-corridor.mjs` does the same from the sources in `test-layerzero/` (after
+`node scripts/fetch-corridor-deps.mjs`), for every contract `deployments/corridor-reference.json` names: the
+contracts in service that the current generation keeps (`reused`), the contracts of the current generation
+(`target`), and controls that must differ (the previous generation's wrappers, adapters, return receiver and
+composer, built from an earlier version of these sources), which prove the check can say no.
 
 ## 4. Provenance
 
 `MANIFEST.json` lists the sha256 fingerprint of every file. The ABIs of the contracts in `contracts/` are
 re-exported by `node scripts/export-abi.mjs` and match it; the interfaces are source files. The LayerZero testnet
-legs were deployed later, as on-chain demonstration data: their trackers carry the `data` licence, are read from
-the chain, and make no reproducibility claim. The manifest names no private path, repository or commit.
+legs are on-chain demonstration data: their trackers carry the `data` licence and are read from the chain; their
+contracts are compared with the sources in `test-layerzero/` by `scripts/check-bytecode-corridor.mjs` (section 3). The manifest names no private path, repository or commit.
 
 ## 5. What is not in this surface
 
 - the LayerZero plumbing (endpoints, libraries) under its own source-available commercial licence: it
   is consumed through the permissive messaging layer and credited by reference, never embedded here;
-- the session attestation seal used in the demonstration (a secp256k1 test key): it is kept out of the
-  surface; in production the attestation is validated against the P-256 `InstitutionSignatureVerifier`
+- an institution key for the session attestation seal: the demonstration's seal (`test-layerzero/TestSeal.sol`,
+  deployed on the two test networks) uses a secp256k1 test key declared in the tests, never an institution's; in production the attestation is validated against the P-256 `InstitutionSignatureVerifier`
   (`abi/InstitutionSignatureVerifier.json`), see `references/layerzero.md`;
 - any private key, mnemonic or secret: none is ever part of this surface.

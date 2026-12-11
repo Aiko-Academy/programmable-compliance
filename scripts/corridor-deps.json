@@ -1,0 +1,34 @@
+{
+  "note": "Third-party code the corridor sources (test-layerzero/) build against. This repository carries none of it: scripts/fetch-corridor-deps.mjs fetches each pin into its ignored lib/ folder and proves it (an npm tarball by its sha256 and the digest of its unpacked tree: sha256 of the sorted lines \"F <path> <sha256 of the file>\", one per file, \"L <path>\" for a link; a git checkout by its commit, proved to be on the named upstream branch). The pins are the versions the deployed corridor contracts were built with: scripts/check-bytecode-corridor.mjs compares that build with the code on chain.",
+  "dependencies": [
+    {
+      "name": "@openzeppelin/contracts",
+      "version": "4.9.5",
+      "kind": "npm",
+      "url": "https://registry.npmjs.org/@openzeppelin/contracts/-/contracts-4.9.5.tgz",
+      "sha256": "9d9a851da46d1f8a0426e7b96ec75b795bb7e48f1e64e41f680038dae5e4d88c",
+      "tree": "b74df84806082320b842c94bf56607dbe3a561135fbcadaeb18368b5be948c57",
+      "licence": "MIT (package.json)",
+      "dest": "lib/oz4"
+    },
+    {
+      "name": "solidity-bytes-utils",
+      "version": "0.8.1",
+      "kind": "npm",
+      "url": "https://registry.npmjs.org/solidity-bytes-utils/-/solidity-bytes-utils-0.8.1.tgz",
+      "sha256": "53b913d15100dcf1121490dbbbeed373e76b3d75a368fb81990e277d90457e4e",
+      "tree": "c37337cc37edb2346af9c66a55a6b7a1596d95044ce8808415dfc06921c39390",
+      "licence": "MIT (package.json)",
+      "dest": "lib/solidity-bytes-utils"
+    },
+    {
+      "name": "LayerZero-v2",
+      "kind": "git",
+      "url": "https://github.com/LayerZero-Labs/LayerZero-v2.git",
+      "commit": "7da76840e41dc593d3c2007ce35b911b1d816b4b",
+      "ref": "main",
+      "licence": "per file, as published upstream (SPDX header of each file)",
+      "dest": "lib/layerzero-v2"
+    }
+  ]
+}

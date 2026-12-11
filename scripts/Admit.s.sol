@@ -18,7 +18,7 @@ import {ZkCheckRegistry} from "../contracts/verifiers/ZkCheckRegistry.sol";
  *
  *         Reads the foundation in `deployments/<chainId>.json`. Each function runs via `--sig`, for example:
  *           forge script scripts/Admit.s.sol --sig "admitParty(address,string,bytes32,bytes32,uint40)" \
- *             0xA1... 969500FX8K40ZDW4F377 0x<schemaSAID> 0x<credSAID> 1789000000 --rpc-url $RPC --broadcast
+ *             0xA1... DEMO00FIFRPAYER00119 0x<schemaSAID> 0x<credSAID> 1789000000 --rpc-url $RPC --broadcast
  */
 contract Admit is Script {
     function _core() internal view returns (string memory) {

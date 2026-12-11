@@ -14,8 +14,8 @@ contract IdentityTest {
     CredentialRegistry credReg;
 
     bytes32 KYB; // keccak256("common.kyb")
-    bytes20 constant LEI = bytes20("5493001KJTIIGC8Y1R12"); // valid: 20 alphanumeric (digits + A-Z)
-    bytes20 constant BAD_LEI = bytes20("5493001kjtiigc8y1r12"); // invalid: lowercase
+    bytes20 constant LEI = bytes20("DEMO00FIFRPAYER00119"); // valid: 20 alphanumeric (digits + A-Z)
+    bytes20 constant BAD_LEI = bytes20("demo00fifrpayer00119"); // invalid: lowercase
     address constant WALLET = address(0xA11CE);
 
     function setUp() public {

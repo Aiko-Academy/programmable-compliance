@@ -46,8 +46,8 @@ contract PipelineTest is Test {
     address internal constant BANK_A = address(0xA1);
     address internal constant BANK_B = address(0xB1);
     address internal constant STRANGER = address(0xC1);
-    bytes20 internal constant LEI_A = bytes20("969500FX8K40ZDW4F377");
-    bytes20 internal constant LEI_B = bytes20("IO66REGK3RCBAMA8HR66");
+    bytes20 internal constant LEI_A = bytes20("DEMO00FIFRPAYER00119");
+    bytes20 internal constant LEI_B = bytes20("DEMO00FISG1BENEF0172");
     bytes32 internal constant ORG = keccak256("node");
     uint256 internal constant NODE_KEY = 0x4c6f6e67206c697665207468652047726f746831362070726f6f6620656e6769;
     bytes16 internal constant UETR = bytes16(0x538a859d49a9960cbce077e6d61df36f);

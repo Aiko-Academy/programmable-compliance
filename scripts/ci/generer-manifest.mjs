@@ -41,7 +41,7 @@ for (const f of lister('deployments')) {
 const manifest = {
   source: 'Aiko Academy, Programmable Compliance toolkit',
   ecrit_le: ECRIT_LE,
-  note: 'Redistributable exposure surface. Contract ABIs are re-exportable from the published sources and matched by fingerprint; the five cross-chain corridor ABIs without source here are checked against the on-chain bytecode; trackers are read from the chain; AGPL-3.0, GPL-3.0 or MIT licences only; no BUSL, LZBL or UNLICENSED artefact; no tool trace. ABIs are verified against the deployed bytecode by the RUNBOOK (online step, RPC).',
+  note: 'Redistributable exposure surface. Contract ABIs are re-exportable from the published sources and matched by fingerprint; the cross-chain corridor sources are in test-layerzero/, built against third-party code this repository does not carry (pins in scripts/corridor-deps.json, fetched by scripts/fetch-corridor-deps.mjs) and compared with the on-chain bytecode by scripts/check-bytecode-corridor.mjs; trackers are read from the chain; AGPL-3.0, GPL-3.0 or MIT licences only; no BUSL, LZBL or UNLICENSED artefact; no tool trace. ABIs are verified against the deployed bytecode by the RUNBOOK (online step, RPC).',
   licences_autorisees: ['AGPL-3.0', 'GPL-3.0', 'MIT', 'data'],
   fichiers,
 };

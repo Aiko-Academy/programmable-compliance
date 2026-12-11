@@ -110,12 +110,12 @@ Orchestrator (PvP), described by reference only: no ABI, interface or tracker fo
 | `contracts/mocks/` | demonstration tokens: `TokenisedMoneyMarketFund` (a tokenised money market fund with an issuer role and a fund manager role), `RepresentedStablecoin` | AGPL-3.0 |
 | `contracts/verifiers-zk/` | two example Groth16 verifiers generated from circuits under GPL | GPL-3.0, separate module |
 | `test/` | Foundry tests, including the whole pipeline with P-256 signatures produced in the test | AGPL-3.0 |
-| `abi/` | ABIs. Those of the contracts `scripts/export-abi.mjs` lists are re-exported by it and match `MANIFEST.json`; the ABIs of five cross-chain corridor contracts have no source here and are checked against the chain only (`RUNBOOK.md`) | data |
+| `abi/` | ABIs. Those of the contracts `scripts/export-abi.mjs` lists are re-exported by it and match `MANIFEST.json`; the cross-chain corridor contracts are built from `test-layerzero/` and compared with the chain (`RUNBOOK.md`) | data |
 | `deployments/` | on-chain trackers; addresses are read from the chain, never invented | data |
-| `scripts/` | the deploy scripts (`Deploy*.s.sol`, `ReplaceMarketGate.s.sol`, `Admit.s.sol`, `Control.s.sol`, `TrustSigners.s.sol`), `with-key.mjs` (signs with keys read by name, never on a command line), `export-abi.mjs`, `verifier-bytecode.mjs`, and the offline gates in `scripts/ci/` | AGPL-3.0 |
+| `scripts/` | the deploy scripts (`Deploy*.s.sol`, `ReplaceMarketGate.s.sol`, `Admit.s.sol`, `Control.s.sol`, `TrustSigners.s.sol`), `with-key.mjs` (signs with keys read by name, never on a command line), `export-abi.mjs`, `verifier-bytecode.mjs` and `check-bytecode-corridor.mjs` (deployed code against source), `fetch-corridor-deps.mjs` (the corridor's pinned third-party code), and the offline gates in `scripts/ci/` | AGPL-3.0 |
 | `sdk/` | TypeScript SDK `programmable-compliance-toolkit` | AGPL-3.0 |
 | `examples/` | `corridor-fx/` holds the operational runners of the cross-chain FX corridor (the live pass and its launcher, the reset, the pool calibration and recentering, the keepers of the sanctions root and of the vLEI bindings, the tracker updates) and its recorded results, all on public test networks | AGPL-3.0, results as data |
-| `test-layerzero/deployments-leg/` | the corridor trackers, read by the runners; the corridor sources follow with the next generation of its wrappers | data |
+| `test-layerzero/` | the cross-chain FX corridor: its contracts (wrappers, adapters, composer, return receiver, policies), deploy and wiring scripts and tests, built with `FOUNDRY_PROFILE=lz`; `deployments-leg/` holds the corridor trackers the runners read. The tests that need LayerZero's own test harness are not here | MIT, trackers as data |
 | `vlei/`, `zk/` | the vLEI verification tooling (test ecosystem) and the sanctions circuit, its prover and its demonstration ceremony (`zk/sanctions/ceremony-output/`) | AGPL-3.0 |
 | `scripts/demo/`, `scripts/wiring/` | read-only replays on the public test networks, and the complete LayerZero wiring of a corridor adapter with its read-back | AGPL-3.0 or MIT, per file |
 | `docs/` | SDK notes and test vectors | AGPL-3.0 |
@@ -130,6 +130,16 @@ reference (`references/`), never copied.
 
 Two submodules, pinned: `lib/openzeppelin-contracts` at v5.6.1 and `lib/forge-std` at v1.16.2.
 `git clone --recurse-submodules` fetches them; after a plain clone, run `git submodule update --init`.
+
+The cross-chain corridor (`test-layerzero/`) builds against third-party code this repository does not carry. Each
+pin is in `scripts/corridor-deps.json`: LayerZero-v2 at commit `7da76840e41dc593d3c2007ce35b911b1d816b4b`, the npm
+tarballs of `@openzeppelin/contracts` 4.9.5 and `solidity-bytes-utils` 0.8.1 by their sha256. Fetch and prove them,
+then build:
+
+```sh
+node scripts/fetch-corridor-deps.mjs       # into ignored lib/ folders; --check reads without fetching
+FOUNDRY_PROFILE=lz forge build && FOUNDRY_PROFILE=lz forge test
+```
 
 ## How to verify
 
@@ -153,9 +163,8 @@ reference deployment). Each ledger is distinct; interoperability moves no asset 
 The contracts, tests and scripts are under **AGPL-3.0** (`LICENSE`). The two Groth16 verifiers in
 `contracts/verifiers-zk/` are generated from circuits published under **GPL-3.0** and stay under it
 (`contracts/verifiers-zk/LICENSE`); the rest of the repository reaches them only through the `IZkVerifier`
-interface, so an integrator can install their own verifiers without taking that licence. The cross-chain FX corridor contracts (`ComplianceOFTAdapter`, `ArrivalComposerFX`, `PolicyWrapperOZ4`,
-`VleiAttestationPolicy`) are our own permissive code, under **MIT**. LayerZero is consumed through its permissive
-messaging layer. The per-file licence is
+interface, so an integrator can install their own verifiers without taking that licence. The cross-chain FX corridor sources in `test-layerzero/` are our own permissive code, under **MIT**.
+LayerZero is consumed through its permissive messaging layer, fetched at its pinned commit and never copied here. The per-file licence is
 recorded in `MANIFEST.json`. No file here is under a non-redistributable licence (BUSL-1.1, LZBL-1.2,
 UNLICENSED).
 

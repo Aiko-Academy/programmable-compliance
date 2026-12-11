@@ -1,0 +1,12 @@
+{
+  "note": "Demonstration LEIs used in this tree that the vLEI test ecosystem does not issue, each with GLEIF's answer when it was checked (404: no such LEI). Read by real-lei.mjs; the ecosystem's own LEIs are in vlei/sorties/preuve-lei-absents-gleif.json.",
+  "leis": [
+    {
+      "lei": "DEMO00FISG2XXXXXXX81",
+      "url": "https://api.gleif.org/api/v1/lei-records/DEMO00FISG2XXXXXXX81",
+      "httpStatus": 404,
+      "checkedAt": "2026-12-11T15:18Z",
+      "use": "a second Singapore financial institution in the counterparty-unexpected pass"
+    }
+  ]
+}

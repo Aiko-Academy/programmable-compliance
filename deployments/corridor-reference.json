@@ -1,0 +1,322 @@
+{
+  "note": "The corridor contracts on Sepolia (11155111) and Arbitrum Sepolia (421614) against the source in test-layerzero/, read by scripts/check-bytecode-corridor.mjs. reused: in service and kept by the current generation (the sanctions registries, verifier adapters and verifiers the wrapper policies read included), equal to the published source (measured 2026-12-11). target: the current generation, deployed from this source (an address is filled in from the chain after each deployment). control-differs: the previous generation's wrappers, adapters, return receiver and composer, built from an earlier version of these sources; they must differ, which proves the witness can say no.",
+  "entries": [
+    {
+      "kind": "reused",
+      "chain": 11155111,
+      "name": "EURX_TokenRep",
+      "address": "0x9731D7b334612e71cf79D3bD37b5e94499cBa818",
+      "artifact": "DeployLeg.s.sol:TokenRep"
+    },
+    {
+      "kind": "reused",
+      "chain": 11155111,
+      "name": "TestSeal",
+      "address": "0x8b924387CB4425B5Bf171AC3235EBfFB670B9Db0",
+      "artifact": "TestSeal.sol:TestSeal"
+    },
+    {
+      "kind": "reused",
+      "chain": 11155111,
+      "name": "AtelierIds",
+      "address": "0x279f48B33cAe3C886A795275AEbfb270CEf7320c",
+      "artifact": "AtelierPolicies.sol:AtelierIds"
+    },
+    {
+      "kind": "reused",
+      "chain": 11155111,
+      "name": "AtelierCreds",
+      "address": "0xF6D517Bf9FeaddCA12D2eE3cE77619938C184688",
+      "artifact": "AtelierPolicies.sol:AtelierCreds"
+    },
+    {
+      "kind": "reused",
+      "chain": 11155111,
+      "name": "AtelierPolicyManager",
+      "address": "0x9b4Abe496A3F387d2D7723915844C9bEF96C7a26",
+      "artifact": "AtelierPolicies.sol:AtelierPolicyManager"
+    },
+    {
+      "kind": "reused",
+      "chain": 11155111,
+      "name": "AtelierRequiredChecksPolicy",
+      "address": "0x650139Ae7041EB5f1ecaE9FfeA9fEDab6f4cCaeC",
+      "artifact": "AtelierPolicies.sol:AtelierRequiredChecksPolicy"
+    },
+    {
+      "kind": "reused",
+      "chain": 11155111,
+      "name": "AtelierEnvelopeBindingPolicy",
+      "address": "0xB00C6179b72B5D47FaB2B0839d16c122F08E3627",
+      "artifact": "AtelierPolicies.sol:AtelierEnvelopeBindingPolicy"
+    },
+    {
+      "kind": "reused",
+      "chain": 11155111,
+      "name": "ERC20TransferExtractor",
+      "address": "0x7828990979591e8A0fCBf5EBc62270Ca6dbc5F1C",
+      "artifact": "ERC20TransferExtractor.sol:ERC20TransferExtractor"
+    },
+    {
+      "kind": "reused",
+      "chain": 11155111,
+      "name": "TestAttestationValidatorPolicy",
+      "address": "0x6fC68FcA0f9FcAe4fCd3D2C36b5D05323EeF85f4",
+      "artifact": "TestAttestationValidatorPolicy.sol:TestAttestationValidatorPolicy"
+    },
+    {
+      "kind": "reused",
+      "chain": 11155111,
+      "name": "AtelierZkSanctionsWrapperPolicy",
+      "address": "0xE01A715f3C9bF529f50d93561ec9Ac369fe53376",
+      "artifact": "AtelierZkSanctionsWrapperPolicy.sol:AtelierZkSanctionsWrapperPolicy",
+      "optimizer_runs": 200
+    },
+    {
+      "kind": "reused",
+      "chain": 421614,
+      "name": "EURX_reception_TokenRep",
+      "address": "0x939731bADd5c55070f563CD0a5293e835586C91F",
+      "artifact": "DeployLeg.s.sol:TokenRep"
+    },
+    {
+      "kind": "reused",
+      "chain": 421614,
+      "name": "SGDX_delivery_TokenRep",
+      "address": "0x48660bD73791264D1cED1b3451e313a85d58c15b",
+      "artifact": "DeployLeg.s.sol:TokenRep"
+    },
+    {
+      "kind": "reused",
+      "chain": 421614,
+      "name": "USDX_pivot_TokenRep",
+      "address": "0xb8d6E96387e099f91CD972d9fDEb16F804A45ac0",
+      "artifact": "DeployLeg.s.sol:TokenRep"
+    },
+    {
+      "kind": "reused",
+      "chain": 421614,
+      "name": "TestSeal",
+      "address": "0x50656CE806dC4cC840cF1f849063a02427526FB1",
+      "artifact": "TestSeal.sol:TestSeal"
+    },
+    {
+      "kind": "reused",
+      "chain": 421614,
+      "name": "AtelierIds",
+      "address": "0x8D244A136C84B1BDeeA15dAF5E05df8034AFb1eb",
+      "artifact": "AtelierPolicies.sol:AtelierIds"
+    },
+    {
+      "kind": "reused",
+      "chain": 421614,
+      "name": "AtelierCreds",
+      "address": "0xa7AC0D11A3cefB1e1AA85622b39a517ACaC6E84b",
+      "artifact": "AtelierPolicies.sol:AtelierCreds"
+    },
+    {
+      "kind": "reused",
+      "chain": 421614,
+      "name": "AtelierPolicyManager",
+      "address": "0x21AD6DC26A2F727A7b329cEB1279Ffe64e2AC269",
+      "artifact": "AtelierPolicies.sol:AtelierPolicyManager"
+    },
+    {
+      "kind": "reused",
+      "chain": 421614,
+      "name": "AtelierRequiredChecksPolicy",
+      "address": "0x125EbDCF73B39a8fb28DC49024d34083FC9eC9f3",
+      "artifact": "AtelierPolicies.sol:AtelierRequiredChecksPolicy"
+    },
+    {
+      "kind": "reused",
+      "chain": 421614,
+      "name": "AtelierEnvelopeBindingPolicy",
+      "address": "0x481f3a553F5481553A6a8dA1D5708A4c91f9aD78",
+      "artifact": "AtelierPolicies.sol:AtelierEnvelopeBindingPolicy"
+    },
+    {
+      "kind": "reused",
+      "chain": 421614,
+      "name": "ERC20TransferExtractor",
+      "address": "0x164d1B0bB4a878827b2Df525e0192EE01a5F2ad3",
+      "artifact": "ERC20TransferExtractor.sol:ERC20TransferExtractor"
+    },
+    {
+      "kind": "reused",
+      "chain": 421614,
+      "name": "TestAttestationValidatorPolicy",
+      "address": "0x73f7587bed5c0988dBA9513e61CACa2016edD98e",
+      "artifact": "TestAttestationValidatorPolicy.sol:TestAttestationValidatorPolicy"
+    },
+    {
+      "kind": "reused",
+      "chain": 421614,
+      "name": "AtelierZkSanctionsWrapperPolicy",
+      "address": "0xF06E68B2ba0596b6b5aceaf14A73e2df46D51057",
+      "artifact": "AtelierZkSanctionsWrapperPolicy.sol:AtelierZkSanctionsWrapperPolicy",
+      "optimizer_runs": 200
+    },
+    {
+      "kind": "reused",
+      "chain": 11155111,
+      "name": "SanctionsRootRegistry",
+      "address": "0xf3E3218B2E7d17d84F02537C80F57578253CbfBC",
+      "artifact": "SanctionsRootRegistry.sol:SanctionsRootRegistry"
+    },
+    {
+      "kind": "reused",
+      "chain": 11155111,
+      "name": "GnarkSanctionsAdapter",
+      "address": "0xc96236393530cDF4F54F20C6BB02160Bec3Fa1ee",
+      "artifact": "GnarkSanctionsAdapter.sol:GnarkSanctionsAdapter"
+    },
+    {
+      "kind": "reused",
+      "chain": 11155111,
+      "name": "SanctionsNonMembershipVerifier",
+      "address": "0x6952Fcd2A6421aF320167433BccA4D8299ff36ED",
+      "artifact": "SanctionsNonMembershipVerifier.sol:SanctionsNonMembershipVerifier"
+    },
+    {
+      "kind": "reused",
+      "chain": 421614,
+      "name": "SanctionsRootRegistry",
+      "address": "0x68A4a9172e4858BA8cF2fb714EcEB7CEf1528C44",
+      "artifact": "SanctionsRootRegistry.sol:SanctionsRootRegistry"
+    },
+    {
+      "kind": "reused",
+      "chain": 421614,
+      "name": "GnarkSanctionsAdapter",
+      "address": "0x7918B97EbDdA55b65Bfb0224BBc65a0Fab8f1519",
+      "artifact": "GnarkSanctionsAdapter.sol:GnarkSanctionsAdapter"
+    },
+    {
+      "kind": "reused",
+      "chain": 421614,
+      "name": "SanctionsNonMembershipVerifier",
+      "address": "0xe91254644e46E81b70eDebf7e3472fBA4bC16FEC",
+      "artifact": "SanctionsNonMembershipVerifier.sol:SanctionsNonMembershipVerifier"
+    },
+    {
+      "kind": "target",
+      "chain": 11155111,
+      "name": "wEURX_PolicyWrapper",
+      "address": null,
+      "artifact": "PolicyWrapperOZ4.sol:PolicyWrapperOZ4"
+    },
+    {
+      "kind": "target",
+      "chain": 11155111,
+      "name": "SRC_ADAPTER_FX",
+      "address": null,
+      "artifact": "ComplianceOFTAdapter.sol:ComplianceOFTAdapter"
+    },
+    {
+      "kind": "target",
+      "chain": 11155111,
+      "name": "RETURN_RECEIVER",
+      "address": null,
+      "artifact": "ReturnReceiver.sol:ReturnReceiver"
+    },
+    {
+      "kind": "target",
+      "chain": 11155111,
+      "name": "BeneficiaryMirrorGate",
+      "address": null,
+      "artifact": "BeneficiaryMirrorGate.sol:BeneficiaryMirrorGate"
+    },
+    {
+      "kind": "target",
+      "chain": 11155111,
+      "name": "VleiAttestationPolicy",
+      "address": null,
+      "artifact": "VleiAttestationPolicy.sol:VleiAttestationPolicy"
+    },
+    {
+      "kind": "target",
+      "chain": 421614,
+      "name": "wEURX_reception_PolicyWrapper",
+      "address": null,
+      "artifact": "PolicyWrapperOZ4.sol:PolicyWrapperOZ4"
+    },
+    {
+      "kind": "target",
+      "chain": 421614,
+      "name": "wSGDX_delivery_PolicyWrapper",
+      "address": null,
+      "artifact": "PolicyWrapperOZ4.sol:PolicyWrapperOZ4"
+    },
+    {
+      "kind": "target",
+      "chain": 421614,
+      "name": "RECV_ADAPTER_EUR",
+      "address": null,
+      "artifact": "ComplianceOFTAdapter.sol:ComplianceOFTAdapter"
+    },
+    {
+      "kind": "target",
+      "chain": 421614,
+      "name": "COMPOSER_ARBITRUM_FX",
+      "address": null,
+      "artifact": "ArrivalComposerFX.sol:ArrivalComposerFX"
+    },
+    {
+      "kind": "target",
+      "chain": 421614,
+      "name": "VleiAttestationPolicy",
+      "address": null,
+      "artifact": "VleiAttestationPolicy.sol:VleiAttestationPolicy"
+    },
+    {
+      "kind": "control-differs",
+      "chain": 11155111,
+      "name": "wEURX_PolicyWrapper (previous generation)",
+      "address": "0x738DE4A03a18891e07Ff001323cA4d150d4B2C84",
+      "artifact": "PolicyWrapperOZ4.sol:PolicyWrapperOZ4"
+    },
+    {
+      "kind": "control-differs",
+      "chain": 421614,
+      "name": "wEURX_reception_PolicyWrapper (previous generation)",
+      "address": "0x85711D76479fcB145Fa98de4322CA361b129BAe0",
+      "artifact": "PolicyWrapperOZ4.sol:PolicyWrapperOZ4"
+    },
+    {
+      "kind": "control-differs",
+      "chain": 421614,
+      "name": "wSGDX_delivery_PolicyWrapper (previous generation)",
+      "address": "0xd8b0f8795141a0B2736BeF452726A39d55638f40",
+      "artifact": "PolicyWrapperOZ4.sol:PolicyWrapperOZ4"
+    },
+    {
+      "kind": "control-differs",
+      "chain": 11155111,
+      "name": "SRC_ADAPTER_FX (previous generation)",
+      "address": "0x6ad8F75cfef4BA21499106acE487c3273902eD91",
+      "artifact": "ComplianceOFTAdapter.sol:ComplianceOFTAdapter"
+    },
+    {
+      "kind": "control-differs",
+      "chain": 421614,
+      "name": "RECV_ADAPTER_EUR (previous generation)",
+      "address": "0xbC2060BE78E637E16cD09a856dF2eE2534A59a80",
+      "artifact": "ComplianceOFTAdapter.sol:ComplianceOFTAdapter"
+    },
+    {
+      "kind": "control-differs",
+      "chain": 11155111,
+      "name": "RETURN_RECEIVER (previous generation)",
+      "address": "0xf17029e6129C3dAc1DE2663f3e8761ef45FE6Cc4",
+      "artifact": "ReturnReceiver.sol:ReturnReceiver"
+    },
+    {
+      "kind": "control-differs",
+      "chain": 421614,
+      "name": "COMPOSER_ARBITRUM_FX (previous generation)",
+      "address": "0x36145Dd3E3b8f5dFa4b4044B1d80Ee5c5b9f356a",
+      "artifact": "ArrivalComposerFX.sol:ArrivalComposerFX"
+    }
+  ]
+}

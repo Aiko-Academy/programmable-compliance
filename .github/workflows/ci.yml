@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
 
+# Read only: no job here writes to the repository or calls an API with the token.
+permissions:
+  contents: read
+
 jobs:
   contracts:
     runs-on: ubuntu-latest
@@ -43,3 +47,23 @@ jobs:
         env:
           SURFACE_BASELINE_REF: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha }}
         run: node scripts/ci/tous.mjs --rapide
+
+  # The cross-chain corridor (test-layerzero/): its third-party code is fetched at its pins and proved (sha256 for the
+  # npm tarballs, the commit for LayerZero-v2), then built and tested under its own profile.
+  corridor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          # no later step needs the token: it is not left in .git/config for the fetched code's build
+          persist-credentials: false
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: stable
+      - name: Fetch the pinned corridor dependencies
+        run: node scripts/fetch-corridor-deps.mjs
+      - name: Build and test the corridor
+        run: FOUNDRY_PROFILE=lz forge build && FOUNDRY_PROFILE=lz forge test
+      - name: Tests of the fetch script and the bytecode check
+        run: node --test scripts/fetch-corridor-deps.test.mjs scripts/check-bytecode-corridor.test.mjs

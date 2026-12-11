@@ -1,0 +1,203 @@
+#!/usr/bin/env node
+// SPDX-License-Identifier: AGPL-3.0
+// Fetch the third-party code the corridor sources (test-layerzero/) build against, each at its pin, into an ignored
+// lib/ folder. This repository carries none of that code: scripts/corridor-deps.json names each dependency, its
+// source and its pin (an npm tarball by sha256 and the digest of its unpacked tree, a git repository by commit, proved
+// to sit on a named upstream branch), and this script proves the pin before anything lands in lib/. A folder already at
+// its pin is kept; a folder at any other content, or one git tracks, is refused, never overwritten.
+//
+//   node scripts/fetch-corridor-deps.mjs            fetch what is missing, prove what is there
+//   node scripts/fetch-corridor-deps.mjs --check    read only: exit 1 when a dependency is missing or moved
+//   options: --pins <file> (default scripts/corridor-deps.json), --root <dir> (default the repository root)
+//
+// Then: FOUNDRY_PROFILE=lz forge build
+import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync, renameSync, readdirSync, lstatSync, mkdtempSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { join, dirname, resolve, relative, sep } from 'node:path';
+import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+
+const ROOT_DEFAULT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const MARKER = '.pin.json';
+
+function parseArgs(argv) {
+  const opts = { pins: null, root: ROOT_DEFAULT, check: false };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--check') opts.check = true;
+    else if (a === '--pins' && argv[i + 1]) opts.pins = argv[++i];
+    else if (a === '--root' && argv[i + 1]) opts.root = argv[++i];
+    else { console.error(`unknown argument: ${a}`); process.exit(2); }
+  }
+  opts.root = resolve(opts.root);
+  opts.pins = resolve(opts.pins ?? join(opts.root, 'scripts', 'corridor-deps.json'));
+  return opts;
+}
+
+const fail = (msg) => { const e = new Error(msg); e.refusal = true; throw e; };
+
+// A destination is one folder directly under lib/, named plainly: nothing else in the tree can be written.
+function checkDest(dep) {
+  const d = dep.dest;
+  if (typeof d !== 'string' || !/^lib\/[A-Za-z0-9][A-Za-z0-9._-]*$/.test(d) || d.split('/').includes('..')) {
+    fail(`${dep.name}: dest ${JSON.stringify(d)} must be one folder directly under lib/`);
+  }
+}
+
+function checkPin(dep) {
+  if (dep.kind === 'npm') {
+    if (!/^[0-9a-f]{64}$/.test(dep.sha256 ?? '')) fail(`${dep.name}: npm pin needs a sha256 of 64 hex characters`);
+    if (!/^[0-9a-f]{64}$/.test(dep.tree ?? '')) fail(`${dep.name}: npm pin needs the tree digest of its unpacked files (64 hex characters)`);
+  } else if (dep.kind === 'git') {
+    if (!/^[0-9a-f]{40}$/.test(dep.commit ?? '')) fail(`${dep.name}: git pin needs a full commit of 40 hex characters`);
+    if (dep.ref !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(dep.ref)) fail(`${dep.name}: ref ${JSON.stringify(dep.ref)} is not a plain branch name`);
+  } else fail(`${dep.name}: unknown kind ${JSON.stringify(dep.kind)}`);
+  if (!/^(https|file):\/\//.test(dep.url ?? '')) fail(`${dep.name}: url must be https:// or file://`);
+}
+
+const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
+
+// Digest of a folder's files (paths and contents, sorted), the marker excluded: what --check compares.
+function treeDigest(dir) {
+  const rows = [];
+  const walk = (d) => {
+    for (const name of readdirSync(d).sort()) {
+      const p = join(d, name);
+      const rel = relative(dir, p).split(sep).join('/');
+      if (rel === MARKER) continue;
+      const st = lstatSync(p);
+      if (st.isDirectory()) walk(p);
+      else if (st.isSymbolicLink()) rows.push(`L ${rel}`);
+      else rows.push(`F ${rel} ${sha256(readFileSync(p))}`);
+    }
+  };
+  walk(dir);
+  rows.sort();
+  return sha256(rows.join('\n'));
+}
+
+// git runs where it is told, never where the caller's environment points: the variables that name another repository,
+// work tree or index are dropped (a hook or an exported GIT_DIR would otherwise steer every command below).
+// The settings a parent passes down (git -c, GIT_CONFIG_COUNT and its keys) are dropped for the same reason: a url
+// rewrite there would send the fetch elsewhere.
+const GIT_LOCATION = /^GIT_(DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|COMMON_DIR|NAMESPACE|PREFIX|CEILING_DIRECTORIES|CONFIG_PARAMETERS|CONFIG_COUNT|CONFIG_KEY_\d+|CONFIG_VALUE_\d+)$/;
+const GIT_ENV = Object.fromEntries(Object.entries(process.env).filter(([k]) => !GIT_LOCATION.test(k)));
+
+function git(cwd, args) {
+  const r = spawnSync('git', args, { cwd, encoding: 'utf8', env: GIT_ENV });
+  return { ok: r.status === 0, out: (r.stdout ?? '').trim(), err: (r.stderr ?? '').trim() };
+}
+
+// A destination git tracks in the repository is third-party code someone committed: never vouched for.
+function tracked(root, dest) {
+  const r = git(root, ['ls-files', '--', dest]);
+  return r.ok && r.out !== '';
+}
+
+// What is at dest: 'missing', 'pinned', or a reason it is not the pin.
+function stateOf(root, dep) {
+  const dest = join(root, dep.dest);
+  if (tracked(root, dep.dest)) return { state: 'other', why: `${dep.dest} holds files tracked by git: third-party code is fetched, never committed` };
+  if (!existsSync(dest)) return { state: 'missing' };
+  if (dep.kind === 'npm') {
+    const m = join(dest, MARKER);
+    if (!existsSync(m)) return { state: 'other', why: `${dep.dest} exists without a pin marker` };
+    let marker;
+    try { marker = JSON.parse(readFileSync(m, 'utf8')); } catch { return { state: 'other', why: `${dep.dest} has an unreadable pin marker` }; }
+    if (marker.sha256 !== dep.sha256) return { state: 'other', why: `${dep.dest} was fetched from sha256 ${marker.sha256}, pin is ${dep.sha256}` };
+    // the unpacked files against the tree digest the pins file records, not against the marker the folder carries
+    const tree = treeDigest(dest);
+    if (tree !== dep.tree) return { state: 'other', why: `${dep.dest} tree ${tree} differs from the pinned tree ${dep.tree}` };
+    return { state: 'pinned' };
+  }
+  if (!existsSync(join(dest, '.git'))) return { state: 'other', why: `${dep.dest} exists and is not a git checkout` };
+  const head = git(dest, ['rev-parse', 'HEAD']);
+  if (!head.ok || head.out !== dep.commit) return { state: 'other', why: `${dep.dest} is at ${head.out || 'no commit'}, pin is ${dep.commit}` };
+  const dirty = git(dest, ['status', '--porcelain', '--ignored']);
+  if (!dirty.ok || dirty.out) return { state: 'other', why: `${dep.dest} has local changes` };
+  return { state: 'pinned' };
+}
+
+async function readUrl(url) {
+  if (url.startsWith('file://')) return readFileSync(fileURLToPath(url));
+  const r = await fetch(url, { redirect: 'follow' });
+  if (!r.ok) fail(`download refused: HTTP ${r.status} for ${url}`);
+  return Buffer.from(await r.arrayBuffer());
+}
+
+async function fetchNpm(dep, staging) {
+  const buf = await readUrl(dep.url);
+  const measured = sha256(buf);
+  if (measured !== dep.sha256) fail(`${dep.name}: sha256 mismatch: pin ${dep.sha256}, measured ${measured} (${dep.url})`);
+  const work = mkdtempSync(join(tmpdir(), 'corridor-deps-'));
+  try {
+    const tgz = join(work, 'pkg.tgz');
+    writeFileSync(tgz, buf);
+    mkdirSync(staging);
+    const t = spawnSync('tar', ['-xzf', tgz, '-C', staging, '--strip-components', '1'], { encoding: 'utf8' });
+    if (t.status !== 0) fail(`${dep.name}: tar failed: ${(t.stderr ?? '').trim()}`);
+  } finally { rmSync(work, { recursive: true, force: true }); }
+  const tree = treeDigest(staging);
+  if (tree !== dep.tree) fail(`${dep.name}: unpacked tree ${tree} differs from the pinned tree ${dep.tree}`);
+  writeFileSync(join(staging, MARKER), JSON.stringify({ name: dep.name, url: dep.url, sha256: dep.sha256, tree }, null, 2) + '\n');
+}
+
+function fetchGit(dep, staging) {
+  mkdirSync(staging);
+  const run = (args, what) => {
+    const r = git(staging, args);
+    if (!r.ok) fail(`${dep.name}: git ${what} failed: ${r.err.split('\n')[0]}`);
+    return r;
+  };
+  run(['init', '-q'], 'init');
+  run(['remote', 'add', 'origin', dep.url], 'remote add');
+  if (dep.ref) {
+    // the named upstream branch's history (commits and trees, blobs on demand), then the pin must be one of its commits:
+    // a commit reachable only from a fork or a stray ref is refused
+    run(['fetch', '-q', '--filter=blob:none', 'origin', `refs/heads/${dep.ref}`], `fetch ${dep.ref}`);
+    const up = run(['rev-parse', 'FETCH_HEAD'], 'rev-parse').out;
+    const anc = git(staging, ['merge-base', '--is-ancestor', dep.commit, up]);
+    if (!anc.ok) fail(`${dep.name}: commit ${dep.commit} is not on ${dep.ref} of ${dep.url}`);
+    run(['-c', 'advice.detachedHead=false', 'checkout', '-q', dep.commit], 'checkout');
+  } else {
+    run(['fetch', '-q', '--depth', '1', 'origin', dep.commit], 'fetch');
+    run(['-c', 'advice.detachedHead=false', 'checkout', '-q', 'FETCH_HEAD'], 'checkout');
+  }
+  const head = git(staging, ['rev-parse', 'HEAD']);
+  if (head.out !== dep.commit) fail(`${dep.name}: fetched ${head.out}, pin is ${dep.commit}`);
+}
+
+async function main() {
+  const opts = parseArgs(process.argv.slice(2));
+  const deps = JSON.parse(readFileSync(opts.pins, 'utf8')).dependencies;
+  if (!Array.isArray(deps) || deps.length === 0) fail(`no dependency in ${opts.pins}`);
+  for (const dep of deps) { checkDest(dep); checkPin(dep); }
+  let problems = 0;
+  for (const dep of deps) {
+    const pin = dep.kind === 'npm' ? `sha256 ${dep.sha256}` : `commit ${dep.commit}`;
+    const s = stateOf(opts.root, dep);
+    if (s.state === 'pinned') { console.log(`${dep.name}  ${dep.kind}  ${pin}  ${dep.dest}: already at its pin`); continue; }
+    if (opts.check) {
+      problems++;
+      console.error(s.state === 'missing' ? `${dep.name}: missing: ${dep.dest} (run node scripts/fetch-corridor-deps.mjs)` : `${dep.name}: ${s.why}`);
+      continue;
+    }
+    if (s.state === 'other') fail(`${dep.name}: ${s.why}; move it aside, it is never overwritten`);
+    const dest = join(opts.root, dep.dest);
+    mkdirSync(dirname(dest), { recursive: true });
+    const staging = join(dirname(dest), `.fetch-${dep.dest.split('/')[1]}-${process.pid}`);
+    rmSync(staging, { recursive: true, force: true });
+    try {
+      if (dep.kind === 'npm') await fetchNpm(dep, staging); else fetchGit(dep, staging);
+      renameSync(staging, dest);
+    } finally { rmSync(staging, { recursive: true, force: true }); }
+    console.log(`${dep.name}  ${dep.kind}  ${pin}  ${dep.dest}: fetched`);
+  }
+  if (problems) process.exit(1);
+}
+
+main().catch((e) => {
+  console.error(e.refusal ? e.message : `fetch-corridor-deps: ${e.message}`);
+  process.exit(1);
+});

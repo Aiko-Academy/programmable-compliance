@@ -5,3 +5,12 @@ broadcast/
 .env
 .env.*
 .DS_Store
+# The corridor's third-party dependencies (scripts/fetch-corridor-deps.mjs) and its build (FOUNDRY_PROFILE=lz)
+lib/oz4/
+lib/solidity-bytes-utils/
+lib/layerzero-v2/
+lib/.fetch-*/
+out-lz/
+cache-lz/
+out-lz-runs*/
+cache-lz-runs*/

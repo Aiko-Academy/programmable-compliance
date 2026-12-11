@@ -1,0 +1,278 @@
+// Witness of scripts/fetch-corridor-deps.mjs: the corridor sources (test-layerzero/) build against third-party code
+// this repository does not carry. The script fetches each pinned dependency into an ignored lib/ folder and proves
+// it is the pinned one: an npm tarball by its sha256, a git checkout by its commit. Fixtures here are local (a
+// tarball and a git repository made by the test), so the test needs no network.
+// Run: node --test scripts/fetch-corridor-deps.test.mjs
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync, execFileSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, realpathSync, readdirSync, lstatSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { join, dirname, relative, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const RACINE = join(dirname(fileURLToPath(import.meta.url)), '..');
+const SCRIPT = join(RACINE, 'scripts', 'fetch-corridor-deps.mjs');
+const PINS = join(RACINE, 'scripts', 'corridor-deps.json');
+
+const sha256 = (f) => createHash('sha256').update(readFileSync(f)).digest('hex');
+// The tree digest the pins record (documented in scripts/corridor-deps.json): sha256 of the sorted lines
+// "F <relative path> <sha256 of its content>" ("L <path>" for a link), joined by newlines, the marker excluded.
+function treeOf(dir) {
+  const rows = [];
+  const walk = (x) => {
+    for (const n of readdirSync(x).sort()) {
+      const p = join(x, n), rel = relative(dir, p).split(sep).join('/');
+      if (rel === '.pin.json') continue;
+      const st = lstatSync(p);
+      if (st.isDirectory()) walk(p); else if (st.isSymbolicLink()) rows.push(`L ${rel}`); else rows.push(`F ${rel} ${sha256(p)}`);
+    }
+  };
+  walk(dir);
+  rows.sort();
+  return createHash('sha256').update(rows.join('\n')).digest('hex');
+}
+const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } }).trim();
+
+// A fresh project folder, an npm-like tarball (package/...) and a git repository with one commit.
+function fixture() {
+  const d = realpathSync(mkdtempSync(join(tmpdir(), 'corridor-deps-')));
+  const proj = join(d, 'proj');
+  mkdirSync(proj);
+  const pkg = join(d, 'pkg', 'package', 'contracts');
+  mkdirSync(pkg, { recursive: true });
+  writeFileSync(join(pkg, 'Thing.sol'), '// SPDX-License-Identifier: MIT\npragma solidity ^0.8.0;\ncontract Thing {}\n');
+  const tgz = join(d, 'thing-1.0.0.tgz');
+  execFileSync('tar', ['-czf', tgz, '-C', join(d, 'pkg'), 'package']);
+  const repo = join(d, 'repo');
+  mkdirSync(join(repo, 'evm'), { recursive: true });
+  writeFileSync(join(repo, 'evm', 'Lib.sol'), '// SPDX-License-Identifier: MIT\npragma solidity ^0.8.0;\nlibrary Lib {}\n');
+  git(repo, 'init', '-q', '-b', 'main');
+  git(repo, 'add', 'evm/Lib.sol');
+  git(repo, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'one');
+  const commit = git(repo, 'rev-parse', 'HEAD');
+  // A second commit, so a pin on the first is not simply HEAD.
+  writeFileSync(join(repo, 'evm', 'Later.sol'), '// later\n');
+  git(repo, 'add', 'evm/Later.sol');
+  git(repo, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'two');
+  // a commit that exists in the repository but on no branch of main's history
+  git(repo, 'checkout', '-q', '-b', 'side', commit);
+  writeFileSync(join(repo, 'evm', 'Side.sol'), '// side\n');
+  git(repo, 'add', 'evm/Side.sol');
+  git(repo, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'side');
+  const sideCommit = git(repo, 'rev-parse', 'HEAD');
+  git(repo, 'checkout', '-q', 'main');
+  const pins = {
+    dependencies: [
+      { name: 'thing', kind: 'npm', url: pathToFileURL(tgz).href, sha256: sha256(tgz), tree: treeOf(join(d, 'pkg', 'package')), dest: 'lib/thing' },
+      { name: 'repo', kind: 'git', url: pathToFileURL(repo).href, commit, ref: 'main', dest: 'lib/repo' },
+    ],
+  };
+  const pinsFile = join(d, 'pins.json');
+  writeFileSync(pinsFile, JSON.stringify(pins, null, 2));
+  return { d, proj, tgz, repo, commit, sideCommit, pins, pinsFile, cleanup: () => rmSync(d, { recursive: true, force: true }) };
+}
+
+function lancer(args, env = {}) {
+  return spawnSync(process.execPath, [SCRIPT, ...args], { cwd: RACINE, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', ...env } });
+}
+
+test('fetches each pinned dependency into its lib/ folder and proves it is the pinned one', () => {
+  const f = fixture();
+  try {
+    const r = lancer(['--pins', f.pinsFile, '--root', f.proj]);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.ok(existsSync(join(f.proj, 'lib', 'thing', 'contracts', 'Thing.sol')), 'the tarball is unpacked without its package/ prefix');
+    assert.equal(git(join(f.proj, 'lib', 'repo'), 'rev-parse', 'HEAD'), f.commit, 'the checkout is the pinned commit, not the latest');
+    assert.ok(!existsSync(join(f.proj, 'lib', 'repo', 'evm', 'Later.sol')));
+    assert.match(r.stdout, new RegExp(`thing .*${f.pins.dependencies[0].sha256}`));
+    assert.match(r.stdout, new RegExp(`repo .*${f.commit}`));
+  } finally { f.cleanup(); }
+});
+
+test('a second run needs no source: a dependency already at its pin is kept', () => {
+  const f = fixture();
+  try {
+    assert.equal(lancer(['--pins', f.pinsFile, '--root', f.proj]).status, 0);
+    rmSync(f.tgz);
+    rmSync(f.repo, { recursive: true, force: true });
+    const r = lancer(['--pins', f.pinsFile, '--root', f.proj]);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /already at its pin/);
+  } finally { f.cleanup(); }
+});
+
+test('a tarball whose sha256 differs from the pin is refused and leaves nothing behind', () => {
+  const f = fixture();
+  try {
+    const bad = { dependencies: [{ ...f.pins.dependencies[0], sha256: '0'.repeat(64) }] };
+    writeFileSync(f.pinsFile, JSON.stringify(bad));
+    const r = lancer(['--pins', f.pinsFile, '--root', f.proj]);
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /sha256/);
+    assert.match(r.stderr, new RegExp(f.pins.dependencies[0].sha256), 'the refusal names the hash it measured');
+    assert.ok(!existsSync(join(f.proj, 'lib', 'thing')), 'no unpacked folder after a refusal');
+  } finally { f.cleanup(); }
+});
+
+test('a git pin that cannot be fetched is refused and leaves nothing behind', () => {
+  const f = fixture();
+  try {
+    const bad = { dependencies: [{ ...f.pins.dependencies[1], commit: 'f'.repeat(40) }] };
+    writeFileSync(f.pinsFile, JSON.stringify(bad));
+    const r = lancer(['--pins', f.pinsFile, '--root', f.proj]);
+    assert.notEqual(r.status, 0);
+    assert.ok(!existsSync(join(f.proj, 'lib', 'repo')));
+  } finally { f.cleanup(); }
+});
+
+test('a folder already present at another content is refused, never overwritten', () => {
+  const f = fixture();
+  try {
+    mkdirSync(join(f.proj, 'lib', 'thing'), { recursive: true });
+    writeFileSync(join(f.proj, 'lib', 'thing', 'mine.txt'), 'kept\n');
+    const r = lancer(['--pins', f.pinsFile, '--root', f.proj]);
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /lib\/thing/);
+    assert.equal(readFileSync(join(f.proj, 'lib', 'thing', 'mine.txt'), 'utf8'), 'kept\n');
+  } finally { f.cleanup(); }
+});
+
+test('--check reads without fetching: missing fails, fetched passes, a moved checkout fails', () => {
+  const f = fixture();
+  try {
+    const before = lancer(['--pins', f.pinsFile, '--root', f.proj, '--check']);
+    assert.notEqual(before.status, 0);
+    assert.match(before.stderr, /missing/);
+    assert.ok(!existsSync(join(f.proj, 'lib', 'thing')), '--check fetches nothing');
+    assert.equal(lancer(['--pins', f.pinsFile, '--root', f.proj]).status, 0);
+    assert.equal(lancer(['--pins', f.pinsFile, '--root', f.proj, '--check']).status, 0);
+    git(join(f.proj, 'lib', 'repo'), 'fetch', '-q', 'origin', 'HEAD');
+    git(join(f.proj, 'lib', 'repo'), '-c', 'advice.detachedHead=false', 'checkout', '-q', 'FETCH_HEAD');
+    const moved = lancer(['--pins', f.pinsFile, '--root', f.proj, '--check']);
+    assert.notEqual(moved.status, 0);
+    assert.match(moved.stderr, /repo/);
+  } finally { f.cleanup(); }
+});
+
+test('a pin whose destination leaves lib/ is refused before anything is written', () => {
+  const f = fixture();
+  try {
+    for (const dest of ['../outside', 'lib/../outside', '/tmp/outside', 'contracts/x', 'lib']) {
+      writeFileSync(f.pinsFile, JSON.stringify({ dependencies: [{ ...f.pins.dependencies[0], dest }] }));
+      const r = lancer(['--pins', f.pinsFile, '--root', f.proj]);
+      assert.notEqual(r.status, 0, `dest ${dest} must be refused`);
+      assert.match(r.stderr, /dest/);
+    }
+    assert.ok(!existsSync(join(f.d, 'outside')));
+  } finally { f.cleanup(); }
+});
+
+test('the repository pins exactly what the corridor build needs, and git ignores every destination', () => {
+  const pins = JSON.parse(readFileSync(PINS, 'utf8')).dependencies;
+  const byDest = Object.fromEntries(pins.map((p) => [p.dest, p]));
+  assert.deepEqual(Object.keys(byDest).sort(), ['lib/layerzero-v2', 'lib/oz4', 'lib/solidity-bytes-utils']);
+  assert.equal(byDest['lib/oz4'].url, 'https://registry.npmjs.org/@openzeppelin/contracts/-/contracts-4.9.5.tgz');
+  assert.equal(byDest['lib/oz4'].sha256, '9d9a851da46d1f8a0426e7b96ec75b795bb7e48f1e64e41f680038dae5e4d88c');
+  assert.equal(byDest['lib/solidity-bytes-utils'].url, 'https://registry.npmjs.org/solidity-bytes-utils/-/solidity-bytes-utils-0.8.1.tgz');
+  assert.equal(byDest['lib/solidity-bytes-utils'].sha256, '53b913d15100dcf1121490dbbbeed373e76b3d75a368fb81990e277d90457e4e');
+  assert.equal(byDest['lib/layerzero-v2'].url, 'https://github.com/LayerZero-Labs/LayerZero-v2.git');
+  assert.equal(byDest['lib/layerzero-v2'].commit, '7da76840e41dc593d3c2007ce35b911b1d816b4b');
+  assert.equal(byDest['lib/layerzero-v2'].ref, 'main', 'the pin must be proved an ancestor of the upstream main branch');
+  for (const d of ['lib/oz4', 'lib/solidity-bytes-utils']) assert.match(byDest[d].tree ?? '', /^[0-9a-f]{64}$/, `${d} pins its unpacked tree`);
+  for (const p of pins) {
+    const r = spawnSync('git', ['check-ignore', '-q', `${p.dest}/x.sol`], { cwd: RACINE });
+    assert.equal(r.status, 0, `${p.dest} must be ignored by git`);
+  }
+  for (const out of ['out-lz/x.json', 'cache-lz/x.json']) {
+    assert.equal(spawnSync('git', ['check-ignore', '-q', out], { cwd: RACINE }).status, 0, `${out} must be ignored`);
+  }
+});
+
+test('a pin over plain http is refused before any download', () => {
+  const f = fixture();
+  try {
+    writeFileSync(f.pinsFile, JSON.stringify({ dependencies: [{ ...f.pins.dependencies[0], url: 'http://registry.example.invalid/x.tgz' }] }));
+    const r = lancer(['--pins', f.pinsFile, '--root', f.proj]);
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /https/);
+    assert.ok(!existsSync(join(f.proj, 'lib', 'thing')));
+  } finally { f.cleanup(); }
+});
+
+test('an unpacked tree that differs from its pinned digest is refused, at fetch and at --check, whatever the marker says', () => {
+  const f = fixture();
+  try {
+    const bad = { dependencies: [{ ...f.pins.dependencies[0], tree: 'a'.repeat(64) }] };
+    writeFileSync(f.pinsFile, JSON.stringify(bad));
+    const r = lancer(['--pins', f.pinsFile, '--root', f.proj]);
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /tree/);
+    assert.ok(!existsSync(join(f.proj, 'lib', 'thing')));
+    // a fetched folder edited later, its marker rewritten to match: --check and a second run still refuse
+    writeFileSync(f.pinsFile, JSON.stringify(f.pins));
+    assert.equal(lancer(['--pins', f.pinsFile, '--root', f.proj]).status, 0);
+    const file = join(f.proj, 'lib', 'thing', 'contracts', 'Thing.sol');
+    writeFileSync(file, readFileSync(file, 'utf8') + '// changed\n');
+    const m = join(f.proj, 'lib', 'thing', '.pin.json');
+    const marker = JSON.parse(readFileSync(m, 'utf8'));
+    marker.tree = treeOf(join(f.proj, 'lib', 'thing'));
+    writeFileSync(m, JSON.stringify(marker));
+    assert.notEqual(lancer(['--pins', f.pinsFile, '--root', f.proj, '--check']).status, 0);
+    assert.notEqual(lancer(['--pins', f.pinsFile, '--root', f.proj]).status, 0);
+  } finally { f.cleanup(); }
+});
+
+test('a destination git tracks is refused: tracked third-party code is never vouched for', () => {
+  const f = fixture();
+  try {
+    git(f.proj, 'init', '-q');
+    assert.equal(lancer(['--pins', f.pinsFile, '--root', f.proj]).status, 0);
+    git(f.proj, 'add', '-f', 'lib/thing/contracts/Thing.sol');
+    const r = lancer(['--pins', f.pinsFile, '--root', f.proj, '--check']);
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /tracked/);
+    assert.notEqual(lancer(['--pins', f.pinsFile, '--root', f.proj]).status, 0);
+  } finally { f.cleanup(); }
+});
+
+test('a pinned commit that is not on the named upstream branch is refused', () => {
+  const f = fixture();
+  try {
+    writeFileSync(f.pinsFile, JSON.stringify({ dependencies: [{ ...f.pins.dependencies[1], commit: f.sideCommit }] }));
+    const r = lancer(['--pins', f.pinsFile, '--root', f.proj]);
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /main/);
+    assert.ok(!existsSync(join(f.proj, 'lib', 'repo')));
+  } finally { f.cleanup(); }
+});
+
+test('git variables of the caller (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE) never steer the fetch', () => {
+  const f = fixture();
+  try {
+    const other = join(f.d, 'other');
+    mkdirSync(other);
+    git(other, 'init', '-q');
+    writeFileSync(join(other, 'a.txt'), 'a\n');
+    git(other, 'add', 'a.txt');
+    git(other, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'a');
+    const before = git(other, 'rev-parse', 'HEAD');
+    const r = lancer(['--pins', f.pinsFile, '--root', f.proj], { GIT_DIR: join(other, '.git'), GIT_WORK_TREE: other, GIT_INDEX_FILE: join(other, '.git', 'index') });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.equal(git(other, 'rev-parse', 'HEAD'), before);
+    assert.equal(git(join(f.proj, 'lib', 'repo'), 'rev-parse', 'HEAD'), f.commit);
+  } finally { f.cleanup(); }
+});
+
+test('git settings passed by a parent (git -c, GIT_CONFIG_COUNT) never steer the fetch', () => {
+  const f = fixture();
+  try {
+    // a parent's url rewrite would send the fetch elsewhere (here: to a folder that does not exist)
+    const elsewhere = pathToFileURL(join(f.d, 'nowhere')).href + '/';
+    const rewrite = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `url.${elsewhere}.insteadOf`, GIT_CONFIG_VALUE_0: f.pins.dependencies[1].url };
+    const r = lancer(['--pins', f.pinsFile, '--root', f.proj], rewrite);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.equal(git(join(f.proj, 'lib', 'repo'), 'rev-parse', 'HEAD'), f.commit);
+  } finally { f.cleanup(); }
+});
