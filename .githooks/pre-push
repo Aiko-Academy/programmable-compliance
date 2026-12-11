@@ -1,8 +1,25 @@
 #!/usr/bin/env bash
-# UNE SURFACE SALE NE PART PAS. Rejoue les portes HORS LIGNE avant chaque push, en une seconde : elle
-# ne joint ni la chaine ni un depot voisin, donc elle ne peut etre ni lente ni floue. La verification
-# du bytecode deploye contre la source (en ligne, RPC) est un pas du RUNBOOK, joue a part.
-# Activation une fois par clone : git config core.hooksPath .githooks
+# A dirty surface does not leave. Before every push, the offline gates judge WHAT IS PUSHED: for each ref git hands
+# this hook on stdin, the surface gate reads the pushed commit and every commit of the pushed range by blob id
+# (identities, messages, changed files), compares the baseline with the remote, then the other offline gates run on a
+# clean working tree. Neither the chain nor a neighbour repository is reached. Bytecode against the deployed contracts
+# is a RUNBOOK step, run apart. Activation once per clone: git config core.hooksPath .githooks
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
-node scripts/ci/tous.mjs --rapide
+if [ -n "$(git status --porcelain)" ]; then
+  echo "pre-push REFUSE: the working tree is not clean; the offline gates read files from disk, commit first" >&2
+  exit 1
+fi
+zero=0000000000000000000000000000000000000000
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ "$local_sha" = "$zero" ] && continue # a deletion publishes nothing
+  if [ "$remote_sha" = "$zero" ]; then
+    range="$local_sha --not --remotes=origin"
+    base=origin/main
+  else
+    range="$remote_sha..$local_sha"
+    base="$remote_sha"
+  fi
+  SURFACE_TREE="$local_sha" SURFACE_RANGE="$range" SURFACE_BASELINE_REF="$base" node scripts/ci/check-surface.mjs </dev/null
+done
+node scripts/ci/tous.mjs --rapide </dev/null
