@@ -5,7 +5,7 @@ pragma solidity ^0.8.28;
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 /// @title IPolicyWrapper
-/// @notice The Policy Wrapper from the GL1 whitepaper: an ERC-20 that wraps an underlying token one for one
+/// @notice The Policy Wrapper from the reference white paper: an ERC-20 that wraps an underlying token one for one
 ///         (lock-and-mint), transfers under policy (the Policy Manager evaluates each transfer with the
 ///         attestation set as context), unwraps, and carries the Administrative Control: address restriction,
 ///         freeze, forced transfer, pause.

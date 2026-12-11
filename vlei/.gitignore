@@ -1,0 +1,13 @@
+# Test vLEI ecosystem: nothing listed below is versioned.
+# Python environments and caches (uv, pip, pytest).
+.venv/
+.cache/
+.pytest_cache/
+__pycache__/
+*.pyc
+# libsodium compiled locally and sources taken from upstream repos (pinned by sources.lock).
+.deps/
+.sources/
+# Live state: salts, passphrases, KERI keystores, logs, PIDs. Never published.
+# no trailing slash: a link named .etat is ignored too
+.etat

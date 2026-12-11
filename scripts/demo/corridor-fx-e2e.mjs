@@ -362,9 +362,9 @@ function routeCheck(p, block, delivered) {
   if (SKIP_HISTORY) return [skip('route rule replayed at the block before the swap (history skipped)')];
   const r = spawnSync(process.execPath, [join(ROOT, 'scripts', 'demo', 'route-agent.mjs'), '--amount', String(p.amount_eurx), '--block', String(block - 1), '--rpc-arbitrum', CHAINS[421614].rpc],
     { encoding: 'utf8', timeout: 90000 });
-  const line = (r.stdout || '').split('\n').find((l) => l.startsWith('GL1_FX_ROUTE='));
+  const line = (r.stdout || '').split('\n').find((l) => l.startsWith('PC_FX_ROUTE='));
   if (r.status !== 0 || !line) return [unv(`route quotes at block ${block - 1} could not be made (${((r.stderr || '').trim().split('\n').pop() || 'no answer').slice(0, 90)})`)];
-  const q = JSON.parse(line.slice('GL1_FX_ROUTE='.length));
+  const q = JSON.parse(line.slice('PC_FX_ROUTE='.length));
   const out = [];
   const [direct, pivot] = [0, 1].map((i) => q.quotes.find((x) => x.route === i)?.out);
   out.push(verdict(q.route === p.route,

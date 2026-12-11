@@ -1,7 +1,7 @@
 // The Compliance Attestation (figure 3 of the whitepaper): consolidate the Compliance Rules Engine results,
 // bind them to the transfer, sign them in P-256, encode them for the Policy Manager.
 
-import { AbiCoder, Contract, TypedDataEncoder, keccak256, toUtf8Bytes, getBytes, hexlify, type Provider } from 'ethers';
+import { AbiCoder, Contract, TypedDataEncoder, concat, keccak256, toUtf8Bytes, getBytes, hexlify, type Provider } from 'ethers';
 import { p256 } from '@noble/curves/p256';
 import type {
   Hex, AttestationItem, CheckResult, ComplianceAttestation, TransactionEnvelope,
@@ -21,33 +21,48 @@ export interface Leg {
   asset: Hex;
 }
 
-/** `EnvelopeBindingPolicy.commitment(uetr, from, to, amount, asset, code)`, computed here so it can be signed. */
-export function commitment(leg: Leg, checkCode: string): Hex {
+/**
+ * `EnvelopeBindingPolicy.commitment(uetr, from, to, amount, asset, code)`, computed here so it can be signed.
+ * `domain` is the `BINDING_DOMAIN()` of the policy installed on the wrapper, read on chain by the caller: a
+ * policy deployed before the rename of 2026-10-12 still binds under its earlier domain name, and a digest
+ * computed with this module's constant is then "not bound to this transfer" (stablecoin and repo, 2026-10-26).
+ */
+export function commitment(leg: Leg, checkCode: string, domain: Hex = BINDING_DOMAIN): Hex {
   return keccak256(
     coder.encode(
       ['bytes32', 'bytes16', 'address', 'address', 'uint256', 'address', 'string'],
-      [BINDING_DOMAIN, leg.uetr, leg.from, leg.to, leg.amount, leg.asset, checkCode],
+      [domain, leg.uetr, leg.from, leg.to, leg.amount, leg.asset, checkCode],
     ),
   ) as Hex;
 }
 
-/** The EIP-712 digest of `InstitutionSignatureVerifier.digest(sig)`, computed off chain. */
+const INSTITUTION_TYPES = {
+  InstitutionSignature: [
+    { name: 'uetr', type: 'bytes16' },
+    { name: 'checkCode', type: 'string' },
+    { name: 'verdict', type: 'bool' },
+    { name: 'canonicalDataHash', type: 'bytes32' },
+    { name: 'policyRef', type: 'bytes32' },
+    { name: 'timestamp', type: 'uint256' },
+  ],
+};
+
+/**
+ * The EIP-712 digest of `InstitutionSignatureVerifier.digest(sig)`, computed off chain. `domain.separator`, when
+ * given, is the verifier's own `DOMAIN_SEPARATOR()` read on chain, and is used as is: a verifier deployed before
+ * the rename of 2026-10-12 still signs under its earlier domain name, and a digest built with this module's name
+ * was "not authentic" (stablecoin and repo, 2026-10-26).
+ */
 export function institutionDigest(
   sig: AttestationItem['sig'],
-  domain: { chainId: number; verifyingContract: Hex },
+  domain: { chainId: number; verifyingContract: Hex; separator?: Hex },
 ): Hex {
+  if (domain.separator) {
+    return keccak256(concat(['0x1901', domain.separator, TypedDataEncoder.from(INSTITUTION_TYPES).hash(sig)])) as Hex;
+  }
   return TypedDataEncoder.hash(
     { name: 'InstitutionSig', version: '1', chainId: domain.chainId, verifyingContract: domain.verifyingContract },
-    {
-      InstitutionSignature: [
-        { name: 'uetr', type: 'bytes16' },
-        { name: 'checkCode', type: 'string' },
-        { name: 'verdict', type: 'bool' },
-        { name: 'canonicalDataHash', type: 'bytes32' },
-        { name: 'policyRef', type: 'bytes32' },
-        { name: 'timestamp', type: 'uint256' },
-      ],
-    },
+    INSTITUTION_TYPES,
     sig,
   ) as Hex;
 }
@@ -114,7 +129,9 @@ export interface AttestationInput {
   results: CheckResult[];
   policyVersion: { number: bigint; label: string; descriptor: Hex };
   signer: InstitutionSigner;
-  domain: { chainId: number; verifyingContract: Hex };
+  domain: { chainId: number; verifyingContract: Hex; separator?: Hex };
+  /** The binding domain of the policy installed on `leg.asset`, read on chain; this module's constant if absent. */
+  bindingDomain?: Hex;
   timestamp?: number;
 }
 
@@ -146,7 +163,7 @@ export function buildAttestation(input: AttestationInput): ComplianceAttestation
   const items: AttestationItem[] = input.results.map((r) => {
     const sig = {
       uetr: input.leg.uetr, checkCode: r.check, verdict: true,
-      canonicalDataHash: commitment(input.leg, r.check), policyRef: input.policyVersion.descriptor,
+      canonicalDataHash: commitment(input.leg, r.check, input.bindingDomain), policyRef: input.policyVersion.descriptor,
       timestamp: BigInt(evaluatedAt),
     };
     const { r: R, s: S } = input.signer.sign(institutionDigest(sig, input.domain));

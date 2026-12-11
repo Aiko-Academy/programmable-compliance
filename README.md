@@ -106,15 +106,17 @@ Orchestrator (PvP), described by reference only: no ABI, interface or tracker fo
 |---|---|---|
 | `contracts/` | `PolicyWrapper`, `PolicyManager`, the ERC-20 extractor, the policies (presence, binding, identity, verification), the identity and credential registries, the signature and TEE verifiers, the ZK verifier registry | AGPL-3.0 |
 | `contracts/interfaces/` | `IPolicy`, `IPolicyManager`, `IPolicyWrapper`, `ComplianceTypes` | AGPL-3.0 |
+| `contracts/market/` | case 2D, a repo settled through a Morpho Blue market: `MarketGate` and `UnwrapMarketGate` (the gate, on wrapper tokens or on their underlying), `MarketVenuePolicy`, `SignedPriceOracle`, the `IMorphoBlue` interface | AGPL-3.0 |
 | `contracts/mocks/` | demonstration tokens: `TokenisedMoneyMarketFund` (a tokenised money market fund with an issuer role and a fund manager role), `RepresentedStablecoin` | AGPL-3.0 |
 | `contracts/verifiers-zk/` | two example Groth16 verifiers generated from circuits under GPL | GPL-3.0, separate module |
 | `test/` | Foundry tests, including the whole pipeline with P-256 signatures produced in the test | AGPL-3.0 |
-| `abi/` | ABIs. Those of the contracts in `contracts/` are re-exported by `scripts/export-abi.mjs` and match `MANIFEST.json`; the ABIs of five cross-chain corridor contracts have no source here and are checked against the chain only (`RUNBOOK.md`) | data |
+| `abi/` | ABIs. Those of the contracts `scripts/export-abi.mjs` lists are re-exported by it and match `MANIFEST.json`; the ABIs of five cross-chain corridor contracts have no source here and are checked against the chain only (`RUNBOOK.md`) | data |
 | `deployments/` | on-chain trackers; addresses are read from the chain, never invented | data |
-| `scripts/` | `export-abi.mjs`, `verifier-bytecode.mjs`, and the offline gates in `scripts/ci/` | AGPL-3.0 |
+| `scripts/` | the deploy scripts (`Deploy*.s.sol`, `ReplaceMarketGate.s.sol`, `Admit.s.sol`, `Control.s.sol`, `TrustSigners.s.sol`), `export-abi.mjs`, `verifier-bytecode.mjs`, and the offline gates in `scripts/ci/` | AGPL-3.0 |
 | `sdk/` | TypeScript SDK `programmable-compliance-toolkit` | AGPL-3.0 |
-| `examples/` | `corridor-fx/` holds the live-pass runner and the recorded results of the cross-chain FX corridor, all on public test networks | AGPL-3.0, results as data |
-| `vlei/`, `zk/` | the vLEI verification tooling (test ecosystem) and the sanctions circuits | AGPL-3.0 |
+| `examples/` | `corridor-fx/` holds the operational runners of the cross-chain FX corridor (the live pass and its launcher, the reset, the pool calibration and recentering, the keepers of the sanctions root and of the vLEI bindings, the tracker updates) and its recorded results, all on public test networks | AGPL-3.0, results as data |
+| `test-layerzero/deployments-leg/` | the corridor trackers, read by the runners; the corridor sources follow with the next generation of its wrappers | data |
+| `vlei/`, `zk/` | the vLEI verification tooling (test ecosystem) and the sanctions circuit, its prover and its demonstration ceremony (`zk/sanctions/ceremony-output/`) | AGPL-3.0 |
 | `scripts/demo/`, `scripts/wiring/` | read-only replays on the public test networks, and the complete LayerZero wiring of a corridor adapter with its read-back | AGPL-3.0 or MIT, per file |
 | `docs/` | SDK notes and test vectors | AGPL-3.0 |
 | `references/` | upstream projects credited by reference, under their own licence | upstream |

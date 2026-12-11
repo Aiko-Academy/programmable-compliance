@@ -1,0 +1,68 @@
+{
+  "balise": "drand-default round 6561969 randomness bb24daf1bcb475f5f35c93f0e691f7fa82eee72167688dc01102c51112f527cb",
+  "ccsSha256": "0f7a1a10bc0e0fd18d0f02c410753626bbe4bf01f4f8ab782545fe3ba8513e66",
+  "circuit": "sanctions-non-membership-v1",
+  "contraintes": 19041,
+  "contributions": [
+    {
+      "action": "contribution",
+      "fichier": "p1-001.bin",
+      "heure": "2026-10-18T02:19:48Z",
+      "phase": 1,
+      "qui": "contributor machine 1",
+      "sha256": "e13982cbb668777f615e91faf9512b4d7cb498e7c0629944f66e677c6f4fa10e"
+    },
+    {
+      "action": "contribution",
+      "fichier": "p1-002.bin",
+      "heure": "2026-10-18T02:20:00Z",
+      "phase": 1,
+      "qui": "contributor machine 2",
+      "sha256": "a897adde19b862898c91291e6aa74bf0ac608fd1625710bfb40070ed77b17920"
+    },
+    {
+      "action": "contribution",
+      "fichier": "p1-003.bin",
+      "heure": "2026-10-18T02:20:22Z",
+      "phase": 1,
+      "qui": "contributor machine 3",
+      "sha256": "5e532125af93f8360818c5c66d08188ddb59430414d20fa5efe8608e97a3c9a8"
+    },
+    {
+      "action": "contribution",
+      "fichier": "p2-001.bin",
+      "heure": "2026-10-18T02:21:16Z",
+      "phase": 2,
+      "qui": "contributor machine 1",
+      "sha256": "786ce6a88f5409dd2f04dda98e8bbcb47db9f1a5ae504f5b123a9fbeb9742373"
+    },
+    {
+      "action": "contribution",
+      "fichier": "p2-002.bin",
+      "heure": "2026-10-18T02:21:22Z",
+      "phase": 2,
+      "qui": "contributor machine 2",
+      "sha256": "3c8a34e18f5b6a4de72987d59ca73efb498f06174761069018253cb3127092ee"
+    },
+    {
+      "action": "contribution",
+      "fichier": "p2-003.bin",
+      "heure": "2026-10-18T02:21:32Z",
+      "phase": 2,
+      "qui": "contributor machine 3",
+      "sha256": "63b9e3e5d19657e46d8a39fd98d5a3df137b47e45d92c21407b2e39996fbf3c0"
+    }
+  ],
+  "courbe": "bn254",
+  "entreesPubliques": [
+    "root",
+    "binding",
+    "idType",
+    "id"
+  ],
+  "profondeur": 16,
+  "statut": "SETUP DE DEMONSTRATION, PAS DE PRODUCTION",
+  "systeme": "groth16",
+  "verifierSha256": "bd615771b6d43b558a68d6a6f8e22ad74cb1e8692594e01952d74065efeaf7ba",
+  "vkSha256": "602f39683b11a623de16e7062666ba5bc7bca5d5a1e026d6b55859be66e52599"
+}

@@ -1,0 +1,7 @@
+{
+  "chainId": 560048,
+  "OnchainFXProvider": "0xa16174b54C1400Ab8c1D393BD34d0450C79Cce71",
+  "EUR": "0xd51bC1cAC893A9FE8A0Fdfe77C00e4679c7CC282",
+  "USD": "0x8c81Fde5e37377247d0A402cD29e274f9b52e4c9",
+  "_note": "FX source of the case 2C reference price: an OnchainFXProvider deployed on Hoodi by another demonstration, quoting over that demonstration's own EURX and USDX pools (not the EURX of this repository). Read on 2026-10-30 at block 3916590: 11459 bytes of code, direct pool fee 500, 107 USDX for 92.759498 EURX. Read only: the service never sends to it."
+}

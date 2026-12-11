@@ -1,0 +1,11 @@
+{
+  "GnarkSanctionsAdapter": "0x7918B97EbDdA55b65Bfb0224BBc65a0Fab8f1519",
+  "SanctionsNonMembershipVerifier": "0xe91254644e46E81b70eDebf7e3472fBA4bC16FEC",
+  "SanctionsRootRegistry": "0x68A4a9172e4858BA8cF2fb714EcEB7CEf1528C44",
+  "SanctionsRootRegistryMinInterval": 3600,
+  "SanctionsRootRegistryPublisher": "deployeur de demonstration (DEPLOYER_PRIVATE_KEY)",
+  "block": 11938116,
+  "circuit": "sanctions-non-membership-v1",
+  "statut": "setup de demonstration, pas de production",
+  "verifierCodehash": "0xbda38b3cc03ba8266402c883b0b873de32c0cfe1fc41bcb8885cc348ab56bb20"
+}

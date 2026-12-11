@@ -4,7 +4,7 @@ pragma solidity ^0.8.28;
 import {IPolicy} from "./IPolicy.sol";
 
 /// @title IPolicyManager
-/// @notice The Policy Manager from the GL1 whitepaper: the coordination point between the Policy Wrappers and
+/// @notice The Policy Manager from the reference white paper: the coordination point between the Policy Wrappers and
 ///         the evaluation modules. A target (a wrapper) attaches to it; for each operation (selector) it
 ///         carries an ordered list of policies, a version, an activation state; `run` evaluates them in
 ///         order and rejects on the first rejection.

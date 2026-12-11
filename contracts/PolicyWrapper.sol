@@ -10,7 +10,7 @@ import {IPolicyWrapper} from "./interfaces/IPolicyWrapper.sol";
 
 /**
  * @title PolicyWrapper
- * @notice The Policy Wrapper of the GL1 white paper (Key Feature 2): an adaptable compliance layer placed on
+ * @notice The Policy Wrapper of the reference white paper (Key Feature 2): an adaptable compliance layer placed on
  *         an immutable token. It wraps any ERC-20 one for one (lock-and-mint, ERC-7291 PBM:
  *         `depositFor` locks the underlying here and mints the wrap; `withdrawTo` burns the wrap and releases
  *         the underlying), and each `transfer` or `transferFrom` of the wrap goes through the Policy Manager with the

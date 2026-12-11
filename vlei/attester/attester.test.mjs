@@ -1,9 +1,9 @@
 // Tests of the vLEI attester against the REAL `VleiAttestationPolicy`, deployed on a local anvil (chain 11155111
 // simulated, nothing goes out to a public network). The KERI verifier and the local witnesses (127.0.0.1:5642-5644) must be running
-// (`toolkit/vlei/ecosystem.sh up`). The test attachments are written into a temporary folder (VLEI_LIAISONS_DIR) with
+// (`vlei/ecosystem.sh up`). The test attachments are written into a temporary folder (VLEI_LIAISONS_DIR) with
 // disposable wallets: the live attachments of `sorties/liaisons/` are never touched (checked at the end).
 //
-//   node --test toolkit/vlei/attester/
+//   node --test vlei/attester/
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -18,7 +18,7 @@ import {
 import { termsValues } from '../../examples/corridor-fx/reliance-terms.mjs';
 import { attester, lier, PROOF_ABI, POLICY_ABI, cesrHash, cleLei, leiValide, partie, VLEI, RACINE_DEPOT } from './attester.mjs';
 
-const TOOLKIT = join(RACINE_DEPOT, 'toolkit');
+const TOOLKIT = RACINE_DEPOT;
 const ARTEFACT = join(TOOLKIT, 'out-lz', 'VleiAttestationPolicy.sol', 'VleiAttestationPolicy.json');
 const SOURCE = join(TOOLKIT, 'test-layerzero', 'VleiAttestationPolicy.sol');
 const LIAISONS_VIVANTES = join(VLEI, 'sorties', 'liaisons');
@@ -154,7 +154,7 @@ test('KYC_CP: an expected LEI different from the credential one is refused, with
 });
 
 test('revoked OOR: presentation replaced by the former holder one, no attestation', async () => {
-  const r = await attester(base({ name: 'fi-fr-payeur', wallet: wPayeur.address, uetr: uetr(), montant: EUR(1000), presentation: 'toolkit/vlei/sorties/presentations/oor-pers-fifr-ancien.cesr' }));
+  const r = await attester(base({ name: 'fi-fr-payeur', wallet: wPayeur.address, uetr: uetr(), montant: EUR(1000), presentation: 'vlei/sorties/presentations/oor-pers-fifr-ancien.cesr' }));
   assert.equal(r.signed, false);
   assert.equal(r.proof, undefined);
   assert.equal(r.rapport.telStatus, 'revoked');

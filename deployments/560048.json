@@ -1,0 +1,19 @@
+{
+  "AttestationValidatorPolicy": "0xef002F8E0bb0727279Db72CFce611E5297e3Ae0e",
+  "ComplianceKeyRegistry": "0x873904D43DfF877AF2964829B0cbe95288CAce35",
+  "CredentialRegistry": "0x83A5de895784162851CF1571ac7b908D0d2A7f61",
+  "ERC20TransferExtractor": "0xFd7cD36113A51A6D6E62224c0A7292bC8f5c9A6f",
+  "EnvelopeBindingPolicy": "0xa7E805b6816321e36f01a2f265004f4b009de277",
+  "IdentityGatedPolicy": "0x6425f656F68d6488B1f8e9C8aFA42A3d82c1CDe7",
+  "IdentityRegistry": "0x9eE9D3C918649B56288746c04C5Cc7bF1c0cCF6D",
+  "InstitutionSignatureVerifier": "0x4E8dA1c291692bc6b718d622E70f73ED12078376",
+  "PolicyManager": "0xC1Aa47711313A08753a8e39F032b9964342055c4",
+  "RequiredChecksPolicy": "0x884954e8C61894F0aDed88873a3caA52233272B7",
+  "TeeAttestationVerifier": "0xC751cf827BCCdD85AD4cD78f2b7aD573f5fA98d9",
+  "TeeTrustRegistry": "0xbc8D45B38B8929bc34728aaB0c8052fa5afD9329",
+  "VLEICredentialDataValidator": "0x8A27013c2a829f7252dDD2C503451d3989b589a2",
+  "ZkCheckRegistry": "0x06E19378C63ccBabDb4B730107deCA7A97f00169",
+  "block": 3623658,
+  "chainId": 560048,
+  "owner": "0x0012b89181499aA91ddc868828bf6025977A08f0"
+}

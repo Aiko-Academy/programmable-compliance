@@ -53,7 +53,7 @@ contract EnvelopeBindingPolicyTest is Test {
             checkCode: code,
             verdict: verdict,
             canonicalDataHash: cdh,
-            policyRef: keccak256("policy:mandala-monorepo"),
+            policyRef: keccak256("policy:reference"),
             timestamp: ts
         });
         it.r = bytes32(uint256(1));

@@ -1,0 +1,243 @@
+#!/usr/bin/env node
+// pc-live-pass: plays ONE live pass of the FX corridor (EURX to SGDX over LayerZero v2, vLEI counterparty
+// check, sanctions proof) on Sepolia and Arbitrum Sepolia, from the machine that holds the vLEI ecosystem.
+//
+//   node examples/corridor-fx/live-pass-launcher.mjs <mode> [--amount N] [--dry] [--keep]
+//   node examples/corridor-fx/live-pass-launcher.mjs --list
+//
+// The service runs it when a zone of the corridor map is clicked (server/src/lz-pass.ts); an operator runs this same
+// file by hand. One launcher: a second one that works would diverge. It plays on the tree it lives in (PC_ROOT
+// overrides).
+//
+// It CALLS examples/corridor-fx/live-pass.mjs and rewrites none of it. Order: guard (vLEI keystore on
+// the pinned root, one pass at a time), witnesses up, dry read, then --execute unless --dry (owner's choice of
+// 2026-11-06: one command plays the pass). The result files the runner writes into the tree are archived
+// outside it, then put back to their state before the pass (--keep leaves them in the tree).
+// Last stdout line, the seam with the chat and the map page: PC_LIVE_PASS={json}.
+// Exit: the runner's code; 64 usage; 69 runner or vLEI ecosystem unusable here; 75 another pass is running.
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, readdirSync, statSync, mkdirSync, copyFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join, dirname, resolve } from 'node:path';
+import { homedir } from 'node:os';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+
+const ROOT = process.env.PC_ROOT || resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const TK = ROOT;
+const CFX = join(TK, 'examples', 'corridor-fx');
+const RUNNER = process.env.PC_LIVE_PASS_RUNNER || join(CFX, 'live-pass.mjs'); // override: a test double only
+const VLEI = join(TK, 'vlei');
+const ARCHIVE = process.env.PC_LIVE_PASS_ARCHIVE || join(homedir(), '.local', 'share', 'pc-live-pass');
+const LOCK = join(ARCHIVE, '.lock');
+const ORES = process.env.ONCHAIN_RESULTS || ''; // optional reader of the transactions, named by the operator
+const FX_INIT = process.env.PC_FX_INIT || ''; // optional wrapper of the reset that sources the keys by name
+// The modes that send nothing (vLEI refusals) or are the funding itself need no start position.
+const NO_START = new Set(['funds', 'refusal-vlei', 'agent-out-of-mandate', 'theft', 'unexpected-counterparty']);
+// A public RPC that answers nothing for a moment (ethers "no runners?!", 2026-11-06 14:51 UTC) must not end a demo:
+// one retry after a pause. The pass is retried only in the modes whose only on-chain senders are the tracker's payer
+// and beneficiary (the LayerZero executor delivers), and only when their pending nonces prove the attempt sent nothing;
+// the other modes also sign with the deployer or revoke a key, and a half-played one is not replayed blindly.
+const RETRY_MODES = new Set(['compliant', 'agent']);
+const RETRY_PAUSE_MS = Number(process.env.PC_LIVE_PASS_RETRY_PAUSE_MS || 20000);
+const ONCHAIN_CHAINS = '11155111|Ethereum Sepolia|https://sepolia.etherscan.io|https://ethereum-sepolia-rpc.publicnode.com,'
+  + '421614|Arbitrum Sepolia|https://sepolia.arbiscan.io|https://arbitrum-sepolia-rpc.publicnode.com';
+const CHAIN_IDS = { sepolia: 11155111, 11155111: 11155111, 'arbitrum-sepolia': 421614, 421614: 421614 };
+// The owner types the demo in French; the runner speaks English since 2026-10-22.
+const ALIASES = {
+  conforme: 'compliant', fonds: 'funds', refus: 'refusal', retour: 'return', vol: 'theft', rejeu: 'replay',
+  'contrepartie-inattendue': 'unexpected-counterparty', 'refus-vlei': 'refusal-vlei', 'hors-mandat': 'agent-out-of-mandate',
+};
+
+const argv = process.argv.slice(2);
+const flag = (n) => argv.includes(n);
+const opt = (n) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : undefined; };
+const say = (m) => console.log(`pc-live-pass: ${m}`);
+let lockHeld = false;
+
+function finish(report, code) {
+  if (lockHeld) { try { rmSync(LOCK); } catch { /* already gone */ } }
+  console.log(`PC_LIVE_PASS=${JSON.stringify({ at: new Date().toISOString(), ...report })}`);
+  process.exit(code);
+}
+const git = (...a) => spawnSync('git', ['-C', ROOT, ...a], { encoding: 'utf8' });
+// a deployed tree (the service's host) is not a git checkout: the result files are put back from a copy taken before the pass
+const IN_GIT = git('rev-parse', '--is-inside-work-tree').stdout.trim() === 'true';
+const rel = (f) => `examples/corridor-fx/${f}`;
+const results = () => readdirSync(CFX).filter((f) => /^live-result.*\.json$/.test(f));
+
+if (!existsSync(RUNNER)) finish({ refused: `runner missing: ${RUNNER}` }, 69);
+
+if (flag('--list')) {
+  const r = spawnSync('node', [RUNNER], { cwd: TK, encoding: 'utf8' });
+  console.log(`${r.stdout}${r.stderr}`.split('\n').filter((l) => /usage/.test(l)).join('\n'));
+  console.log(`French aliases: ${Object.entries(ALIASES).map(([k, v]) => `${k}=${v}`).join(' ')}`);
+  process.exit(0);
+}
+
+const typed = argv[0];
+if (!typed || typed.startsWith('--')) finish({ refused: 'usage: live-pass-launcher.mjs <mode> [--amount N] [--dry] [--keep] | --list' }, 64);
+const mode = ALIASES[typed] || typed;
+const amount = opt('--amount');
+const modeArgs = [mode, ...(amount ? ['--amount', amount] : [])];
+
+// One pass at a time: the chat and the image-map page may call this at once, and two passes share the payer's nonce.
+mkdirSync(ARCHIVE, { recursive: true });
+try {
+  writeFileSync(LOCK, String(process.pid), { flag: 'wx' });
+} catch {
+  const other = Number(readFileSync(LOCK, 'utf8'));
+  let alive = false;
+  try { process.kill(other, 0); alive = true; } catch { /* stale lock */ }
+  if (alive) finish({ mode, refused: `another pass is running (pid ${other})` }, 75);
+  writeFileSync(LOCK, String(process.pid));
+}
+lockHeld = true;
+
+// The witnesses must serve the keystore whose root the policies pin; another root fails at the attester, later and less clearly.
+const readJson = (f) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return null; } };
+const localRoot = readJson(join(VLEI, '.etat', 'registre.json'))?.aids?.racine || null;
+const pinnedRoot = readJson(join(VLEI, 'sorties', 'config-verificateur.json'))?.rootAid || null;
+if (!localRoot || localRoot !== pinnedRoot) {
+  finish({ mode, refused: `vLEI keystore on root ${localRoot || 'none'}, the verifier pins ${pinnedRoot || 'none'}: see vlei/README.md` }, 69);
+}
+const up = spawnSync(join(VLEI, 'ecosystem.sh'), ['up'], { cwd: VLEI, encoding: 'utf8' });
+if (up.status !== 0) finish({ mode, refused: `vLEI witnesses did not start: ${`${up.stdout}${up.stderr}`.trim().split('\n').slice(-3).join(' | ')}` }, 69);
+say(`vLEI witnesses and schema server up on 127.0.0.1, root ${localRoot}`);
+
+// Two dates outside the pass decide it, and a lapse looks like a refusal of what the demo shows: the SAN01 sanctions
+// root (window of the guard's --max-age-s default) and the wallet bindings (30 days from `attester.mjs bind`).
+const MAX_ROOT_AGE_MS = 604800 * 1000;
+const SOON_MS = 2 * 86400 * 1000;
+const guard = spawnSync('node', [join(CFX, 'sanctions-roots.mjs'), 'guard'], { cwd: TK, encoding: 'utf8' });
+let g = null;
+try { g = JSON.parse(guard.stdout.trim().split('\n').pop()); } catch { /* unreadable guard */ }
+if (mode !== 'refusal-root-stale' && !g?.ok) {
+  finish({ mode, refused: `sanctions root SAN01 not valid on both chains (${g ? JSON.stringify(g.ecarts) : 'guard unreadable'}): republish it with examples/corridor-fx/republish-root.sh` }, 69);
+}
+if (g?.lus?.length) {
+  const end = Math.min(...g.lus.map((l) => Number(l.publishedAt) * 1000)) + MAX_ROOT_AGE_MS;
+  say(`sanctions root SAN01 version ${g.lus[0].listVersion} valid until ${new Date(end).toISOString()}${end - Date.now() < SOON_MS ? ', less than 48 h left: republish' : ''}`);
+}
+const liaisons = join(VLEI, 'sorties', 'liaisons');
+const bindEnds = readdirSync(liaisons).filter((f) => f.startsWith('fi-'))
+  .map((f) => Number((readFileSync(join(liaisons, f), 'utf8').match(/"validUntil":\s*(\d+)/) || [])[1]) * 1000).filter(Boolean);
+if (bindEnds.length) {
+  const end = Math.min(...bindEnds);
+  say(`wallet bindings valid until ${new Date(end).toISOString()}${end - Date.now() < SOON_MS ? ', less than 48 h left: renew with attester.mjs bind' : ''}`);
+}
+
+// State of the result files before the pass, to archive what the pass wrote and put the tree back.
+const before = new Map(results().map((f) => [f, statSync(join(CFX, f)).mtimeMs]));
+const copies = IN_GIT ? null : new Map(results().map((f) => [f, readFileSync(join(CFX, f))]));
+const dirtyBefore = new Set(git('status', '--porcelain', '--', 'examples/corridor-fx').stdout
+  .split('\n').filter(Boolean).map((l) => l.slice(3).trim()));
+
+// Start position (owner, 2026-11-06: "always fund it at the start, after a reset to the initial position; I will not
+// think of adding funds"): the corridor reset (beneficiary wSGDX to zero, arrival reserve, payer
+// wrapped, pools read against the reference), then `funds` (the plain EURX the pass wraps itself, the reserve for a
+// compliant and a return pass). Each sends only what is missing. --dry skips it and reads the pass as the chain stands.
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+let retried = false;
+/** A start step re-reads the chain and sends only what is missing: one retry after a pause is safe. */
+async function startStep(stage, cmd, args, opts) {
+  let r = spawnSync(cmd, args, { stdio: 'inherit', ...opts });
+  if (r.status !== 0) {
+    say(`${stage} failed (exit ${r.status}): one retry in ${RETRY_PAUSE_MS / 1000} s, it re-reads the chain first`);
+    await pause(RETRY_PAUSE_MS);
+    retried = true;
+    r = spawnSync(cmd, args, { stdio: 'inherit', ...opts });
+  }
+  if (r.status !== 0) finish({ mode, executed: false, stage, exit: r.status, retried }, r.status ?? 1);
+}
+if (!NO_START.has(mode) && !flag('--dry')) {
+  // PC_FX_INIT, a wrapper that sources the keys by name (an operator's machine); on a host whose environment already
+  // holds them (the service, keys in its env file) the reset runner, directly
+  if (existsSync(FX_INIT)) {
+    say('start position 1/2: corridor reset (PC_FX_INIT --execute)');
+    await startStep('reset', 'bash', [FX_INIT, '--execute'], { env: { ...process.env, PC_ROOT: ROOT } });
+  } else {
+    say('start position 1/2: corridor reset (reset.mjs --execute)');
+    await startStep('reset', 'node', [join(CFX, 'reset.mjs'), '--execute'], { cwd: TK });
+  }
+  say(`start position 2/2: funds --execute${amount ? ` --amount ${amount}` : ''}`);
+  await startStep('funds', 'node', [RUNNER, 'funds', ...(amount ? ['--amount', amount] : []), '--execute'], { cwd: TK });
+}
+
+/** Pending nonces of the tracker's payer and beneficiary on both chains, the highest any RPC of the corridor's public
+ *  list returns (an endpoint on another chain id is skipped). null where no RPC answered: then nothing is proven. */
+async function nonces() {
+  const { listeRpc, CHAINES } = await import(pathToFileURL(join(CFX, 'txutil.mjs')).href);
+  const tracker = readJson(process.env.PC_FX_TRACKER || join(TK, 'test-layerzero', 'deployments-leg', 'fx-corridor.json'));
+  const addrs = [tracker?.parties?.adresses?.payeur, tracker?.parties?.adresses?.beneficiaire].filter(Boolean);
+  const rpc = async (url, method, params) => {
+    const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(8000),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
+    return Number.parseInt((await r.json())?.result, 16);
+  };
+  const out = {};
+  for (const chain of ['sepolia', 'arbitrum']) {
+    const urls = [];
+    for (const u of listeRpc(chain, {})) { try { if (await rpc(u, 'eth_chainId', []) === CHAINES[chain].chainId) urls.push(u); } catch { /* down */ } }
+    for (const a of addrs) {
+      let best = null;
+      for (const u of urls) { try { const n = await rpc(u, 'eth_getTransactionCount', [a, 'pending']); if (Number.isFinite(n) && (best === null || n > best)) best = n; } catch { /* next */ } }
+      out[`${CHAINES[chain].chainId}:${a}`] = best;
+    }
+  }
+  return out;
+}
+const sentNothing = (a, b) => Object.keys(a).length === 4 && Object.keys(a).every((k) => a[k] !== null && a[k] === b[k]);
+
+say(`dry read: ${modeArgs.join(' ')}`);
+const dry = spawnSync('node', [RUNNER, ...modeArgs], { cwd: TK, stdio: 'inherit' });
+if (dry.status !== 0) finish({ mode, executed: false, stage: 'dry', exit: dry.status }, dry.status ?? 1);
+if (flag('--dry')) finish({ mode, executed: false, stage: 'dry', exit: 0 }, 0);
+
+const execute = () => spawnSync('node', [RUNNER, ...modeArgs, '--execute'], { cwd: TK, stdio: 'inherit' });
+const witness = RETRY_MODES.has(mode) ? await nonces() : null;
+say(`broadcast: ${modeArgs.join(' ')} --execute`);
+let run = execute();
+if (run.status !== 0 && witness) {
+  say(`the pass failed (exit ${run.status}): nonces re-read in ${RETRY_PAUSE_MS / 1000} s to know whether it sent anything`);
+  await pause(RETRY_PAUSE_MS);
+  const after = await nonces();
+  if (sentNothing(witness, after)) {
+    say('nothing was sent (payer and beneficiary nonces unchanged on both chains): one retry');
+    retried = true;
+    run = execute();
+  } else say(`no retry, the attempt may have sent: nonces before ${JSON.stringify(witness)}, after ${JSON.stringify(after)}`);
+}
+const code = run.status ?? 1;
+
+const written = results().filter((f) => !before.has(f) || statSync(join(CFX, f)).mtimeMs !== before.get(f));
+const dir = join(ARCHIVE, `${new Date().toISOString().replace(/[:.]/g, '-')}-${mode}`);
+const archived = [];
+const leftInTree = [];
+if (written.length) mkdirSync(dir, { recursive: true });
+for (const f of written) {
+  copyFileSync(join(CFX, f), join(dir, f));
+  archived.push(join(dir, f));
+  if (flag('--keep') || dirtyBefore.has(rel(f))) { leftInTree.push(rel(f)); continue; }
+  if (!IN_GIT) { if (copies.has(f)) writeFileSync(join(CFX, f), copies.get(f)); else rmSync(join(CFX, f)); continue; }
+  if (git('ls-files', '--error-unmatch', '--', rel(f)).status === 0) git('checkout', '--', rel(f));
+  else rmSync(join(CFX, f));
+}
+
+// Every transaction the result files name, keyed `tx` with a corridor chain.
+const txs = [];
+const seen = new Set();
+const walk = (o) => {
+  if (Array.isArray(o)) return o.forEach(walk);
+  if (!o || typeof o !== 'object') return;
+  const chainId = CHAIN_IDS[o.chain ?? o.chainId];
+  if (typeof o.tx === 'string' && /^0x[0-9a-fA-F]{64}$/.test(o.tx) && chainId && !seen.has(o.tx)) {
+    seen.add(o.tx);
+    txs.push({ chainId, tx: o.tx, leg: o.leg || o.phase || null });
+  }
+  Object.values(o).forEach(walk);
+};
+archived.forEach((f) => walk(readJson(f)));
+if (txs.length && existsSync(ORES)) {
+  say('transactions (explorer)');
+  spawnSync('node', [ORES, 'tx', ...txs.map((t) => `${t.chainId}:${t.tx}`)], { stdio: 'inherit', env: { ...process.env, ONCHAIN_CHAINS } });
+}
+finish({ mode, executed: true, exit: code, retried, archived, left_in_tree: leftInTree, txs }, code);

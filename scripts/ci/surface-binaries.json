@@ -1,1 +1,7 @@
-{}
+{
+  "zk/sanctions/ceremony-output/vk.bin": {
+    "sha256": "602f39683b11a623de16e7062666ba5bc7bca5d5a1e026d6b55859be66e52599",
+    "licence": "AGPL-3.0",
+    "note": "Groth16 verification key of the demonstration ceremony (460 bytes of BN254 curve points, no metadata); its sha256 is vkSha256 in ceremony-output/circuit.json"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "AtelierZkSanctionsWrapperPolicy": "0xE01A715f3C9bF529f50d93561ec9Ac369fe53376",
+  "policyManager": "0x9b4Abe496A3F387d2D7723915844C9bEF96C7a26",
+  "verifierAdapter": "0xc96236393530cDF4F54F20C6BB02160Bec3Fa1ee",
+  "subject_wEURX_PolicyWrapper": "0x738DE4A03a18891e07Ff001323cA4d150d4B2C84",
+  "mode": "exact",
+  "conduits": {
+    "adaptateur_source": "0x6ad8F75cfef4BA21499106ace487c3273902eD91",
+    "recepteur_de_retour": "0xf17029e6129C3dAc1DE2663f3e8761ef45FE6Cc4"
+  },
+  "SAN01": {
+    "registre": "0xf3E3218B2E7d17d84F02537C80F57578253CbfBC",
+    "listId": "0xd4259fbd480afaf4d2b32d7bed87e39f3f171cce5fdd42d5a80923ccabcfddc7",
+    "liste": "demo-sanctions-v1",
+    "maxRootAge": 86400
+  },
+  "gaz_creation": 15758915,
+  "note": "Compile avec optimizer_runs=200 (FOUNDRY_OPTIMIZER_RUNS=200) pour tenir sous le plafond de gaz de creation de Sepolia ; le profil lz par defaut est a 20000.",
+  "statut": "NON INSTALLEE sur le wrapper : deployee et configuree. Demonstration, pas de production.",
+  "mesure": "2026-10-18 08:51"
+}

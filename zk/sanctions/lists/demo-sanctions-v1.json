@@ -2,7 +2,7 @@
   "listId": "demo-sanctions-v1",
   "version": 1,
   "date": "2026-10-18",
-  "source": "us_ofac_sdn (entrees Digital Currency Address), sous-ensemble releve dans mandala-onchain/exchanges/ibm/reference/compliance-ref.ts le 2026-10-18, NON reverifie contre la liste officielle ; plus deux entrees de test de l'atelier",
+  "source": "us_ofac_sdn (entrees Digital Currency Address), sous-ensemble releve le 2026-10-18, NON reverifie contre la liste officielle ; plus deux entrees de test de l'atelier",
   "statut": "LISTE DE DEMONSTRATION. Ce n'est pas une liste de conformite officielle, elle n'est ni complete ni a jour.",
   "entries": [
     {"type": "address", "id": "0x8589427373d6d84e98730d7795d8f6f8731fda16", "label": "Tornado Cash (designation OFAC publique)"},

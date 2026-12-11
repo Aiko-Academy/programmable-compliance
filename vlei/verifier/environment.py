@@ -10,14 +10,14 @@ Two things, and nothing else:
    it here.
 
 2. File confinement. keripy writes by default under `/usr/local/var/keri` or `~/.keri`.
-   All of the ecosystem's state must live under `toolkit/vlei/.etat/`, so we rewrite the head of
+   All of the ecosystem's state must live under `vlei/.etat/`, so we rewrite the head of
    the path of every hio and keripy filing class (`HeadDirPath`, `AltHeadDirPath`, `TempHeadDir`)
    to a given folder.
 """
 import os
 from pathlib import Path
 
-RACINE = Path(__file__).resolve().parents[1]  # toolkit/vlei
+RACINE = Path(__file__).resolve().parents[1]  # vlei
 ETAT = RACINE / ".etat"
 LIBSODIUM = RACINE / ".deps" / "libsodium" / "lib"
 

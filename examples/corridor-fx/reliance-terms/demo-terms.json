@@ -1,0 +1,15 @@
+{
+  "status": "DEMO: illustrative terms, no legal effect, to be replaced by terms agreed with the relying party and its counsel",
+  "version": 1,
+  "relyingParty": "FI A (source) and FI B (arrival), each for its own leg",
+  "allocation": {
+    "scheme": 1,
+    "label": "the relying party bears the loss",
+    "summary": "If the evidence proves wrong after reliance, the relying party that accepted it bears the loss on its own leg; no recourse is recorded against the verifier or the issuer chain."
+  },
+  "dispute": {
+    "route": "bilateral discussion, then the arbitration route agreed in the participants' agreement",
+    "responsibleParty": "the relying party that invoked the attestation",
+    "limitationPeriod": "to be set in the participants' agreement"
+  }
+}

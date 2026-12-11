@@ -1,0 +1,10 @@
+{
+  "GnarkSanctionsAdapter": "0xf0E639aCcC836664Def1e4CCC4ecba3F718E0a65",
+  "SanctionsNonMembershipVerifier": "0x48eF0544AB03B61b91131aCEDA3a250Bc3e62C8c",
+  "SanctionsRootRegistry": "0x1b7c97667813b0f1eccE8D2103B816477e84c1f4",
+  "SanctionsRootRegistryMinInterval": 3600,
+  "SanctionsRootRegistryPublisher": "deployeur de demonstration (DEPLOYER_PRIVATE_KEY)",
+  "circuit": "sanctions-non-membership-v1",
+  "rail": "Besu QBFT, SGD Testnet",
+  "statut": "setup de demonstration, pas de production"
+}

@@ -1,7 +1,11 @@
 // Sanctions list root on BOTH chains (lot 6, 2026-10-18): publish the SAME root, then re-read it.
 //   node examples/corridor-fx/sanctions-roots.mjs guard  [--list demo-sanctions-v1] [--expected 0x...] [--tolerance-s 600] [--max-age-s 604800]
-//   node examples/corridor-fx/sanctions-roots.mjs publish --root 0x... --version N [--list demo-sanctions-v1]
-//        (key read BY NAME: PUBLISHER_PRIVATE_KEY, defaulting to DEPLOYER_PRIVATE_KEY, the demonstration publisher)
+//   node examples/corridor-fx/sanctions-roots.mjs publish --root 0x... --version N [--list demo-sanctions-v1] [--key-from FILE:NAME]
+//        (key read BY NAME: PUBLISHER_PRIVATE_KEY, defaulting to DEPLOYER_PRIVATE_KEY, the demonstration publisher; or NAME
+//        in FILE with --key-from. Since the deployer rotation of 2026-10-25 the registries' immutable publisher is the
+//        previous deployer 0x0012b891, so DEPLOYER_PRIVATE_KEY reverts NotPublisher.) Each chain is simulated first, skipped
+//        when its version is already at or above N (a scheduled rerun is harmless), then sent through txutil (legacy on
+//        Sepolia with a gas price floor, bounded wait): on 2026-11-05 a plain ethers send hung before broadcasting.
 // --expected: the root that the `prove-sanctions root` tool computes from the snapshot; the guard fails if a chain differs from it.
 // The guard fails (code 1) if the roots differ, if the timestamp gap exceeds the tolerance, or if a root is
 // stale. The registries are read from the circuit's tracer (`<chainId>-sanctions-nonmembership.json`, key SanctionsRootRegistry); as long as they are not
@@ -10,6 +14,10 @@ import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Contract, JsonRpcProvider, Wallet, id } from 'ethers';
+import { appeler, fournisseur } from './txutil.mjs';
+import { cleDepuis } from './key-file.mjs';
+
+export { cleDepuis };
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ABI = [
@@ -21,6 +29,17 @@ export const LISTE_PAR_DEFAUT = 'demo-sanctions-v1';
 export const LIST_ID = id(LISTE_PAR_DEFAUT);
 /** Default freshness window of the guard: the policies' one (`maxRootAge`, read by `listsOf`), 7 days.  */
 export const FENETRE_PAR_DEFAUT_S = 604800;
+
+/** Pure logic: publish on a chain only when its current list version is below the offered one (the registry refuses
+ *  a version that does not increase; a rerun after success must do nothing).  */
+export function aPublier(versionCourante, versionOfferte) {
+  return BigInt(versionCourante) < BigInt(versionOfferte);
+}
+
+/** The folder of `.env.local` and `.env`: PC_ENV_DIR, else the root of this repository (never a folder above it). */
+export function dossierEnv() {
+  return process.env.PC_ENV_DIR || join(here, '..', '..');
+}
 
 /** Pure logic. `a` and `b`: { chain, root, publishedAt, listVersion }; `now` in seconds. Returns the list of discrepancies.  */
 export function comparer(a, b, { toleranceS = 600, maxAgeS = FENETRE_PAR_DEFAUT_S, now = Math.floor(Date.now() / 1000) } = {}) {
@@ -38,7 +57,7 @@ export function comparer(a, b, { toleranceS = 600, maxAgeS = FENETRE_PAR_DEFAUT_
 function env(nom) {
   for (const f of ['.env.local', '.env']) {
     try {
-      const m = readFileSync(join(process.env.PC_ENV_DIR || join(here, '..', '..', '..'), f), 'utf8').match(new RegExp(`^${nom}=(.*)$`, 'm'));
+      const m = readFileSync(join(dossierEnv(), f), 'utf8').match(new RegExp(`^${nom}=(.*)$`, 'm'));
       // An EMPTY value is not a value: `.env.local` can carry `NOM=` and mask `.env` (empty RPC = localhost, silent loop).
       const v = m ? m[1].replace(/^["']|["']$/g, '') : '';
       if (v) return v;
@@ -60,8 +79,8 @@ function rpcDe(c) {
 function chaines() {
   const root = join(here, '..', '..', 'deployments');
   return [
-    { nom: 'sepolia', rpc: 'SEPOLIA_RPC_URL', defaut: 'https://ethereum-sepolia-rpc.publicnode.com', zk: lire(join(root, '11155111-sanctions-nonmembership.json')) },
-    { nom: 'arbitrum-sepolia', rpc: 'ARBITRUM_SEPOLIA_RPC_URL', defaut: 'https://sepolia-rollup.arbitrum.io/rpc', zk: lire(join(root, '421614-sanctions-nonmembership.json')) },
+    { nom: 'sepolia', tx: 'sepolia', rpc: 'SEPOLIA_RPC_URL', defaut: 'https://ethereum-sepolia-rpc.publicnode.com', zk: lire(join(root, '11155111-sanctions-nonmembership.json')) },
+    { nom: 'arbitrum-sepolia', tx: 'arbitrum', rpc: 'ARBITRUM_SEPOLIA_RPC_URL', defaut: 'https://sepolia-rollup.arbitrum.io/rpc', zk: lire(join(root, '421614-sanctions-nonmembership.json')) },
   ].map((c) => ({ ...c, registre: c.zk.SanctionsRootRegistry }));
 }
 
@@ -76,13 +95,19 @@ async function main() {
     const racine = arg('--root'), version = BigInt(arg('--version'));
     if (!/^0x[0-9a-fA-F]{64}$/.test(racine || '')) throw new Error('--root expected: 0x followed by 64 hex');
     let cle;
-    try { cle = env('PUBLISHER_PRIVATE_KEY'); } catch { cle = env('DEPLOYER_PRIVATE_KEY'); }
+    if (arg('--key-from')) cle = cleDepuis(arg('--key-from'));
+    else { try { cle = env('PUBLISHER_PRIVATE_KEY'); } catch { cle = env('DEPLOYER_PRIVATE_KEY'); } }
     for (const c of cs) {
-      const w = new Wallet(cle, new JsonRpcProvider(rpcDe(c)));
+      const w = new Wallet(cle, fournisseur(c.tx, { ...process.env, [c.rpc]: rpcDe(c) }));
       const reg = new Contract(c.registre, ABI, w);
+      const cur = await reg.current(listId);
+      if (!aPublier(cur.listVersion, version)) { console.log(`${c.nom}: already at version ${cur.listVersion}, nothing sent`); continue; }
+      try { await reg.publish.staticCall(listId, racine, version); } catch (e) {
+        throw new Error(`${c.nom}: simulation of publish reverts (${e.shortMessage || e.message}); signer ${w.address}, publisher ${await reg.publisher()}`);
+      }
       // Sepolia prices code creation very high, but a publication is plain storage: wide fixed limit.
-      await (await reg.publish(listId, racine, version, { gasLimit: 300000 })).wait();
-      console.log(`${c.nom}: root published (version ${version})`);
+      const recu = await appeler(w, c.tx, reg, 'publish', [listId, racine, version], { delaiMs: 240_000, gasLimit: 300_000n });
+      console.log(`${c.nom}: root published (version ${version}), tx ${recu.hash}, block ${recu.blockNumber}`);
     }
   } else if (mode !== 'guard') { console.error('usage: guard | publish'); process.exit(2); }
   const lus = [];

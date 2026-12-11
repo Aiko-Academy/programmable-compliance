@@ -24,7 +24,7 @@
 // agent's mandate and the granter's OOR upstream), its wallet linkage and its LEI against the expected LEI;
 // - FI FR, before sending, has the BENEFICIARY's vLEI presentation, its linkage and its expected LEI verified, then replays
 // in read mode the arrival policy (runFor on Arbitrum).
-// The attester (toolkit/vlei/attester/attester.mjs) then signs the EIP-712 proofs that each wrapper's policy verifies at the
+// The attester (vlei/attester/attester.mjs) then signs the EIP-712 proofs that each wrapper's policy verifies at the
 // gated transfer (payer at the source, beneficiary at arrival); the VleiReliedUpon event keeps the record.
 // Env: PC_VLEI_PAYER (record, default fi-fr-payeur), PC_VLEI_BENEFICIARY (default fi-sg1-beneficiaire), PC_VLEI_LEI_PAYER and
 // PC_VLEI_LEI_BENEFICIARY (expected LEIs, default those of the fi-fr-payeur and fi-sg1-beneficiaire records), VLEI_ATTESTER_PRIVATE_KEY
@@ -61,7 +61,7 @@ const fmt = (x) => formatUnits(x, 18);
 const log = (m) => console.log(m);
 
 function chargerEnv() {
-  const dir = process.env.PC_ENV_DIR || join(toolkit, '..');
+  const dir = process.env.PC_ENV_DIR || toolkit;
   for (const f of ['.env', '.env.local']) {
     try {
       for (const l of readFileSync(join(dir, f), 'utf8').split('\n')) {
@@ -214,8 +214,21 @@ async function attArrivee(c, uetr, vers, minOut, maxOut, ts, extra = [], proof =
   return proof ? encVlei(tous, proof) : enc(tous);
 }
 
+/** The two pools of the USD pivot (EURX/USDX, USDX/SGDX, 0.01 % tier), read once from the factory: the tracer names the
+ *  direct pool only, and a pass through the pivot moves these two (2026-11-11). */
+async function poolsPivot(c) {
+  if (c.poolsPivot) return c.poolsPivot;
+  const f = new Contract(c.tr.destination.uniswapV3Canonical.UniswapV3Factory, ['function getPool(address,address,uint24) view returns (address)'], c.arb);
+  const usdx = new Contract(c.d.USDX_pivot_TokenRep, ERC20, c.arb);
+  const eurusd = await avecEssais(() => f.getPool(c.d.EURX_reception_TokenRep, c.d.USDX_pivot_TokenRep, 100), { label: 'pivot pool' });
+  const usdsgd = await avecEssais(() => f.getPool(c.d.USDX_pivot_TokenRep, c.d.SGDX_delivery_TokenRep, 100), { label: 'pivot pool' });
+  c.poolsPivot = { usdx, eurusd, usdsgd };
+  return c.poolsPivot;
+}
+
 async function soldes(c) {
   const r = async (f) => avecEssais(f, { label: 'balance read' });
+  const pv = await poolsPivot(c);
   return {
     time: new Date().toISOString(),
     payer_wEURX: await r(() => c.wSrc.balanceOf(c.payer)), payer_EURX: await r(() => c.eurxSep.balanceOf(c.payer)),
@@ -224,9 +237,35 @@ async function soldes(c) {
     pool_EURX: await r(() => c.eurxArb.balanceOf(c.d.pool_EURX_SGDX)), pool_SGDX: await r(() => c.sgdx.balanceOf(c.d.pool_EURX_SGDX)),
     beneficiary_wSGDX: await r(() => c.wSgd.balanceOf(c.benef)), beneficiary_SGDX: await r(() => c.sgdx.balanceOf(c.benef)),
     composer_wEURX: await r(() => c.wEurArb.balanceOf(c.composer.target)),
+    eurusd_EURX: await r(() => c.eurxArb.balanceOf(pv.eurusd)), eurusd_USDX: await r(() => pv.usdx.balanceOf(pv.eurusd)),
+    usdsgd_USDX: await r(() => pv.usdx.balanceOf(pv.usdsgd)), usdsgd_SGDX: await r(() => c.sgdx.balanceOf(pv.usdsgd)),
   };
 }
 const lisible = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === 'bigint' ? fmt(v) : v]));
+
+// The map of the service shows each transaction as it lands and the balances under the level (owner, 2026-11-11): a
+// result made by suivi() prints one line per leg it records (PC_TX={...}) and one per balance read it stores
+// (PC_BALANCES={...}). The launcher relays the lines; the service turns them into events. Nothing else changes.
+const ID_CHAINE = { sepolia: 11155111, 'arbitrum-sepolia': 421614 };
+const annoncer = (type, o) => console.log(`PC_${type}=${JSON.stringify(o)}`);
+function annoncerJambe(j) {
+  const chainId = ID_CHAINE[j && j.chain];
+  if (chainId && typeof j.tx === 'string' && /^0x[0-9a-fA-F]{64}$/.test(j.tx)) annoncer('TX', { leg: j.leg, chainId, tx: j.tx, status: j.status ?? null });
+}
+function suivi(res) {
+  const legs = [];
+  Object.defineProperty(legs, 'push', { enumerable: false, value: (...ls) => { ls.forEach(annoncerJambe); return Array.prototype.push.apply(legs, ls); } });
+  legs.push(...(res.legs || []));
+  res.legs = legs;
+  if (res.balances_before) annoncer('BALANCES', { phase: 'before', ...res.balances_before });
+  return new Proxy(res, {
+    set(t, k, v) {
+      t[k] = v;
+      if ((k === 'balances_before' || k === 'balances_after') && v && typeof v === 'object') annoncer('BALANCES', { phase: k === 'balances_after' ? 'after' : 'before', ...v });
+      return true;
+    },
+  });
+}
 
 async function cotation(c, tokenIn, tokenOut, fee, montant) {
   const [out] = await c.quoter.quoteExactInputSingle.staticCall([tokenIn, tokenOut, montant, fee, 0]);
@@ -260,9 +299,12 @@ function param(c, composeMsg, montant, oftCmd = '0x') {
 // the rail therefore has only one screenable party on the source wrapper side (the payer), and the arrival leg has only one (the
 // beneficiary). The proofs are kind 2 items, code `sanctions-zkp-public`, in the SAME array as the attestation.
 const ZK_DIR = join(toolkit, 'zk', 'sanctions');
-const PROUVEUR = join(tmpdir(), 'prove-sanctions-corridor');
+// A host without Go names a prover built for it (its deployment cross-compiles the same
+// ./cmd/prove-sanctions): PC_SANCTIONS_PROVER. Elsewhere the prover is built from the tree before each proof, as before.
+const PROUVEUR = process.env.PC_SANCTIONS_PROVER || join(tmpdir(), 'prove-sanctions-corridor');
 const ZK_CODE = 'sanctions-zkp-public';
 function construireProuveur() {
+  if (process.env.PC_SANCTIONS_PROVER) { if (!existsSync(PROUVEUR)) throw new Error(`PC_SANCTIONS_PROVER names no file: ${PROUVEUR}`); return; }
   mkdirSync(dirname(PROUVEUR), { recursive: true });
   execFileSync('go', ['build', '-o', PROUVEUR, './cmd/prove-sanctions'], { cwd: ZK_DIR, stdio: 'pipe' });
 }
@@ -552,7 +594,7 @@ async function modeConforme(c, { partiePayeur = c.vleiPartiePayeur, fichier = 'l
   await exigerEurxDuWrap(c, MONTANT, { toutEnvelopper: true, lus: avant });
   if (!EXECUTE) return log('--dry : nothing is written');
 
-  const res = { schema: 2, pass: passe, amount_eur: fmt(MONTANT), route, direct_quote: fmt(direct), pivot_quote: fmt(pivot), expected_applied_rate: taux, reference_sgd_per_eur: ref, gap_to_reference_bps: Number(ecartBps.toFixed(2)), min_out: fmt(minOut), balances_before: lisible(avant), legs: [] };
+  const res = suivi({ schema: 2, pass: passe, amount_eur: fmt(MONTANT), route, direct_quote: fmt(direct), pivot_quote: fmt(pivot), expected_applied_rate: taux, reference_sgd_per_eur: ref, gap_to_reference_bps: Number(ecartBps.toFixed(2)), min_out: fmt(minOut), balances_before: lisible(avant), legs: [] });
   const jambe = (nom, chaine, recu, extra = {}) => res.legs.push({ leg: nom, chain: chaine, tx: recu.hash, block: recu.blockNumber, status: recu.status === 1 ? 'ok' : 'echec', ...extra });
 
   // 1. wrap: payer's approve then depositFor (a leg of the pass, no more hidden wrap)
@@ -741,6 +783,18 @@ async function modeRetour(c) {
   // delivery. Arrival refuses, the key is RESTORED (rotation: the return is also gated by this seal), the funds are returned.
   const sealArr = new Contract(c.d.TestSeal, ['function revokeKey(bytes32,address)', 'function registerKey(bytes32,address)', 'function isKeyActive(bytes32,address) view returns (bool)'], c.arb);
   const cleNoeud = c.noeud.address;
+  // THE ARRIVAL OPERATOR (2026-11-06): the arrival seal's owner and the composer's operator are IMMUTABLE and
+  // are still the previous deployer 0x0012b891 (rotation of 2026-10-25), so DEPLOYER_PRIVATE_KEY reverts NotOwner at revokeKey. The
+  // return's Arbitrum steps sign with the key named by PC_ARRIVAL_OPERATOR_KEY (default DEPLOYER_PRIVATE_KEY, read by NAME, never
+  // printed), checked on chain against both before anything is sent.
+  const nomOp = process.env.PC_ARRIVAL_OPERATOR_KEY || 'DEPLOYER_PRIVATE_KEY';
+  const opArb = new Wallet(cle(nomOp), c.arb);
+  const operateur = await new Contract(c.composer.target, ['function operator() view returns (address)'], c.arb).operator();
+  const proprio = await new Contract(sealArr.target, ['function owner() view returns (address)'], c.arb).owner();
+  if (operateur.toLowerCase() !== opArb.address.toLowerCase() || proprio.toLowerCase() !== opArb.address.toLowerCase()) {
+    throw new Error(`the composer's operator is ${operateur} and the arrival seal's owner ${proprio}, the key named ${nomOp} gives ${opArb.address}: set PC_ARRIVAL_OPERATOR_KEY to their key; nothing is sent`);
+  }
+  log(`arrival operator ${opArb.address} (key named ${nomOp}): the composer's operator and the arrival seal's owner`);
   // PC_RETURN_CAUSE=sanctions-beneficiaire: no key revocation; the sanctions proof of the arrival leg is made for an identifier OTHER
   // than the beneficiary (a listed beneficiary obtains no proof), arrival refuses, the funds come back.
   const SANC = process.env.PC_RETURN_CAUSE === 'sanctions-beneficiaire';
@@ -765,8 +819,8 @@ async function modeRetour(c) {
   log(JSON.stringify(lisible(avant), null, 2));
   if (!EXECUTE) return log('--dry : nothing is written');
   const res = { schema: 2, pass: 'return-residual', amount_eur: fmt(MONTANT), balances_before: lisible(avant), legs: [] };
-  const revoquer = () => envoyer(c.deployerArb, 'arbitrum', { to: sealArr.target, data: sealArr.interface.encodeFunctionData('revokeKey', [ORG, cleNoeud]) }, { label: 'revocation of the node key at the arrival seal' });
-  const restaurer = () => envoyer(c.deployerArb, 'arbitrum', { to: sealArr.target, data: sealArr.interface.encodeFunctionData('registerKey', [ORG, cleNoeud]) }, { label: 'restoration of the node key' });
+  const revoquer = () => envoyer(opArb, 'arbitrum', { to: sealArr.target, data: sealArr.interface.encodeFunctionData('revokeKey', [ORG, cleNoeud]) }, { label: 'revocation of the node key at the arrival seal' });
+  const restaurer = () => envoyer(opArb, 'arbitrum', { to: sealArr.target, data: sealArr.interface.encodeFunctionData('registerKey', [ORG, cleNoeud]) }, { label: 'restoration of the node key' });
   let cleRevoquee = false;
   try {
     const uetr = uetrVlei || nouveauUetr(), ts = Math.floor(Date.now() / 1000) - 5;
@@ -825,9 +879,9 @@ async function modeRetour(c) {
     const options = optionsRetour();
     const args = { debitAttestation: debit, creditAttestation: credit, extraOptions: options };
     const fraisR = await c.composer.quoteReturn(guid, args);
-    // callable by the original payer or the composer's operator (the deployer); the payer has no ETH on Arbitrum
-    const cP = c.composer.connect(c.deployerArb);
-    const rRet = await envoyer(c.deployerArb, 'arbitrum', { to: cP.target, data: cP.interface.encodeFunctionData('returnToSource', [guid, args]), value: fraisR, gasLimit: 3_000_000n }, { label: 'returnToSource', gasLimit: 3_000_000n });
+    // callable by the original payer or the composer's operator (opArb above); the payer has no ETH on Arbitrum
+    const cP = c.composer.connect(opArb);
+    const rRet = await envoyer(opArb, 'arbitrum', { to: cP.target, data: cP.interface.encodeFunctionData('returnToSource', [guid, args]), value: fraisR, gasLimit: 3_000_000n }, { label: 'returnToSource', gasLimit: 3_000_000n });
     res.legs.push({ leg: 'return-start', chain: 'arbitrum-sepolia', tx: rRet.hash, status: 'ok', layerzero_fees: fmt(fraisR) });
     // The payer must get back EXACTLY its pre-send balance (`avant`, taken after the preliminary wrap). An "at least
     // MONTANT" condition would be true from the start when the payer already holds other wEURX: defect seen on 2026-10-18.
@@ -851,7 +905,7 @@ async function modeRefusSanctions(c) {
   const LISTE = '0x7e57000000000000000000000000000000005a11'; // demonstration list identifier (address)
   const autre = '0x00000000000000000000000000000000000b0b0b'; // clean address: valid proof, but for ANOTHER identifier
   const uetr = nouveauUetr(), ts = Math.floor(Date.now() / 1000) - 5;
-  const res = { schema: 3, pass: 'refusal-sanctions', amount_eur: fmt(MONTANT), legs: [], list: 'SAN01 demo-sanctions-v1 (public demonstration list)' };
+  const res = suivi({ schema: 3, pass: 'refusal-sanctions', amount_eur: fmt(MONTANT), legs: [], list: 'SAN01 demo-sanctions-v1 (public demonstration list)' });
   const base = { wrapper: c.wSrc.target, chainid: c.tr.source.chainId, uetr, from: c.payer, to: c.adapter.target, party: 'from', montant: MONTANT };
   // (1) a listed party obtains NO proof: refusal before any transaction (code 3, no file)
   const dedans = prouverPartie(c, { ...base, id: LISTE });

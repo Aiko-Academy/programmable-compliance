@@ -102,7 +102,7 @@
       "licence": "AGPL-3.0"
     },
     "interfaces/ComplianceTypes.sol": {
-      "sha256": "2770cd80b078da3abbb4b69156b2186dcc7cfa10363832d20187ca3e86eed9bd",
+      "sha256": "ba2315ed66a63423c2c5fed7a541f0e187e8ee0a4b4e1df8b897557470837c5f",
       "licence": "AGPL-3.0"
     },
     "interfaces/IComplianceOFTAdapter.sol": {
@@ -114,19 +114,47 @@
       "licence": "AGPL-3.0"
     },
     "interfaces/IPolicyManager.sol": {
-      "sha256": "5e13eb6f9b99d07e56473abd64a988cf4cb863988abf3cd042433bdaf74bf475",
+      "sha256": "6579fb18e6df37f7470b8e167564ddf06a99184dd56c39ce5f028e373b5ac81b",
       "licence": "AGPL-3.0"
     },
     "interfaces/IPolicyWrapper.sol": {
-      "sha256": "144ae512e776e2f4cdeeefa191415ff885e40e1b7bb77cfb065a93f65897087e",
+      "sha256": "8bad097c7d97d677ea0afa077f745771a3760409bd5927fb4221341bac87f78d",
       "licence": "AGPL-3.0"
     },
     "deployments/11155111-layerzero-leg.json": {
       "sha256": "9c02f228fe547ffafc3d9cc1599b9b0bfaa2df040661657fb8d27279e249b32f",
       "licence": "data"
     },
+    "deployments/11155111-sanctions-nonmembership.json": {
+      "sha256": "6bcf181895cf2cafbd4392526c77d7f95f37d0895ec171aefcb007b3bc73893d",
+      "licence": "data"
+    },
+    "deployments/11155111-sanctions-wrapper.json": {
+      "sha256": "1959404f1de0507b0fc1c722e924ede8ffe8ebdb8295b118474b542be681dcd3",
+      "licence": "data"
+    },
+    "deployments/11155111-zk.json": {
+      "sha256": "0d1e90127e2472dcb8c5605d9b697c6a5650f8fcdfe7522a484a0cf2d5a23d7d",
+      "licence": "data"
+    },
     "deployments/421614-layerzero-leg.json": {
       "sha256": "88d1317637ad72eb5de8c755f543162857ff3a022b26667af2f827063242df05",
+      "licence": "data"
+    },
+    "deployments/421614-sanctions-arrivee.json": {
+      "sha256": "4159bf47757557b2ac6acd39f233c48e5e519a0b03e75bcd9dd5f5718c38d7e4",
+      "licence": "data"
+    },
+    "deployments/421614-sanctions-nonmembership.json": {
+      "sha256": "462f34ac32d1fce7fabddbe190aad308f0152a9788b2b03aa0fbe6bba31dc4cb",
+      "licence": "data"
+    },
+    "deployments/421614-sanctions-wrapper.json": {
+      "sha256": "980c5b730c4c8b239da007cb1e3747216ff4cc4ca765f0eb754fb18a62aaed13",
+      "licence": "data"
+    },
+    "deployments/421614-zk.json": {
+      "sha256": "c606f5c9a74b2ea1379d25c14b2daed7b7456ff4d09e17a644ae0d95893db224",
       "licence": "data"
     },
     "deployments/560048-EURX-token.json": {
@@ -135,6 +163,10 @@
     },
     "deployments/560048-SGDX-token.json": {
       "sha256": "7ba169bcfff8f1765020fc608cddb2c47f7c03a4a5cef7a19d30b416cbab58a2",
+      "licence": "data"
+    },
+    "deployments/560048-fx-source.json": {
+      "sha256": "300637cdb477a755e14af20a7c7765a4e5a2d24e64ef9d6fc274c46dce95d0b4",
       "licence": "data"
     },
     "deployments/560048-trust.json": {
@@ -169,8 +201,44 @@
       "sha256": "d94090c6008e5c66ea965eaec7c24f12a9b459e7a5f9060042a7f1bd0902991a",
       "licence": "data"
     },
+    "deployments/560048.json": {
+      "sha256": "e6dd5144dfc3a1e3ca3f30213d80b2ab389d9f3541407dd72a4f30d8a60bf1d8",
+      "licence": "data"
+    },
+    "deployments/6565-tEUR-CB-token.json": {
+      "sha256": "8c4c17f3fa9bf554dca1b2538ce0eafe1f59cb86b8ce453e7e8c57f9ccd5538f",
+      "licence": "data"
+    },
+    "deployments/6565-tEUR-TD-token.json": {
+      "sha256": "f9d9accbbdd08bd051a9c2517f5b558f0ea0667e68146c4e593bfa80a2e0adf5",
+      "licence": "data"
+    },
+    "deployments/6565-tEUR-token.json": {
+      "sha256": "5d7cbfa60ed9d3524b0eb1b35a5f5c83b1f627817a2837ec60e310fa2abf18af",
+      "licence": "data"
+    },
+    "deployments/6565-wtEUR-CB.json": {
+      "sha256": "7d4546c4ff59e319b2dbb1d46846f28150c8b51598b5f92435de6166dcc04c6c",
+      "licence": "data"
+    },
+    "deployments/6565-wtEUR-TD.json": {
+      "sha256": "c9227dc89324a95dfbd5d011f11281bcae292eb129a67b4119cba022dfd2c7ed",
+      "licence": "data"
+    },
+    "deployments/6565-wtEUR.json": {
+      "sha256": "5ffdb815a973a1b1c4cf227b115126b35c5f77276a82197cde1be0c79d0e8748",
+      "licence": "data"
+    },
+    "deployments/6565.json": {
+      "sha256": "a1011b80abdc99060339ab7f41a89fc66307808b4acaba7ffcc2c5e6f2c5a637",
+      "licence": "data"
+    },
+    "deployments/7020-sanctions-nonmembership.json": {
+      "sha256": "f0433debc21674bfbf8a7a537b8e8074564193504c8b5dfd607a54b4d7f68601",
+      "licence": "data"
+    },
     "deployments/fx-corridor.json": {
-      "sha256": "ae1ed3f38260468d831954e026312e8f3400e63b077505e9154623c8e8993dde",
+      "sha256": "ff7a0c737cdff3550b9a81fddee29f19437af4f78f59e0cdd3fe474ea1c70064",
       "licence": "data"
     },
     "deployments/hoodi-reference.json": {

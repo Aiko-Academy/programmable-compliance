@@ -9,7 +9,7 @@ import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
  * @title ComplianceKeyRegistry
  * @notice On-chain registry of institutional signing keys (secp256r1 / P-256), per the on-chain
  *         proof-verification deck. Maps an organization id to its active public key(s), with rotation
- *         + revocation, the on-chain counterpart of mandala-node's `mandala_peer_keys`
+ *         + revocation, the on-chain counterpart of a settlement node's peer key table
  *         (institutional_public_key_pem), which the InstitutionSignatureVerifier consults.
  *
  *         orgId is an opaque bytes32 (e.g. keccak256(nodeId) or a BIC-derived id). A key is the affine

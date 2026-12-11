@@ -6,6 +6,7 @@ Called by `ecosystem.sh`:
 
     python tools/orchestrator.py issue      # AIDs, OOBI, registries, credentials (idempotent)
     python tools/orchestrator.py revoke     # revokes the demonstration OOR (pers-fifr-ancien)
+    python tools/orchestrator.py renew-mandate  # reissues the agent's Transfer Mandate alone (root and AIDs untouched)
     python tools/orchestrator.py export     # CESR presentations and JSON sheets for the EVM side
     python tools/orchestrator.py status       # summary of .etat/registre.json
 
@@ -15,7 +16,7 @@ registries) is kept in `.etat/registre.json`: a step already done is skipped.
 
 DATA KEPT AS SPELLED, not prose: the state keys (`aids`, `registres`, `nom`, `emetteur`,
 `porteur`, `admis`, `grant`, `revocations`, `oobis`, `mandat`, `racine`, `temoins`, `entites`,
-`delegueePar`, `libelle`, `entite`, `ecrit`), the registry table REGISTRES, the presentation and
+`delegueePar`, `libelle`, `entite`, `ecrit`, `mandatsAnterieurs`, `cle`, `remplaceLe`), the registry table REGISTRES, the presentation and
 entity identifiers (`oor-pers-fifr`, `pers-fifr`, `reg-qvi-test`, `temoin-1`, ...), the `kli`
 arguments and subcommands, and the config file name `ecosysteme`. They are the shared vocabulary of
 `.etat/registre.json`, config/entities.json, tools/lei.py, verifier/cli.py, verifier/binding.py and
@@ -431,6 +432,26 @@ def etape_credentials(reg):
                                {"d": "", "oor": {"n": oor, "s": S_OOR, "o": "I2I"}})
 
 
+def etape_renouveler_mandat(reg):
+    """Reissues each agent's Transfer Mandate alone: a new credential (new SAID, `validiteJours` from now), the same
+    OOR edge and the same agent AID. Every AID, registry and other credential, the pinned root included, stays as it
+    is (no `--reset`). The previous mandate is neither revoked nor deleted: its TEL keeps its issuance, and the state
+    keeps its record under `mandatsAnterieurs`. A mandate not yet admitted is resumed, not replaced."""
+    for a, e in ENT.items():
+        if not e.get("mandate"):
+            continue
+        cle = f"mandat-{a}"
+        ancien = reg["credentials"].get(cle)
+        if not (ancien and ancien.get("admis")):
+            continue
+        quand = maintenant().replace(microsecond=0).isoformat().replace("+00:00", "Z")
+        reg.setdefault("mandatsAnterieurs", []).append({"cle": cle, **ancien, "remplaceLe": quand})
+        del reg["credentials"][cle]
+        ecrire_registre(reg)
+        dire(f"{cle} {ancien['said']} kept under mandatsAnterieurs; a new one is issued")
+    etape_credentials(reg)
+
+
 # ----------------------------------------------------------------------------------------------
 # Exports
 
@@ -509,8 +530,8 @@ def etape_exporter(reg):
         r = resultats.get(p["credential"])
         if r is None:
             continue
-        cesr = f"toolkit/vlei/sorties/presentations/{p['credential']}.cesr"
-        conf = "toolkit/vlei/sorties/config-verificateur.json"
+        cesr = f"vlei/sorties/presentations/{p['credential']}.cesr"
+        conf = "vlei/sorties/config-verificateur.json"
         sous = "mandate" if r.get("role") == "MANDAT" else "presentation"
         fiche = {
             "party": nom,
@@ -528,7 +549,7 @@ def etape_exporter(reg):
             "verdictAtExport": r.get("verdict"),
             "verifiedAt": r.get("checkedAt"),
             "presentation": cesr,
-            "verifierCall": (f"toolkit/vlei/vlei-verifier {sous} --cesr {cesr} "
+            "verifierCall": (f"vlei/vlei-verifier {sous} --cesr {cesr} "
                                   f"--said {r.get('credentialSaid')} --config {conf}"),
             "contract": {
                 "since": "repository root (paths relative to the caller's current folder)",
@@ -541,11 +562,11 @@ def etape_exporter(reg):
             },
         }
         if r.get("role") == "OOR":
-            fiche["bindingCall"] = (f"toolkit/vlei/vlei-verifier binding verify --binding <binding.json> "
+            fiche["bindingCall"] = (f"vlei/vlei-verifier binding verify --binding <binding.json> "
                                      f"--cesr {cesr} --config {conf} --chain-id <chainId> --address <0x...>")
         if r.get("role") == "MANDAT":
             fiche["mandate"] = r.get("mandate")
-            fiche["intentCall"] = (f"toolkit/vlei/vlei-verifier intent --cesr {cesr} "
+            fiche["intentCall"] = (f"vlei/vlei-verifier intent --cesr {cesr} "
                                        f"--said {r.get('credentialSaid')} --config {conf} "
                                        f"--amount <decimal> --asset <asset> [--a <ISO 8601 UTC>]")
         (parties / f"{nom}.json").write_text(json.dumps(fiche, indent=2, ensure_ascii=False) + "\n")
@@ -590,6 +611,8 @@ def main(argv):
         etape_registres(reg)
         etape_credentials(reg)
         dire(f"issuance finished in {time.time() - debut:.0f} s")
+    elif cmd == "renew-mandate":
+        etape_renouveler_mandat(reg)
     elif cmd == "export":
         etape_exporter(reg)
     elif cmd == "revoke":

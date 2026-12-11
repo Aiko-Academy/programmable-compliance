@@ -1,0 +1,8 @@
+{
+  "HolderKycAdapter": "0x117b1cBEe8e3e262014b49fAC6A321e1B322c29b",
+  "HolderKycGroth16Verifier": "0x00C2266243744790C31532fB1fff1C9b1502c46f",
+  "SanctionsAdapter": "0xE189F54aB553665ad7041877CF7e7164b5e0116b",
+  "SanctionsGroth16Verifier": "0x04B756cd2Bd433f75b0D099fE7B62358ADf448c1",
+  "ZkCheckRegistry": "0x486b374C51fAEe2FcA9f8A7c29A41C09cb4993a0",
+  "block": 11935248
+}

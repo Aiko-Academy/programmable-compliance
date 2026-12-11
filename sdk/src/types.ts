@@ -1,4 +1,4 @@
-// GL1 Programmable Compliance Toolkit, SDK: the whitepaper types (figures 2 and 3), as the pack builds
+// Programmable Compliance Toolkit, SDK: the white paper types (figures 2 and 3), as the pack builds
 // them off chain and encodes them for the Policy Manager. No invented values: these types describe.
 
 export type Hex = `0x${string}`;

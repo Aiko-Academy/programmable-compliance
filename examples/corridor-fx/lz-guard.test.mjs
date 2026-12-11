@@ -2,7 +2,9 @@
 // Run: node --test examples/corridor-fx/lz-guard.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluer, exposer } from './lz-guard.mjs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { evaluer, exposer, dossierEnv } from './lz-guard.mjs';
 
 const sain = { canaux: [{ chain: 'arbitrum-sepolia', oapp: '0xA', srcEid: 40161, pending: 0n }], alertes: [{ chain: 'arbitrum-sepolia', oapp: '0xA', count: 0 }] };
 
@@ -25,4 +27,11 @@ test('exposure: one counter per channel and per OApp', () => {
   const t = exposer({ canaux: [{ ...sain.canaux[0], pending: 3n }], alertes: sain.alertes });
   assert.match(t, /pc_lz_pending_messages\{chain="arbitrum-sepolia",oapp="0xA",srceid="40161"\} 3/);
   assert.match(t, /pc_lz_receive_alerts\{chain="arbitrum-sepolia",oapp="0xA"\} 0/);
+});
+
+test('without PC_ENV_DIR the env files are read at the repository root, never above it', () => {
+  const avant = process.env.PC_ENV_DIR;
+  delete process.env.PC_ENV_DIR;
+  try { assert.equal(dossierEnv(), join(dirname(fileURLToPath(import.meta.url)), '..', '..')); }
+  finally { if (avant !== undefined) process.env.PC_ENV_DIR = avant; }
 });

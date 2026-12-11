@@ -7,7 +7,7 @@ import {IPolicyManager, IExtractor} from "./interfaces/IPolicyManager.sol";
 
 /**
  * @title PolicyManager
- * @notice The Policy Manager of the GL1 white paper (Key Feature 3): the orchestration layer between the Policy
+ * @notice The Policy Manager of the reference white paper (Key Feature 3): the orchestration layer between the Policy
  *         Wrappers and the evaluation modules. Written for the pack, under AGPL-3.0, with the calling convention that
  *         the policies already in service on Hoodi expect (`run`, `postRun`, `onInstall`, `onUninstall`,
  *         results None/Allowed/Continue, refusal by `PolicyRejected(reason)`), so that they plug in without

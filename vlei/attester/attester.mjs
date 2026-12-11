@@ -1,7 +1,7 @@
 // The vLEI attester: the bridge between off-chain KERI/ACDC verification and the `VleiAttestationPolicy` of the wrappers.
 //
 // It signs ONLY if the checks pass, all of them replayed on every call (nothing is kept in cache):
-//   1. the holder's presentation is valid for the vLEI verifier (`toolkit/vlei/vlei-verifier`): signatures and key states
+//   1. the holder's presentation is valid for the vLEI verifier (`vlei/vlei-verifier`): signatures and key states
 //      re-read from the witnesses, credential chain up to the PINNED root, authorized schemas, TEL status at the moment of
 //      the check; for an agent, the mandate is verified and the intent (amount, asset, maturity) is checked;
 //   2. the wallet is attached to the holder IN BOTH DIRECTIONS: the attachment statement is signed by the holder's current
@@ -14,8 +14,8 @@
 // the record only serves to find the presentation and to refuse an inconsistency between what it announces and what is verified.
 //
 // Command-line usage (from the repository root):
-//   node toolkit/vlei/attester/attester.mjs bind     --party fi-fr-payeur --chain 11155111 --evm-key BANK_FR_PRIVATE_KEY
-//   node toolkit/vlei/attester/attester.mjs verify --party fi-fr-payeur --chain 11155111 --address 0x... [--amount 1000.00]
+//   node vlei/attester/attester.mjs bind     --party fi-fr-payeur --chain 11155111 --evm-key BANK_FR_PRIVATE_KEY
+//   node vlei/attester/attester.mjs verify --party fi-fr-payeur --chain 11155111 --address 0x... [--amount 1000.00]
 //                                                      [--asset EURX] [--expected-lei DEMO...]
 // The attester's key is sourced by NAME (VLEI_ATTESTER_PRIVATE_KEY); no key is ever printed.
 // Attachments live in `sorties/liaisons/`; VLEI_LIAISONS_DIR moves them (the tests never overwrite the live ones).
@@ -23,11 +23,12 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { cleDepuis } from '../../examples/corridor-fx/key-file.mjs';
 import { Wallet, SigningKey, keccak256, toUtf8Bytes, hexlify, parseUnits, formatUnits, verifyMessage, getAddress, ZeroHash } from 'ethers';
 
 const ICI = dirname(fileURLToPath(import.meta.url));
 export const VLEI = resolve(ICI, '..');
-export const RACINE_DEPOT = resolve(VLEI, '..', '..');
+export const RACINE_DEPOT = resolve(VLEI, '..');
 const VERIFICATEUR = join(VLEI, 'vlei-verifier');
 const CONFIG = join(VLEI, 'sorties', 'config-verificateur.json');
 /** Read on each call: a test can point elsewhere without touching the live attachments. */
@@ -231,6 +232,10 @@ export async function attester({ name: nom, chainId, wallet, asset, policy, uetr
 }
 
 // ── command line ────────────────────────────────────────────────────────────────────────────────────────────────
+/** `--key-from FILE:NAME` goes through the one reader of key files (examples/corridor-fx/key-file.mjs): trust rule C on
+ * the file, 64 hex digits as the value, never printed. */
+export { cleDepuis };
+
 function arg(nom, defaut) {
   const i = process.argv.indexOf(`--${nom}`);
   return i > 0 ? process.argv[i + 1] : defaut;
@@ -242,8 +247,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const chain = Number(arg('chain'));
   if (cmd === 'bind') {
     const nomCle = arg('evm-key');
-    const cle = process.env[nomCle];
-    if (!cle) throw new Error(`EVM key ${nomCle} absent from the environment (source .env.local by name)`);
+    const depuis = arg('key-from');
+    const cle = depuis ? cleDepuis(depuis) : process.env[nomCle];
+    if (!cle) throw new Error(`EVM key ${nomCle} absent from the environment; give --key-from FILE:NAME`);
     console.log(JSON.stringify(lier(nom, chain, cle), null, 2));
   } else if (cmd === 'verify') {
     const p = partie(nom);
@@ -257,7 +263,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     }, null, 2));
     process.exitCode = pres.verdict && l.verdict && (!kyc || kyc.verdict) ? 0 : 1;
   } else {
-    console.error('usage: attester.mjs bind|verifier --party NAME --chain ID [--evm-key KEY_NAME | --address 0x.. [--amount D] [--asset A] [--expected-lei LEI]]');
+    console.error('usage: attester.mjs bind|verifier --party NAME --chain ID [--evm-key KEY_NAME | --key-from FILE:NAME | --address 0x.. [--amount D] [--asset A] [--expected-lei LEI]]');
     process.exitCode = 2;
   }
 }

@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# vLEI TEST ecosystem (KERI, ACDC, CESR, TEL) by keripy 1.2.14, all under toolkit/vlei/.
+# vLEI TEST ecosystem (KERI, ACDC, CESR, TEL) by keripy 1.2.14, all under vlei/.
 #
 #   ./ecosystem.sh install        Python 3.12.14 venv, local libsodium, pinned sources
 #   ./ecosystem.sh up               3 KERI witnesses and schema server (idempotent, 127.0.0.1 only)
 #   ./ecosystem.sh issue          AIDs, OOBI, registries, credentials, exports (idempotent)
 #   ./ecosystem.sh issue --reset   complete reset then issuance
 #   ./ecosystem.sh revoke         revokes the demonstration OOR (pers-fifr-ancien) through its registry
+#   ./ecosystem.sh renew-mandate  reissues the agent's Transfer Mandate alone (30 days); root, AIDs, other credentials untouched
 #   ./ecosystem.sh export         CESR presentations and JSON records into sorties/
 #   ./ecosystem.sh prove-lei      proof of absence of the fictitious LEIs in GLEIF (HTTP 404 expected)
 #   ./ecosystem.sh status         processes, ports and state summary
@@ -34,10 +35,35 @@ lock() { awk -v n="$1" '$1 == n { print $'"$2"' }' "$ICI/sources.lock"; }
 witness_ports() { "$PY" -c 'import json,sys; c=json.load(open(sys.argv[1])); [print(k, v["port"]) for k, v in c["witnesses"].items()]' "$ICI/config/entities.json"; }
 schema_port() { "$PY" -c 'import json,sys; print(json.load(open(sys.argv[1]))["schemaServer"]["port"])' "$ICI/config/entities.json"; }
 
+# libsodium: the copy compiled into .deps (macOS), or the system's on Linux (pysodium finds it through ldconfig).
+sodium_present() {
+  [[ -f "$ICI/.deps/libsodium/lib/libsodium.dylib" || -f "$ICI/.deps/libsodium/lib/libsodium.so" ]] && return 0
+  [[ "$(uname -s)" == Linux ]] && ldconfig -p 2>/dev/null | grep -q 'libsodium\.so'
+}
+
+# uv: the one on the PATH, or, on a host without it, bootstrapped from PyPI into .cache/uv-boot at the
+# version and hashes of uv-boot.lock; the system Python only runs pip there, never the vLEI code.
+ensure_uv() {
+  command -v uv >/dev/null 2>&1 && return 0
+  local boot="$ICI/.cache/uv-boot"
+  if [[ ! -x "$boot/bin/uv" ]]; then
+    dire "uv from PyPI into .cache/uv-boot (uv-boot.lock, hashes required)"
+    python3 -m venv "$boot"
+    "$boot/bin/pip" install -q --disable-pip-version-check --require-hashes --no-deps --only-binary :all: -r "$ICI/uv-boot.lock"
+  fi
+  export PATH="$boot/bin:$PATH"
+}
+
 # ---------------------------------------------------------------------------------------------
 do_install() {
   mkdir -p "$ICI/.deps/src" "$ICI/.sources" "$ICI/.cache"
 
+  ensure_uv
+  # a venv on another Python than the pinned one cannot hold the lock (hio 0.6.19 needs >= 3.12.6): rebuilt
+  if [[ -x "$PY" ]] && [[ "$("$PY" -c 'import platform; print(platform.python_version())')" != "$PYTHON_VERSION" ]]; then
+    dire "venv on Python $("$PY" -c 'import platform; print(platform.python_version())'), the lock wants $PYTHON_VERSION: rebuilt"
+    rm -rf "$VENV"
+  fi
   if [[ ! -x "$PY" ]]; then
     if ! uv python find "$PYTHON_VERSION" >/dev/null 2>&1; then
       # No Python 3.12.14 on the machine: uv installs it INSIDE the folder, not in ~/.local.
@@ -49,7 +75,7 @@ do_install() {
   dire "Python packages (requirements.lock, hashes required)"
   uv pip sync -q --python "$PY" --require-hashes "$ICI/requirements.lock"
 
-  if [[ ! -f "$ICI/.deps/libsodium/lib/libsodium.dylib" && ! -f "$ICI/.deps/libsodium/lib/libsodium.so" ]]; then
+  if ! sodium_present; then
     local url sha arch
     url="$(lock libsodium 2)"; sha="$(lock libsodium 4)"; sha="${sha#sha256:}"
     arch="$ICI/.deps/src/$(basename "$url")"
@@ -104,7 +130,7 @@ lancer() {  # name, command...
 }
 
 up() {
-  [[ -x "$PY" && -f "$ICI/.deps/libsodium/lib/libsodium.dylib" && -d "$ICI/.sources/vLEI" ]] || do_install
+  [[ -x "$PY" && -d "$ICI/.sources/vLEI" ]] && sodium_present || do_install
   mkdir -p "$PIDS" "$JOURNAL"
   chmod 700 "$ETAT"
   local nom port ps
@@ -203,7 +229,12 @@ case "$cmd" in
     "$PY" "$ICI/tools/orchestrator.py" revoke
     "$PY" "$ICI/tools/orchestrator.py" export
     ;;
+  renew-mandate)
+    up
+    "$PY" "$ICI/tools/orchestrator.py" renew-mandate
+    "$PY" "$ICI/tools/orchestrator.py" export
+    ;;
   export) up; "$PY" "$ICI/tools/orchestrator.py" export ;;
   status) show_status ;;
-  *) sed -n '2,16p' "$0"; exit 2 ;;
+  *) sed -n '2,17p' "$0"; exit 2 ;;
 esac

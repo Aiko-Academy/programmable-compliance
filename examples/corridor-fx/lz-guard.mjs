@@ -44,10 +44,15 @@ export function exposer({ canaux, alertes }) {
   return out.join('\n') + '\n';
 }
 
+/** The folder of `.env.local` and `.env`: PC_ENV_DIR, else the root of this repository (never a folder above it). */
+export function dossierEnv() {
+  return process.env.PC_ENV_DIR || join(here, '..', '..');
+}
+
 function lireEnv(nom) {
   for (const f of ['.env.local', '.env']) {
     try {
-      const m = readFileSync(join(process.env.PC_ENV_DIR || join(here, '..', '..', '..'), f), 'utf8').match(new RegExp(`^${nom}=(.*)$`, 'm'));
+      const m = readFileSync(join(dossierEnv(), f), 'utf8').match(new RegExp(`^${nom}=(.*)$`, 'm'));
       if (m) return m[1].replace(/^["']|["']$/g, '');
     } catch { /* file absent : try the other one */ }
   }

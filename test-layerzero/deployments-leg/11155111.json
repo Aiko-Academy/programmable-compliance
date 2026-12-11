@@ -1,0 +1,18 @@
+{
+  "chainId": 11155111,
+  "explorer": "https://sepolia.etherscan.io",
+  "contracts": {
+    "TokenRep": "0x9731d7b334612e71cf79d3bd37b5e94499cba818",
+    "PolicyWrapperOZ4": "0x3d546a7df13581d46f3cdf6d19a19241d23dc54a",
+    "AtelierPolicyManager": "0x56c92830eeac8eab6df4a0c9b36e4172ff1f8511",
+    "ERC20TransferExtractor": "0x48660bd73791264d1ced1b3451e313a85d58c15b",
+    "AtelierIds": "0x50ac4aa1a067dfb22f56f61e04ac048d6ea1f2de",
+    "AtelierCreds": "0x48a64ce96e7b4650d97ce67d776f4c0f469afaf9",
+    "TestSeal": "0x958286a08a640cfab82736eb9e2b6e2a83e66db1",
+    "AtelierRequiredChecksPolicy": "0x936c06e0debe2c403c44b82cc8e010e2be1f4882",
+    "AtelierEnvelopeBindingPolicy": "0xc587566fd0712baa1557d76f76ef5538a765a325",
+    "AtelierIdentityGatedPolicy": "0xfab1730f5569fdaeaecef4b231a5a50f80944a63",
+    "TestAttestationValidatorPolicy": "0x36ad6ff5816e728ba0f0baa5221cbe82111054e1",
+    "ComplianceOFTAdapter": "0x87f449c15365f9ce871e65973f0afa6964b89083"
+  }
+}

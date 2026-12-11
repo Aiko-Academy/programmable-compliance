@@ -23,7 +23,7 @@
 //
 // `--block <n>` quotes at that block instead of the latest one (two readers of the same block must agree to the wei).
 //
-// The last line is GL1_FX_ROUTE=<json>: route, convertAmount and minOut of the chosen route, the values
+// The last line is PC_FX_ROUTE=<json>: route, convertAmount and minOut of the chosen route, the values
 // the sender puts in the compose payload and the destination attestation.
 
 import { readFileSync } from 'node:fs';
@@ -135,7 +135,7 @@ async function main() {
   console.log(`[${new Date().toISOString().slice(11, 19)}Z] quote for ${f18(amount)} EURX on ${RPC.replace('https://', '')}`);
   for (const q of quotes) console.log(`  route ${q.route} ${q.route === 0 ? 'direct EURX/SGDX      ' : 'pivot EURX/USDX/SGDX '}: ${q.out === null ? 'SET ASIDE (' + q.error + ')' : f18(q.out) + ' SGDX (estimated gas ' + q.gas + ')'}`);
   console.log(`  choice: route ${best.route}. ${reason}. floor ${f18(minOut)} SGDX (-${TOL_BPS} bps).`);
-  console.log('GL1_FX_ROUTE=' + JSON.stringify({
+  console.log('PC_FX_ROUTE=' + JSON.stringify({
     amountIn: amount.toString(), route: best.route, convertAmount: best.out.toString(), minOut: minOut.toString(), reason,
     quotes: quotes.map((q) => ({ route: q.route, out: q.out === null ? null : q.out.toString(), gas: q.gas ?? null })),
   }));

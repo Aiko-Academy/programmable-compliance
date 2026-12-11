@@ -1,0 +1,244 @@
+{
+  "at": "2026-11-11T14:32:04.179Z",
+  "rates": {
+    "date": "2026-11-10",
+    "eurUsd": 1.1214,
+    "eurSgd": 1.4335,
+    "usdSgd": 1.2783128232566436,
+    "source": "ECB euro foreign exchange reference rates of 2026-11-10 (eurofxref-daily.xml)"
+  },
+  "before": {
+    "direct_1000_EURX": "1468.843389321730116414",
+    "pivot_1000_EURX": "1468.666192013681077517"
+  },
+  "after": {
+    "direct_1000_EURX": "1433.247395534277479651",
+    "pivot_1000_EURX": "1433.026174224219824048"
+  },
+  "pools": {
+    "EURX/SGDX": {
+      "pool": "0x224a6c394d6B5307964E18E6A43Bb3b7984fe9AD",
+      "tick": -3602,
+      "price": 1.4335000000005962,
+      "liquidity": "15704979662279078803914578",
+      "band": [
+        -3701,
+        -3501
+      ]
+    },
+    "EURX/USDX": {
+      "pool": "0x179F7c1d4B351303f487A86340B0911ACd41A0c3",
+      "tick": 1145,
+      "price": 1.1214000000000002,
+      "liquidity": "18481822459120293918577796",
+      "band": [
+        1046,
+        1246
+      ]
+    },
+    "USDX/SGDX": {
+      "pool": "0x3D7C07FA75E7FdD5d9b019Ad45102e0f11B5D9d9",
+      "tick": -2456,
+      "price": 1.27831282325689,
+      "liquidity": "17293924921696201884224140",
+      "band": [
+        -2556,
+        -2356
+      ]
+    }
+  },
+  "txs": [
+    {
+      "label": "EURX/SGDX LP1 #3886 withdraw",
+      "hash": "0xcfbf93e540b05cd7ff43a6e2d0c9f2c40d1fbb14ac1f34e6879523a0b593e1c1"
+    },
+    {
+      "label": "EURX/SGDX LP1 #3886 collect",
+      "hash": "0x84aeaeac5742ff9ed7984b04252b736e21d4ab9cfa63c8e48dfbacdd887e5a9e"
+    },
+    {
+      "label": "EURX/SGDX LP2 #3887 withdraw",
+      "hash": "0x8a5e41c86f7eff1dd6a956e3214e287f97ab96704bda6f9e6dbe79c9999dd61b"
+    },
+    {
+      "label": "EURX/SGDX LP2 #3887 collect",
+      "hash": "0x575bdfdda35dfe0f00cc5da8b6b5e845362655086980abc4a28c5c0d8c4ba610"
+    },
+    {
+      "label": "EURX/SGDX approve the move",
+      "hash": "0x29e0e59bb72770820ca8717c98e475fc5008d2492e1ad4db8bb6302034d009f9"
+    },
+    {
+      "label": "EURX/SGDX move",
+      "hash": "0x0f923447b2d66caa7da205fc0bc97e0bd719970241921f2dc005f75e587ea740"
+    },
+    {
+      "label": "EURX/SGDX LP1 #3886 withdraw the dust",
+      "hash": "0x829e4e0a57b458613922b562d54242e666226ce492a982b3d6ac7365e1bfaa97"
+    },
+    {
+      "label": "EURX/SGDX LP1 #3886 collect the dust",
+      "hash": "0x99d362f2ac2a365c4c86982c035685db1474cdf875e072af9fb94a8aadec5870"
+    },
+    {
+      "label": "EURX/SGDX LP2 #3887 withdraw the dust",
+      "hash": "0x34db8c3784d68c78278e1e4dbc534b7ab18d83cca9100a2548bdb85d8fccef1d"
+    },
+    {
+      "label": "EURX/SGDX LP2 #3887 collect the dust",
+      "hash": "0xaa998cedbcbe5dc4a7bd17e65c922cd646383ca4e39d3ac5c0977e9ef0c936c7"
+    },
+    {
+      "label": "EURX/SGDX LP1 approve token0",
+      "hash": "0x426bbe7335a3b130b38daf0eac2c2bcaa43f6ddda39daae66523df57d0fd294a"
+    },
+    {
+      "label": "EURX/SGDX LP1 approve token1",
+      "hash": "0x896c018fc3687a58f7e4c94df177393c46e4f414fd20986be3a892ce0225ed91"
+    },
+    {
+      "label": "EURX/SGDX LP1 lay again [-3701, -3501]",
+      "hash": "0xc5f071161a5ae2a390751085e5729c0b1a2af01e7d6d2588a444e4d330932580"
+    },
+    {
+      "label": "EURX/SGDX LP2 approve token0",
+      "hash": "0x4631498c84efdfa78023d5c9acd59211f9e00fb9fab6a31a1bc8f6f2c9b7e81b"
+    },
+    {
+      "label": "EURX/SGDX LP2 approve token1",
+      "hash": "0xbd940b280ce66b8b3ca68cd95d766366231bf8990978b56118427f8297d5251f"
+    },
+    {
+      "label": "EURX/SGDX LP2 lay again [-3701, -3501]",
+      "hash": "0xd467f2d584dffbc1fe00ebd1cc95eef6e2f00fd2e000497d26be001c16a81e25"
+    },
+    {
+      "label": "EURX/USDX LP1 #3900 withdraw",
+      "hash": "0xa2e6b240722d6b29699f7c9d7f989b0560fdba35ef478cd28502dc9ae9add1ce"
+    },
+    {
+      "label": "EURX/USDX LP1 #3900 collect",
+      "hash": "0x6126a22cfbd502b8f89596f1e01d0549cd7069162c2aaf3ec99daacb7c78a528"
+    },
+    {
+      "label": "EURX/USDX LP2 #3902 withdraw",
+      "hash": "0x7ab8605f06efc590fa8f49a23225bc19ac32b99604d17e50be61c966021f525f"
+    },
+    {
+      "label": "EURX/USDX LP2 #3902 collect",
+      "hash": "0xa38fec3d50626313a798ccb6d3bf4f4d330953c1f217832e8df366dda66186e1"
+    },
+    {
+      "label": "EURX/USDX approve the move",
+      "hash": "0xf22310785afa5ad26035d27a953085ea5d933a9d3f563f966cb3f517a497c718"
+    },
+    {
+      "label": "EURX/USDX move",
+      "hash": "0xc30ef0cdd4192aecadfc996c408d4786461fecceaa7bffc35969c28668d460a3"
+    },
+    {
+      "label": "EURX/USDX LP1 #3900 withdraw the dust",
+      "hash": "0x1697ef633ac93cf2730e69e1bad9619b71baeb64bae815eac575d05206643563"
+    },
+    {
+      "label": "EURX/USDX LP1 #3900 collect the dust",
+      "hash": "0xff43213fc7fc5312b97ce800a19bc2527f304897e6f260713be44adcdc046bc3"
+    },
+    {
+      "label": "EURX/USDX LP2 #3902 withdraw the dust",
+      "hash": "0xa24d8672871d3b6b3f625502c5e714eafc19e7a8e6f93c15c959233d541f953e"
+    },
+    {
+      "label": "EURX/USDX LP2 #3902 collect the dust",
+      "hash": "0x1acb3195b48ca2ff912349c9dd7357fbd6e9226be4fe297475428b92c1d25bcd"
+    },
+    {
+      "label": "EURX/USDX LP1 approve token0",
+      "hash": "0x20f0bc2f0b1a43420ab67e5a32ad296145e13df650c29485ac88b6d6d399fb61"
+    },
+    {
+      "label": "EURX/USDX LP1 approve token1",
+      "hash": "0x32d8de730822100ea68a1b7eb096324e00acbb4187010dd9a823506a3354d197"
+    },
+    {
+      "label": "EURX/USDX LP1 lay again [1046, 1246]",
+      "hash": "0xc1b57160c7be2055cf4af015f81b0f294abf4e867ed588587362fda852bfccc0"
+    },
+    {
+      "label": "EURX/USDX LP2 approve token0",
+      "hash": "0x6c637b29aa5c05dc4f59c8fa78ada26464e212bc78f5e3e6e2f69bef7415c101"
+    },
+    {
+      "label": "EURX/USDX LP2 approve token1",
+      "hash": "0xe6e4192d2193975a38549c147ee8629c06a9c057436f213d8a4139f6edcd7544"
+    },
+    {
+      "label": "EURX/USDX LP2 lay again [1046, 1246]",
+      "hash": "0x7289cef3700f6c941853ede80144ff35ec295fc44db7f00e392b9102d4dc385e"
+    },
+    {
+      "label": "USDX/SGDX LP1 #3901 withdraw",
+      "hash": "0x5f62edf0b34c79ab10b924e4e4386bbb932e2d64068bc81de4a81a8355b0e00f"
+    },
+    {
+      "label": "USDX/SGDX LP1 #3901 collect",
+      "hash": "0xa1d6c5647fd315e0ef4bbcefbf0f6f07345d452d3446fb475932b94849bee8d8"
+    },
+    {
+      "label": "USDX/SGDX LP2 #3903 withdraw",
+      "hash": "0x241e4ca559466531a33e40e8d8fa2c8f01b94bcf0e6371e2cfcf1c8b84eb0a51"
+    },
+    {
+      "label": "USDX/SGDX LP2 #3903 collect",
+      "hash": "0x6dfeb8f8997d14bf48cd42f3b0b668a8cafc39303bc74bfb186fde8c1c0c268e"
+    },
+    {
+      "label": "USDX/SGDX approve the move",
+      "hash": "0x10a2261dd23539099ca8fe4dee05db284e2c79520dc7302794b94853d356c968"
+    },
+    {
+      "label": "USDX/SGDX move",
+      "hash": "0x0d835ddd60385a5e3693005b427c3e26d7ddfd7cbade8ad59c5dc8e3f1240533"
+    },
+    {
+      "label": "USDX/SGDX LP1 #3901 withdraw the dust",
+      "hash": "0x6d46a750b745a81ce6cc1728fa4227408eba02c65824759faf864aca2de77eb1"
+    },
+    {
+      "label": "USDX/SGDX LP1 #3901 collect the dust",
+      "hash": "0x1484e248832028de23105b17bac9750eef2d8def3ae1cabab19c69bcd6f240ef"
+    },
+    {
+      "label": "USDX/SGDX LP2 #3903 withdraw the dust",
+      "hash": "0xb3f9258f170f44e742f63a35d78e583b2d5bf1d383594a80062f7984412467f5"
+    },
+    {
+      "label": "USDX/SGDX LP2 #3903 collect the dust",
+      "hash": "0x31d0ab470bbd1e6cba5529cbf753ecb243bc30555ee95794feb539552ac46777"
+    },
+    {
+      "label": "USDX/SGDX LP1 approve token0",
+      "hash": "0x138d48aeb91534acac3753233e4e078cd9bd521e811e4bce591c32bdd882c8d4"
+    },
+    {
+      "label": "USDX/SGDX LP1 approve token1",
+      "hash": "0x77a8c60388b78e8bca0f7622bb52f1f8eae1217d635d409e65fda49ffd972c72"
+    },
+    {
+      "label": "USDX/SGDX LP1 lay again [-2556, -2356]",
+      "hash": "0x9e0fab6907d888295c38eafae490eded35fd6e83410c68eb38a1903003df723a"
+    },
+    {
+      "label": "USDX/SGDX LP2 approve token0",
+      "hash": "0x7c43dd88fdd1180533c45eb336a2cd3c7fd298aa57eb41491d55356c014295c3"
+    },
+    {
+      "label": "USDX/SGDX LP2 approve token1",
+      "hash": "0x629b909698c2ea92042941cb5e62859392bbf39f5412ae981b53cabd92d83cbe"
+    },
+    {
+      "label": "USDX/SGDX LP2 lay again [-2556, -2356]",
+      "hash": "0xdbf1a656a896125fe7a2c5331e918f2b975778d802db9c32ef2ca08d4e0ba4c7"
+    }
+  ]
+}

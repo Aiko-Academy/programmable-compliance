@@ -1,5 +1,36 @@
 # Changelog of the pack
 
+## The toolkit and its operational runners (2026-12-11)
+
+- `contracts/market/`: `MarketGate`, `MarketVenuePolicy`, `SignedPriceOracle`, `UnwrapMarketGate` and the
+  `IMorphoBlue` interface, for case 2D (a repo settled through a gated Morpho Blue market). `UnwrapMarketGate` is the
+  second mode: a market on the underlying tokens, the gate unwrapping on the way in and wrapping on the way out, the
+  seized collateral of a liquidation included, in the same transaction as the party's leg. Deploy scripts:
+  `scripts/DeployMarket.s.sol`, `DeployUnwrapMarket.s.sol`, `ReplaceMarketGate.s.sol`, `DeployStablecoinAssets.s.sol`,
+  `DeployTokenisedMoney.s.sol`. The collateral wrapper is read from the tracker `COLLATERAL_TRACKER` names.
+- Trackers: the sanctions registries, wrappers and verifiers on Sepolia, Arbitrum Sepolia and the SGD test network, the
+  FX source and the foundation on Hoodi, the tokenised money of the Shared Ledger; the corridor trackers under
+  `test-layerzero/deployments-leg/` (the corridor sources follow with the next generation of its wrappers).
+- `examples/corridor-fx/`: the live pass launcher, the corridor reset and its plan, the pool recentering on the ECB rate,
+  the two calibrations, the keepers of the sanctions root and of the vLEI wallet bindings, the reliance records and
+  terms, the tracker updates. `update-tracking-passes.mjs` writes this repository's `deployments/fx-corridor.json` by
+  default.
+- The sanctions ceremony: `zk/sanctions/ceremony.sh`, `cmd/ceremony`, `ceremony-output/` (circuit manifest, verifier,
+  verification key); the contributors are named by machine number.
+- vLEI: the guide, the ignore rules, the mandate renewal test, the uv bootstrap lock, and the current ecosystem,
+  orchestrator and attester.
+- SDK: `commitment()` takes the binding domain of the policy installed on the wrapper, and the institution signature
+  digest takes the verifier's own `DOMAIN_SEPARATOR()`, both read on chain by the caller (`bindingDomain`,
+  `domain.separator`): a policy or a verifier deployed before the rename of 2026-10-12 keeps its earlier domain.
+- Keys: the keepers read a key file only when it belongs to the user, has mode 600, is not a link and is ignored by
+  git (inside the tree); an error names the variable, never the value. `update-tracking-passes.mjs` refuses a flag
+  outside its usage.
+- Names: the runner output lines start with `PC_` (`PC_TX=`, `PC_BALANCES=`, `PC_LIVE_PASS=`, `PC_FX_RESET=`,
+  `PC_FX_ROUTE=`); the launcher reads `PC_ROOT`, `PC_LIVE_PASS_ARCHIVE`, `PC_LIVE_PASS_RUNNER`,
+  `PC_LIVE_PASS_RETRY_PAUSE_MS` and `PC_FX_INIT`; the keepers need `KEY_FROM` (no default); the white paper is cited as
+  the reference white paper.
+- The pack version is unchanged (0.1.1): no deployed contract changed; the core contracts changed in comments only.
+
 ## Only what a public chain records (2026-12-11)
 
 - A surface gate (`scripts/ci/check-surface.mjs`, rules in `scripts/ci/surface-rules.mjs` and `scripts/ci/surface-rules/`)

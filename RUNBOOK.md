@@ -276,7 +276,7 @@ node scripts/demo/route-agent.mjs [--amount 1000] [--tol-bps 30]
 ```
 
 It checks on the chain that the three tokens of the paths and the three pools are base tokens (it refuses if one is a
-wrapper), quotes both routes with the QuoterV2, and prints the choice with its reason, then a `GL1_FX_ROUTE={...}` line
+wrapper), quotes both routes with the QuoterV2, and prints the choice with its reason, then a `PC_FX_ROUTE={...}` line
 (route, quoted output, floor `minOut`).
 
 ### Returning a refused amount

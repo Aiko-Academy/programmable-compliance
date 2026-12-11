@@ -44,7 +44,7 @@
   "reference_fx": {
     "pair": "EUR/SGD",
     "sgd_per_eur": 1.4699548386,
-    "source": "snapshot USD-pivot migration 0117 (meme table que fx-spot.ts) : EUR->USD 1.1600672375 x USD->SGD 1.2671290000",
+    "source": "table de taux de reference d'aout 2026 (pivot USD) : EUR->USD 1.1600672375 x USD->SGD 1.2671290000",
     "measured_quote": "pool calibre fee 0,01 % : 50 EURX -> 73.490124119750509285 SGDX = 1.469802 SGD/EUR (ecart -1.04 bps = le palier)"
   },
   "calibration": {

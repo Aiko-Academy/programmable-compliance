@@ -1,0 +1,8 @@
+{
+  "PolicyWrapper": "0x85bFc427bfe49530f2b3f18A00b04A7497d01d15",
+  "block": 2067023,
+  "policyDescriptor": "0xcfb59d66a3c93f0546834c802865a45a3c3b012de0d0c6c7d1fd3c6416f3ab64",
+  "policyVersion": 9,
+  "symbol": "wtEUR-CB",
+  "underlying": "0x98eb2b8809725Fab754c9d61031aA2F5fbB5eADA"
+}

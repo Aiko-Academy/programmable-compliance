@@ -3,7 +3,7 @@
 pragma solidity ^0.8.28;
 
 /// @title ComplianceTypes
-/// @notice The structures from the GL1 whitepaper as they travel on chain.
+/// @notice The structures from the reference white paper as they travel on chain.
 ///
 ///         `CheckResult` and `AttestationItem` are the form that deployed policies decode from the
 ///         context (`abi.encode(AttestationItem[])`): a check result signed by an institution
