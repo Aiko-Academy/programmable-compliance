@@ -1,5 +1,17 @@
 # Changelog of the pack
 
+## The cross-chain corridor sources (2026-12-11)
+
+- `test-layerzero/`: the corridor's contracts, deploy and wiring scripts and tests, built with `FOUNDRY_PROFILE=lz`
+  against third-party code fetched at its pins (`scripts/corridor-deps.json`, `scripts/fetch-corridor-deps.mjs`); the
+  tests that need LayerZero's own test harness are not published.
+- `scripts/check-bytecode-corridor.mjs` compares the corridor contracts on Sepolia and Arbitrum Sepolia with that build
+  (`deployments/corridor-reference.json`).
+- Identifiers: the sample identifiers of the tests and examples were replaced by demonstration LEIs that GLEIF does not
+  know (`vlei/sorties/preuve-lei-absents-gleif.json`); the surface gate refuses any LEI written in capitals that the
+  tree has not proved absent (rule `real-lei`).
+- CI: every action is pinned by its commit, and forge by its release (v1.8.5).
+
 ## Keys never on a command line (2026-12-11)
 
 - `scripts/with-key.mjs`: runs a command with keys read by name from a key file (the user's, mode 600, not a link,
