@@ -104,3 +104,62 @@ test('every refusal exits 2 before the command runs, and shows no key', () => {
     } finally { chmodSync(k.d, 0o700); k.cleanup(); }
   }
 });
+
+// Round 2 (reviews of 36c21e69): the temporary folder's parent, stale folders, every key-like variable of the
+// caller, the exit code of a signalled command, and a key file under a sticky folder of root.
+test('a temporary folder parent that others may write (no sticky bit) is refused', () => {
+  const k = keyFile();
+  const open = mkdtempSync(join(k.d, 'open-'));
+  try {
+    chmodSync(open, 0o777);
+    const r = lancer(['--env-file', k.f, '--key', 'KEY_A', '--', process.execPath, '-e', '0'], { TMPDIR: open });
+    assert.equal(r.status, 2, r.stdout + r.stderr);
+    assert.match(r.stderr, /writable by group or others/);
+  } finally { chmodSync(open, 0o700); k.cleanup(); }
+});
+
+test("stale folders of a dead helper are removed at start, a live one's are kept", () => {
+  const k = keyFile();
+  const tmp = mkdtempSync(join(k.d, 'tmp-'));
+  try {
+    chmodSync(tmp, 0o700);
+    const dead = join(tmp, 'with-key-999999-stale');
+    const alive = join(tmp, `with-key-${process.pid}-alive`);
+    for (const p of [dead, alive]) { writeFileSync(join(k.d, 'x'), ''); spawnSync('mkdir', ['-m', '700', p]); }
+    const r = lancer(['--env-file', k.f, '--key', 'KEY_A', '--', process.execPath, '-e', '0'], { TMPDIR: tmp });
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(!existsSync(dead), 'the dead helper folder stayed');
+    assert.ok(existsSync(alive), 'a live helper folder was removed');
+  } finally { k.cleanup(); }
+});
+
+test("no key-like variable of the caller reaches the command, named or not", () => {
+  const k = keyFile();
+  const report = join(k.d, 'env.json');
+  try {
+    const child = `require('fs').writeFileSync(${JSON.stringify(report)}, JSON.stringify(Object.keys(process.env).filter((n) => /PRIVATE_KEY|MNEMONIC/i.test(n))))`;
+    const r = lancer(['--env-file', k.f, '--key', 'KEY_A', '--', process.execPath, '-e', child],
+      { OTHER_PRIVATE_KEY: B.privateKey, SOME_MNEMONIC: 'test test test', deployer_private_key: B.privateKey });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(JSON.parse(readFileSync(report, 'utf8')), []);
+  } finally { k.cleanup(); }
+});
+
+test('a command ended by a signal gives 128 plus the signal number', () => {
+  const k = keyFile();
+  try {
+    const r = lancer(['--env-file', k.f, '--key', 'KEY_A', '--', process.execPath, '-e', "process.kill(process.pid, 'SIGTERM')"]);
+    assert.equal(r.status, 143, r.stderr);
+  } finally { k.cleanup(); }
+});
+
+test('a key file under a sticky folder of root is accepted', { skip: !existsSync('/tmp') && 'no /tmp' }, () => {
+  const d = mkdtempSync('/tmp/with-key-test-');
+  try {
+    chmodSync(d, 0o700);
+    const f = join(d, 'keys');
+    writeFileSync(f, `KEY_A=${A.privateKey}\n`); chmodSync(f, 0o600);
+    const r = lancer(['--env-file', f, '--key', 'KEY_A', '--', process.execPath, '-e', '0']);
+    assert.equal(r.status, 0, r.stderr);
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
