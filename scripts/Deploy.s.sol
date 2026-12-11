@@ -25,7 +25,8 @@ import {ZkCheckRegistry} from "../contracts/verifiers/ZkCheckRegistry.sol";
  *         the Policy Manager, the extractor and the four policies. Writes `deployments/<chainId>.json`.
  *
  *         Variables: `OWNER` (the governing address; by default the deployer), `TEE_QUORUM` (1 by default).
- *         Example: `forge script scripts/Deploy.s.sol --rpc-url $RPC --broadcast --private-key $KEY`
+ *         Example: `node scripts/with-key.mjs --env-file <key file> --key <NAME> -- forge script scripts/Deploy.s.sol
+ *         --rpc-url $RPC --broadcast` (the key never on a command line: scripts/with-key.mjs)
  */
 contract Deploy is Script {
     struct Core {

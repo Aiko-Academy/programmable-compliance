@@ -1,5 +1,13 @@
 # Changelog of the pack
 
+## Keys never on a command line (2026-12-11)
+
+- `scripts/with-key.mjs`: runs a command with keys read by name from a key file (the user's, mode 600, not a link,
+  in folders no one else may write); each key becomes an encrypted keystore in a private temporary folder, handed to
+  Foundry through ETH_KEYSTORE and ETH_PASSWORD; only the addresses are printed.
+- The surface gate refuses any tracked line that passes a private key or a mnemonic on a command line (rule
+  `key-argv`); the deploy examples go through the helper.
+
 ## The toolkit and its operational runners (2026-12-11)
 
 - `contracts/market/`: `MarketGate`, `MarketVenuePolicy`, `SignedPriceOracle`, `UnwrapMarketGate` and the

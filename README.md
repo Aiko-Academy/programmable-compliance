@@ -112,7 +112,7 @@ Orchestrator (PvP), described by reference only: no ABI, interface or tracker fo
 | `test/` | Foundry tests, including the whole pipeline with P-256 signatures produced in the test | AGPL-3.0 |
 | `abi/` | ABIs. Those of the contracts `scripts/export-abi.mjs` lists are re-exported by it and match `MANIFEST.json`; the ABIs of five cross-chain corridor contracts have no source here and are checked against the chain only (`RUNBOOK.md`) | data |
 | `deployments/` | on-chain trackers; addresses are read from the chain, never invented | data |
-| `scripts/` | the deploy scripts (`Deploy*.s.sol`, `ReplaceMarketGate.s.sol`, `Admit.s.sol`, `Control.s.sol`, `TrustSigners.s.sol`), `export-abi.mjs`, `verifier-bytecode.mjs`, and the offline gates in `scripts/ci/` | AGPL-3.0 |
+| `scripts/` | the deploy scripts (`Deploy*.s.sol`, `ReplaceMarketGate.s.sol`, `Admit.s.sol`, `Control.s.sol`, `TrustSigners.s.sol`), `with-key.mjs` (signs with keys read by name, never on a command line), `export-abi.mjs`, `verifier-bytecode.mjs`, and the offline gates in `scripts/ci/` | AGPL-3.0 |
 | `sdk/` | TypeScript SDK `programmable-compliance-toolkit` | AGPL-3.0 |
 | `examples/` | `corridor-fx/` holds the operational runners of the cross-chain FX corridor (the live pass and its launcher, the reset, the pool calibration and recentering, the keepers of the sanctions root and of the vLEI bindings, the tracker updates) and its recorded results, all on public test networks | AGPL-3.0, results as data |
 | `test-layerzero/deployments-leg/` | the corridor trackers, read by the runners; the corridor sources follow with the next generation of its wrappers | data |

@@ -11,8 +11,8 @@ import {PolicyWrapper} from "../contracts/PolicyWrapper.sol";
  *         action emits the wrapper's event that the service reads as an evidencing record (action type, time,
  *         object, actor, outcome, transaction). The reason is written into the event: that is what an auditor will read.
  *
- *         forge script scripts/Control.s.sol --sig "restrict(address,address,bool,string)" <wrapper> <compte> true "regulatory order ..." \
- *           --rpc-url $RPC --broadcast --private-key $KEY
+ *         node scripts/with-key.mjs --env-file <key file> --key <NAME> -- forge script scripts/Control.s.sol \
+ *           --sig "restrict(address,address,bool,string)" <wrapper> <compte> true "regulatory order ..." --rpc-url $RPC --broadcast
  *         --sig "freeze(address,address,uint256,string)", "forcedTransfer(address,address,address,uint256,string)",
  *         "pause(address)", "unpause(address)"
  */

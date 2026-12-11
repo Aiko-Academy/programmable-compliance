@@ -42,7 +42,8 @@ from this surface alone: it is shown so that the wiring can be read and reused.
 ```
 forge script WireLZ.s.sol:WireLZ --sig 'check()' --rpc-url <rpc>
 forge script WireLZ.s.sol:WireLZ --sig 'run()' --rpc-url <rpc> --sender <owner>                     # simulation
-forge script WireLZ.s.sol:WireLZ --sig 'run()' --rpc-url <rpc> --private-key "$KEY" --broadcast     # sets
+node ../with-key.mjs --env-file <key file> --key <NAME> -- \
+  forge script WireLZ.s.sol:WireLZ --sig 'run()' --rpc-url <rpc> --broadcast                    # sets
 ```
 
 `run()` sets only what differs: the peer, the libraries, the config and the enforced options. A replay on a
