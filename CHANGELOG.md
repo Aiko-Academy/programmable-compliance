@@ -1,5 +1,15 @@
 # Changelog of the pack
 
+## Only what a public chain records (2026-12-11)
+
+- A surface gate (`scripts/ci/check-surface.mjs`, rules in `scripts/ci/surface-rules.mjs` and `scripts/ci/surface-rules/`)
+  judges every tracked file and every pushed commit; the commit-msg and pre-push hooks and the CI run it.
+- Removed, because they only ran on a local chain or a fork: the two anvil examples (`examples/transfer`, `examples/repo`),
+  the local run of the FX corridor (`examples/corridor-fx/run.sh`, `run.mjs`), the sanctions fixtures verified on a fork
+  only, the example token with its ABIs and deploy script. The recorded passes on the public test networks stay.
+- Removed: the demonstration film; a neutral cut may come back later.
+- The pack version is unchanged (0.1.1): no deployed contract, published ABI of a deployed contract or tracker changed.
+
 ## Demonstration material (2026-11-16)
 
 - `media/Cross-chain programmable compliance demonstration.mp4` replaced (3:49): the official LayerZero logo, from the

@@ -1,11 +1,6 @@
 [
   {
     "path": "README.md",
-    "rule": "brand",
-    "count": 1
-  },
-  {
-    "path": "README.md",
     "rule": "partner",
     "count": 1
   },

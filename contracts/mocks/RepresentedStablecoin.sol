@@ -7,7 +7,7 @@ import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
 /// @title RepresentedStablecoin
 /// @notice The representation, on the demonstration network, of a stablecoin that has no counterpart on this
 ///         network (same pattern as TokenisedMoneyMarketFund): issuance and redemption by ISSUER_ROLE only,
-///         never a public mint like ExampleToken. Not a holder guard: the pack's Policy Wrapper
+///         never a public mint. Not a holder guard: the pack's Policy Wrapper
 ///         carries the policy (transfer under policy).
 contract RepresentedStablecoin is ERC20, AccessControl {
     bytes32 public constant ISSUER_ROLE = keccak256("ISSUER_ROLE");

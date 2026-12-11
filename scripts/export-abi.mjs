@@ -9,7 +9,7 @@ const root = join(here, '..');
 const NAMES = ['PolicyManager', 'PolicyWrapper', 'ERC20TransferExtractor', 'RequiredChecksPolicy', 'EnvelopeBindingPolicy',
   'IdentityGatedPolicy', 'AttestationValidatorPolicy', 'IdentityRegistry', 'CredentialRegistry', 'VLEICredentialDataValidator',
   'ComplianceKeyRegistry', 'InstitutionSignatureVerifier', 'TeeTrustRegistry', 'TeeAttestationVerifier', 'ZkCheckRegistry',
-  'Groth16ZkAdapter', 'SanctionsGroth16Verifier', 'HolderKycGroth16Verifier', 'ExampleToken'];
+  'Groth16ZkAdapter', 'SanctionsGroth16Verifier', 'HolderKycGroth16Verifier'];
 for (const dir of ['sdk/abi', 'abi']) mkdirSync(join(root, dir), { recursive: true });
 let n = 0;
 for (const name of NAMES) {

@@ -8,7 +8,7 @@ institutional counterparties.
 
 ## The demonstration
 
-`media/Cross-chain programmable compliance demonstration.mp4` (3:49) shows the toolkit on a payment that is cross-border,
+The demonstration shows the toolkit on a payment that is cross-border,
 cross-currency and cross-chain: a French financial institution sends 1000 EURX, a euro token, and an institution in Singapore
 receives Singapore dollar tokens, on two test networks connected by LayerZero. It opens on one question: how can a ledger trust
 the compliance checks of a payment that comes from another ledger? It answers in three parts: verifying the parties, applying
@@ -31,11 +31,11 @@ compliance requirements, and exchanging trusted information.
   credential it relied upon.
 - If the counterparty is on a sanctions list, no proof can be made and nothing moves. The same outcome applies to a party
   without a credential, a revoked credential, an agent beyond its mandate, someone else's attestation, or a replay.
-- To rely on credentials across borders, institutions need to know which issuers to trust. Project SIMFONIA proposes
-  interoperable trust lists of recognised issuers, and supervisory confirmation that firms may rely on verified credentials.
+- To rely on credentials across borders, institutions need to know which issuers to trust: interoperable trust lists
+  of recognised issuers, and supervisory confirmation that firms may rely on verified credentials, answer that need.
   Credentials support each institution's compliance checks. They do not replace them.
 
-The film's figures come from the compliant pass of 2026-11-13, `examples/corridor-fx/live-result-2026-11-13-compliant.json`:
+The figures come from the compliant pass of 2026-11-13, `examples/corridor-fx/live-result-2026-11-13-compliant.json`:
 1000 EURX delivered as 1433.03 SGDX through the USD pivot, at 1.4330 SGD per EUR. The lock (Sepolia block 12127496) and the
 mint on the arrival ledger (Arbitrum Sepolia block 328890232, transaction
 `0x65496eaf98ae14132fbe145b303b4fbea319aeb6aa2d5a376044bde17b48143e`) are 80 seconds apart, by their block times. The
@@ -44,7 +44,7 @@ credential), `live-result-2026-11-13-agent-out-of-mandate.json` (an agent beyond
 `live-result-2026-11-13-theft.json` (someone else's attestation). The required DVNs are read from the chain by
 `node scripts/demo/wiring-check.mjs` (`deployments/fx-corridor.json`).
 
-The map of the demonstration, `https://gl1-pc.shared-ledger.eu/concept/corridor`, replays recorded passes for anyone; a live
+The map of the demonstration replays recorded passes for anyone; a live
 pass is started from the platform by a signed-in operator. Both read the contracts of `deployments/fx-corridor.json`. All of
 this runs on test networks, with a demo sanctions list and test credentials.
 
@@ -91,21 +91,6 @@ Expected: the first prints `surface propre` and `aucun refus`; the second ends w
 endpoint did not serve old blocks: pass your own node with `--rpc-sepolia` and `--rpc-arbitrum`. Details and the meaning
 of each check: `RUNBOOK.md`.
 
-## Run the examples
-
-Two end-to-end examples run on a local `anvil` chain and need only Foundry and Node. They import the SDK, which is a
-compiled output and is not in the repository: build it once.
-
-```
-npm install                            # once, at the root
-(cd sdk && npm ci && npm run build)    # once: compiles the SDK to sdk/dist
-bash examples/transfer/run.sh          # a compliant transfer, a refusal, a replay, an unwrap
-bash examples/repo/run.sh              # a repo in two legs, a price drop, a liquidation
-```
-
-Each ends with `example transfer : OK` or `example repo : OK` and exit code 0. `run.sh` builds the SDK itself if
-`sdk/dist` is missing.
-
 ## What the toolkit is
 
 The atom is a compliant transfer of a wrapped token:
@@ -121,14 +106,14 @@ Orchestrator (PvP), described by reference only: no ABI, interface or tracker fo
 |---|---|---|
 | `contracts/` | `PolicyWrapper`, `PolicyManager`, the ERC-20 extractor, the policies (presence, binding, identity, verification), the identity and credential registries, the signature and TEE verifiers, the ZK verifier registry | AGPL-3.0 |
 | `contracts/interfaces/` | `IPolicy`, `IPolicyManager`, `IPolicyWrapper`, `ComplianceTypes` | AGPL-3.0 |
-| `contracts/mocks/` | demonstration tokens: `ExampleToken`, `TokenisedMoneyMarketFund` (a tokenised money market fund with an issuer role and a fund manager role), `RepresentedStablecoin` | AGPL-3.0 |
+| `contracts/mocks/` | demonstration tokens: `TokenisedMoneyMarketFund` (a tokenised money market fund with an issuer role and a fund manager role), `RepresentedStablecoin` | AGPL-3.0 |
 | `contracts/verifiers-zk/` | two example Groth16 verifiers generated from circuits under GPL | GPL-3.0, separate module |
 | `test/` | Foundry tests, including the whole pipeline with P-256 signatures produced in the test | AGPL-3.0 |
 | `abi/` | ABIs. Those of the contracts in `contracts/` are re-exported by `scripts/export-abi.mjs` and match `MANIFEST.json`; the ABIs of five cross-chain corridor contracts have no source here and are checked against the chain only (`RUNBOOK.md`) | data |
 | `deployments/` | on-chain trackers; addresses are read from the chain, never invented | data |
 | `scripts/` | `export-abi.mjs`, `verifier-bytecode.mjs`, and the offline gates in `scripts/ci/` | AGPL-3.0 |
-| `sdk/` | TypeScript SDK `programmable-compliance-toolkit` used by the examples | AGPL-3.0 |
-| `examples/` | `transfer/` and `repo/` run on a local `anvil`; `corridor-fx/` holds the live-pass runner and the recorded results of the cross-chain FX corridor | AGPL-3.0, results as data |
+| `sdk/` | TypeScript SDK `programmable-compliance-toolkit` | AGPL-3.0 |
+| `examples/` | `corridor-fx/` holds the live-pass runner and the recorded results of the cross-chain FX corridor, all on public test networks | AGPL-3.0, results as data |
 | `vlei/`, `zk/` | the vLEI verification tooling (test ecosystem) and the sanctions circuits | AGPL-3.0 |
 | `scripts/demo/`, `scripts/wiring/` | read-only replays on the public test networks, and the complete LayerZero wiring of a corridor adapter with its read-back | AGPL-3.0 or MIT, per file |
 | `docs/` | SDK notes and test vectors | AGPL-3.0 |
