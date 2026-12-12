@@ -225,8 +225,16 @@ function answer(st, m) {
     case 'eth_getBlockByNumber': return { result: { number: hex(BLOCK), hash: '0x' + 'ab'.repeat(32), parentHash: '0x' + 'aa'.repeat(32), timestamp: hex(1765400000), gasLimit: hex(30000000), gasUsed: '0x0', baseFeePerGas: '0x1', miner: '0x' + '00'.repeat(20), transactions: [] } };
     case 'eth_getTransactionCount': return { result: hex(m.params?.[1] === 'pending' ? st.pending : st.latest) };
     case 'eth_getBalance': return { result: hex(st.balance) };
-    case 'eth_call': return { result: st.emptyCall ? '0x' : word(st.owner) };
-    case 'eth_getCode': return { result: '0x6080604052' };
+    // R2b-12c: a strict stub answers eth_call by (to, data) from st.calls, then st.fallback, and "0x" otherwise (what a
+    // codeless target answers); the default stub answers every eth_call with owner() = st.owner, as before
+    case 'eth_call': {
+      if (!st.strict) return { result: st.emptyCall ? '0x' : word(st.owner) };
+      const call = m.params?.[0] ?? {};
+      const [to, data] = [String(call.to ?? '').toLowerCase(), String(call.data ?? call.input ?? '').toLowerCase()];
+      return st.calls.get(`${to}|${data}`) ?? st.fallback?.(to, data) ?? { result: '0x' };
+    }
+    // R2b-12c: code from st.code (lower-case address to code), "0x" where none is set
+    case 'eth_getCode': return { result: st.code.get(String(m.params?.[0] ?? '').toLowerCase()) ?? '0x' };
     case 'eth_gasPrice': return { result: hex(1000000000) };
     case 'eth_maxPriorityFeePerGas': return { result: '0x1' };
     case 'eth_estimateGas': return { result: hex(21000) };
@@ -241,7 +249,7 @@ function answer(st, m) {
 // ones it says yes to without an answer (st.held), so a test can stop run-step while it waits on the chain.
 function stub(chainId, listenOn = '127.0.0.1') {
   const st = { chainId, latest: NONCE, pending: NONCE, balance: 10n * WEI, owner: SIGNER.address, emptyCall: false, status: 200,
-    requests: 0, gate: null, held: [] };
+    requests: 0, gate: null, held: [], strict: false, calls: new Map(), fallback: null, code: new Map() };
   const server = createServer((req, res) => {
     let raw = '';
     req.on('data', (c) => { raw += c; });
@@ -273,8 +281,9 @@ function stub(chainId, listenOn = '127.0.0.1') {
 // a simulation that exited 0.
 const FORGED_FOOTER = `RUN-STEP exit=0 nonce_after=${NONCE} block_after=${BLOCK}`;
 
-// cfg: exit (its code), estimated, marker; forgedFooter (print FORGED_FOOTER last); hang (write forge.pid, then wait
-// until killed); markDone (write forge-done just before exiting).
+// cfg: exit (its code), estimated (null: no "Estimated amount required" line), estimateTwice (that line twice), marker;
+// forgedFooter (print FORGED_FOOTER last); hang (write forge.pid, then wait until killed); markDone (write forge-done
+// just before exiting); record (the names of the variables whose values it also records, R2b-12c).
 const FAKE_FORGE = (dir) => `#!${process.execPath}
 // The fake forge of the run-step witness: records what it was given, prints a forge-like summary, exits as told.
 const fs = require('fs'); const path = require('path'); const crypto = require('crypto');
@@ -287,7 +296,7 @@ if (env.ETH_KEYSTORE) { try { keystoreAddress = JSON.parse(fs.readFileSync(env.E
 const values = Object.values(env).join('\\n').toLowerCase();
 fs.appendFileSync(path.join(dir, 'calls.jsonl'), JSON.stringify({
   argv, names: Object.keys(env).sort(),
-  values: Object.fromEntries(['FOUNDRY_PROFILE', 'MODEL_WRAP', 'SIGNER', 'ETH_FROM', 'TMPDIR', 'ETH_KEYSTORE', 'POSE_NAME'].map((n) => [n, env[n] ?? null])),
+  values: Object.fromEntries(['FOUNDRY_PROFILE', 'MODEL_WRAP', 'SIGNER', 'ETH_FROM', 'TMPDIR', 'ETH_KEYSTORE', 'POSE_NAME', ...(cfg.record ?? [])].map((n) => [n, env[n] ?? null])),
   rpcHash: env.FOUNDRY_ETH_RPC_URL ? crypto.createHash('sha256').update(env.FOUNDRY_ETH_RPC_URL).digest('hex') : null,
   keystoreAddress, passwordIsFile: env.ETH_PASSWORD ? fs.existsSync(env.ETH_PASSWORD) && fs.statSync(env.ETH_PASSWORD).isFile() : null,
   keyInEnv: fragments.some((k) => values.includes(k)),
@@ -306,7 +315,8 @@ console.log('Estimated gas price: 1.000000014 gwei');
 console.log('');
 console.log('Estimated total gas used for script: 250000');
 console.log('');
-console.log('Estimated amount required: ' + cfg.estimated + ' ETH');
+if (cfg.estimated !== null) console.log('Estimated amount required: ' + cfg.estimated + ' ETH');
+if (cfg.estimateTwice) console.log('Estimated amount required: ' + cfg.estimated + ' ETH');
 console.log('');
 console.log('==========================');
 if (cfg.forgedFooter) console.log(${JSON.stringify(FORGED_FOOTER)});
@@ -4164,5 +4174,1013 @@ test("R2b-3c round 3, (b): a folder of a checkout writable by group (775) is ref
     await t.test('control: every folder back at 755: accepted', async () => {
       await simulated(fx, 'src-wrap', 'every folder back at 755');
     });
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// R2b-12c (plan R2b-12 section 3, unit U3): run-step runs every keyed row of test-layerzero/run-step-table.mjs except
+// the two handover rows, and reads every on-chain precondition before forge (sections 4 F-D, 6 and 7 E, P, C, X; the
+// lead's additions from the reviews of U1 and R2b-9d). What these tests fix:
+//   - the fixture: test-layerzero/fixtures/step-table/ (U1's pin, private tracker, public tracker and discovery file),
+//     its fictional signer replaced by this file's random SIGNER, each successor that signer's CREATE at a nonce of its
+//     own (Arbitrum 10 to 14, Sepolia 20 to 24; both stubs answer nonce 42), recorded as update-tracker-set records it:
+//     the pin's successor, the private tracker's contracts{} and one generations[] entry (WRAP_EUR in lower case). A row
+//     runs in the runbook's state just before it: every CREATE of an earlier row recorded, none of a later one;
+//   - the chains: strict stubs. An eth_call is answered only at the (to, data) the plan names, on the chain it names;
+//     anywhere else it answers "0x", as a codeless target does. Code lies only at the recorded successors of a chain;
+//   - forge's argv and environment equal U1's golden output (run-step-table.test.mjs GOLDEN), its fictional signer and
+//     successors replaced by this fixture's; nothing else reaches forge;
+//   - a refusal names its component (step, rpc, discovery, successor, owner, precondition, create, identity,
+//     simulation); where the plan leaves two possible (an owner() that is both a probe and P5), both are accepted.
+// Red: every row but src-wrap and dest-wrap-sgd is an unknown step today (parseArgs, before the tree check); those two run
+// without the new checks.
+import { getCreateAddress, id as hashOfText, AbiCoder } from 'ethers';
+
+const STEP_TABLE = join(RACINE, 'test-layerzero', 'fixtures', 'step-table');
+const fromStepTable = (name) => JSON.parse(readFileSync(join(STEP_TABLE, name), 'utf8'));
+const TABLE_FIXTURE = {
+  pin: fromStepTable('pin.json'), privateTracker: fromStepTable('private-tracker.json'),
+  publicTracker: fromStepTable('public-tracker.json'), discovery: fromStepTable('discovery.json'),
+};
+// the predecessors as the fixture pin writes them (WRAP_SGD in lower case)
+const OLD = { [SEPOLIA]: TABLE_FIXTURE.pin.predecessor[SEPOLIA], [ARBITRUM]: TABLE_FIXTURE.pin.predecessor[ARBITRUM] };
+// what U1's golden output writes out: EIP-55 forms of values the fixture holds in lower case, the discovered values,
+// the second required DVN of each wiring side, and the test Safe of scripts/wiring/README.md
+const LITERAL = {
+  "OLD_WRAP_SGD": "0xd8b0f8795141a0B2736BeF452726A39d55638f40",
+  "PAYER": "0x1ac908b3159F972e17d238018686aBaE311BF543",
+  "BENEFICIARY": "0xBd64AedC8704a9ab7cfa9c61772021a0e0bef4b6",
+  "VERIFIER_SEP": "0x1009f06E2bec1c497e1BFc10B9AD814670da34e8",
+  "VERIFIER_ARB_ONE": "0x3a345992395512b5d43BF4F1CbbEe225F3163032",
+  "VERIFIER_ARB_TWO": "0xB1cdD4Da22D9e2a4231691Ed015B60de5A2424b8",
+  "MIRROR_ONE": "0x1ee904b6a2ED7ba152113e49298d98e71717ca0C",
+  "MIRROR_TWO": "0x486a97711A15844d93bF639c9d0F3D79Fd8e2490",
+  "DVN_SOURCE": "0x843139c725c2FB9814dE6A12fB890D8dBf3e1698",
+  "DVN_DESTINATION": "0xc6cec4e6b8F3DC87E676D06A24864081311EDa15",
+  "TEST_SAFE": "0x1C3467fa81202766C949433b1131f2f3eA41B8B7",
+};
+const ORG = {
+  "ONE": "0x1ee468e17f5d2455789e795fadd79233b34bccbb02518db3992e908933e223b8",
+  "TWO": "0x0fb76afc7b9d27a57b49e26e7fc740ca50d49d07534d09d0b93851e61d13572f",
+};
+// the LayerZero endpoint the private tracker records (T(lzEndpointV2))
+const ENDPOINT = TABLE_FIXTURE.privateTracker.lzEndpointV2;
+
+const SCRIPT_OF = {
+  RI: 'test-layerzero/ReplaceIdentity.s.sol:ReplaceIdentity',
+  RD: 'test-layerzero/RedeployDest.s.sol:RedeployDest',
+  RS: 'test-layerzero/RedeploySource.s.sol:RedeploySource',
+  CS: 'test-layerzero/CopySanctionsWrapper.s.sol:CopySanctionsWrapper',
+  PV: 'test-layerzero/PoseVlei.s.sol:PoseVlei',
+  WL: 'scripts/wiring/WireLZ.s.sol:WireLZ',
+};
+// the runbook (plan R2b-12 section 6), copied, never computed: [number, id, chain, script, function]
+const TABLE_RUNBOOK = [
+  [1, 'identity-source', SEPOLIA, 'RI', 'run()'],
+  [2, 'identity-dest', ARBITRUM, 'RI', 'run()'],
+  [3, 'dest-wrap-sgd', ARBITRUM, 'RD', 'wrapper()'],
+  [4, 'dest-wrap-eur', ARBITRUM, 'RD', 'wrapper()'],
+  [5, 'dest-gate-sgd', ARBITRUM, 'RD', 'gate()'],
+  [6, 'dest-gate-eur', ARBITRUM, 'RD', 'gate()'],
+  [7, 'dest-adapter', ARBITRUM, 'RD', 'adapter()'],
+  [8, 'src-wrap', SEPOLIA, 'RS', 'wrapper()'],
+  [9, 'src-gate', SEPOLIA, 'RS', 'gate()'],
+  [10, 'src-adapter', SEPOLIA, 'RS', 'adapter()'],
+  [11, 'src-receiver', SEPOLIA, 'RS', 'returnReceiver()'],
+  [12, 'src-admit-receiver', SEPOLIA, 'RS', 'admit()'],
+  [13, 'src-sanctions', SEPOLIA, 'CS', 'run()'],
+  [14, 'src-mirror-gate', SEPOLIA, 'RS', 'mirrorGate()'],
+  [15, 'src-mirror-keys', SEPOLIA, 'RS', 'mirrorKeys()'],
+  [16, 'src-gate-on-adapter', SEPOLIA, 'RS', 'beneficiaryGate()'],
+  [17, 'wire-src', SEPOLIA, 'WL', 'run()'],
+  [18, 'wire-dest', ARBITRUM, 'WL', 'run()'],
+  [19, 'dest-composer', ARBITRUM, 'RD', 'composer()'],
+  [20, 'dest-admit-composer', ARBITRUM, 'RD', 'admit()'],
+  [21, 'dest-sanctions', ARBITRUM, 'CS', 'run()'],
+  [22, 'dest-reserve', ARBITRUM, 'RD', 'reserve()'],
+  [23, 'src-bind', SEPOLIA, 'RS', 'bind()'],
+  [24, 'dest-vlei-deploy', ARBITRUM, 'PV', 'deployPolicy()'],
+  [25, 'dest-vlei-configure', ARBITRUM, 'PV', 'configurePolicy()'],
+  [26, 'src-vlei-deploy', SEPOLIA, 'PV', 'deployPolicy()'],
+  [27, 'src-vlei-configure', SEPOLIA, 'PV', 'configurePolicy()'],
+  [28, 'handover-src', SEPOLIA, 'WL', 'handover()'],
+  [29, 'handover-dest', ARBITRUM, 'WL', 'handover()'],
+];
+// the CREATE rows: the chain, the pin name created, and the nonce this fixture's signer creates it at
+const CREATE_OF = {
+  'dest-wrap-sgd': [ARBITRUM, 'WRAP_SGD', 10],
+  'dest-wrap-eur': [ARBITRUM, 'WRAP_EUR', 11],
+  'dest-adapter': [ARBITRUM, 'RECV_ADAPTER_EUR', 12],
+  'src-wrap': [SEPOLIA, 'WRAP_SRC', 20],
+  'src-adapter': [SEPOLIA, 'SRC_ADAPTER_FX', 21],
+  'src-receiver': [SEPOLIA, 'RETURN_RECEIVER', 22],
+  'src-mirror-gate': [SEPOLIA, 'BENEFICIARY_GATE', 23],
+  'dest-composer': [ARBITRUM, 'COMPOSER_ARBITRUM_FX', 13],
+  'dest-vlei-deploy': [ARBITRUM, 'VLEI_POLICY_DST', 14],
+  'src-vlei-deploy': [SEPOLIA, 'VLEI_POLICY_SRC', 24],
+};
+function runbookRow(id) {
+  const r = TABLE_RUNBOOK.find((x) => x[1] === id);
+  assert.ok(r, `fixture: no runbook row ${id}`);
+  return r;
+}
+// every variable a keyed row builds (U1's GOLDEN), recorded by the fake forge with its value
+const ROW_VARIABLES = [
+  'SIGNER', 'ACCOUNT', 'IDENTITY_REGISTRY', 'KYB_REGISTRY', 'MODEL_WRAP', 'POSE_NAME', 'NEW_WRAP', 'COUNT', 'MODEL_ADAPTER',
+  'MODEL_RETURN_RECEIVER', 'NEW_ADAPTER', 'ADAPTER', 'COMPOSER', 'CONDUITS', 'MODEL_BENEFICIARY_GATE', 'NEW_WRAP_SGD',
+  'NEW_BENEFICIARY_GATE', 'KEYS', 'THRESHOLDS', 'LOCAL_ADAPTER', 'REMOTE_ADAPTER', 'EXTRA_REQUIRED_DVN',
+  'ENFORCED_LZRECEIVE_GAS', 'ENFORCED_COMPOSE_GAS', 'MODEL_COMPOSER', 'MODEL_RECV', 'NEW_WRAP_EUR', 'NEW_RETURN_RECEIVER',
+  'NEW_COMPOSER', 'MODEL_POLICY', 'NEW_POLICY', 'VERIFIERS', 'NEW_OWNER', 'HANDOVER_CONFIRM', 'ALLOW_EOA_OWNER',
+  'REQUIRE_CONTRACT_OWNER', 'RECEIVE_OPTIONAL_DVN_COUNT',
+];
+// what forge always gets besides the row's variables (macOS: node adds __CF_USER_TEXT_ENCODING, see F2)
+const FORGE_BASE = new Set(['PATH', 'HOME', 'TMPDIR', 'FOUNDRY_PROFILE', 'FOUNDRY_ETH_RPC_URL',
+  ...(process.platform === 'darwin' ? ['__CF_USER_TEXT_ENCODING'] : [])]);
+
+/** U1's golden environment of a keyed row (run-step-table.test.mjs GOLDEN, plan section 6), with this fixture's signer
+ *  and successors. */
+function goldenEnvOf(id, news) {
+  const S = SIGNER.address;
+  const sep = OLD[SEPOLIA], arb = OLD[ARBITRUM], nsep = news[SEPOLIA], narb = news[ARBITRUM];
+  const gas = { ENFORCED_LZRECEIVE_GAS: '500000', ENFORCED_COMPOSE_GAS: '4500000' };
+  const golden = {
+    'identity-source': { SIGNER: S, ACCOUNT: LITERAL.PAYER, IDENTITY_REGISTRY: sep.IDS_SRC, KYB_REGISTRY: sep.CREDS_SRC },
+    'identity-dest': { SIGNER: S, ACCOUNT: LITERAL.BENEFICIARY, IDENTITY_REGISTRY: arb.IDS_DST, KYB_REGISTRY: arb.CREDS_DST },
+    'dest-wrap-sgd': { SIGNER: S, MODEL_WRAP: LITERAL.OLD_WRAP_SGD, POSE_NAME: 'WRAP_SGD' },
+    'dest-wrap-eur': { SIGNER: S, MODEL_WRAP: arb.WRAP_EUR, POSE_NAME: 'WRAP_EUR' },
+    'dest-gate-sgd': { SIGNER: S, MODEL_WRAP: LITERAL.OLD_WRAP_SGD, NEW_WRAP: narb.WRAP_SGD, COUNT: '3' },
+    'dest-gate-eur': { SIGNER: S, MODEL_WRAP: arb.WRAP_EUR, NEW_WRAP: narb.WRAP_EUR, COUNT: '3' },
+    'dest-adapter': { SIGNER: S, MODEL_ADAPTER: arb.RECV_ADAPTER_EUR, NEW_WRAP: narb.WRAP_EUR, POSE_NAME: 'RECV_ADAPTER_EUR' },
+    'src-wrap': { SIGNER: S, MODEL_WRAP: sep.WRAP_SRC, POSE_NAME: 'WRAP_SRC' },
+    'src-gate': { SIGNER: S, MODEL_WRAP: sep.WRAP_SRC, NEW_WRAP: nsep.WRAP_SRC, COUNT: '3' },
+    'src-adapter': { SIGNER: S, MODEL_ADAPTER: sep.SRC_ADAPTER_FX, NEW_WRAP: nsep.WRAP_SRC, POSE_NAME: 'SRC_ADAPTER_FX' },
+    'src-receiver': {
+      SIGNER: S, MODEL_RETURN_RECEIVER: sep.RETURN_RECEIVER, NEW_ADAPTER: nsep.SRC_ADAPTER_FX, NEW_WRAP: nsep.WRAP_SRC,
+      POSE_NAME: 'RETURN_RECEIVER',
+    },
+    'src-admit-receiver': { SIGNER: S, ADAPTER: nsep.SRC_ADAPTER_FX, COMPOSER: nsep.RETURN_RECEIVER },
+    'src-sanctions': {
+      SIGNER: S, MODEL_WRAP: sep.WRAP_SRC, NEW_WRAP: nsep.WRAP_SRC,
+      CONDUITS: `${sep.SRC_ADAPTER_FX}:${nsep.SRC_ADAPTER_FX},${sep.RETURN_RECEIVER}:${nsep.RETURN_RECEIVER}`,
+    },
+    'src-mirror-gate': {
+      SIGNER: S, MODEL_BENEFICIARY_GATE: sep.BENEFICIARY_GATE, NEW_WRAP_SGD: narb.WRAP_SGD, POSE_NAME: 'BENEFICIARY_GATE',
+    },
+    'src-mirror-keys': {
+      SIGNER: S, MODEL_BENEFICIARY_GATE: sep.BENEFICIARY_GATE, NEW_BENEFICIARY_GATE: nsep.BENEFICIARY_GATE,
+      KEYS: `${ORG.ONE}:${LITERAL.MIRROR_ONE},${ORG.TWO}:${LITERAL.MIRROR_TWO}`, THRESHOLDS: `${ORG.ONE}:2`,
+    },
+    'src-gate-on-adapter': {
+      SIGNER: S, NEW_ADAPTER: nsep.SRC_ADAPTER_FX, NEW_BENEFICIARY_GATE: nsep.BENEFICIARY_GATE, NEW_WRAP_SGD: narb.WRAP_SGD,
+    },
+    'wire-src': {
+      SIGNER: S, LOCAL_ADAPTER: nsep.SRC_ADAPTER_FX, REMOTE_ADAPTER: narb.RECV_ADAPTER_EUR,
+      EXTRA_REQUIRED_DVN: LITERAL.DVN_SOURCE, ...gas,
+    },
+    'wire-dest': {
+      SIGNER: S, LOCAL_ADAPTER: narb.RECV_ADAPTER_EUR, REMOTE_ADAPTER: nsep.SRC_ADAPTER_FX,
+      EXTRA_REQUIRED_DVN: LITERAL.DVN_DESTINATION, ...gas,
+    },
+    'dest-composer': {
+      SIGNER: S, MODEL_COMPOSER: arb.COMPOSER_ARBITRUM_FX, MODEL_RECV: arb.RECV_ADAPTER_EUR, NEW_ADAPTER: narb.RECV_ADAPTER_EUR,
+      NEW_WRAP_EUR: narb.WRAP_EUR, NEW_WRAP_SGD: narb.WRAP_SGD, NEW_RETURN_RECEIVER: nsep.RETURN_RECEIVER,
+      POSE_NAME: 'COMPOSER_ARBITRUM_FX',
+    },
+    'dest-admit-composer': { SIGNER: S, ADAPTER: narb.RECV_ADAPTER_EUR, COMPOSER: narb.COMPOSER_ARBITRUM_FX },
+    'dest-sanctions': {
+      SIGNER: S, MODEL_WRAP: LITERAL.OLD_WRAP_SGD, NEW_WRAP: narb.WRAP_SGD,
+      CONDUITS: `${arb.COMPOSER_ARBITRUM_FX}:${narb.COMPOSER_ARBITRUM_FX}`,
+    },
+    'dest-reserve': { SIGNER: S, MODEL_ADAPTER: arb.RECV_ADAPTER_EUR, NEW_ADAPTER: narb.RECV_ADAPTER_EUR },
+    'src-bind': {
+      SIGNER: S, MODEL_RETURN_RECEIVER: sep.RETURN_RECEIVER, NEW_RETURN_RECEIVER: nsep.RETURN_RECEIVER,
+      NEW_ADAPTER: nsep.SRC_ADAPTER_FX, NEW_WRAP: nsep.WRAP_SRC, NEW_COMPOSER: narb.COMPOSER_ARBITRUM_FX,
+    },
+    'dest-vlei-deploy': { SIGNER: S, MODEL_WRAP: LITERAL.OLD_WRAP_SGD, MODEL_POLICY: arb.VLEI_POLICY_DST, NEW_WRAP: narb.WRAP_SGD },
+    'dest-vlei-configure': {
+      SIGNER: S, MODEL_WRAP: LITERAL.OLD_WRAP_SGD, MODEL_POLICY: arb.VLEI_POLICY_DST, NEW_WRAP: narb.WRAP_SGD,
+      NEW_POLICY: narb.VLEI_POLICY_DST, VERIFIERS: `${LITERAL.VERIFIER_ARB_ONE},${LITERAL.VERIFIER_ARB_TWO}`, CONDUITS: '',
+    },
+    'src-vlei-deploy': { SIGNER: S, MODEL_WRAP: sep.WRAP_SRC, MODEL_POLICY: sep.VLEI_POLICY_SRC, NEW_WRAP: nsep.WRAP_SRC },
+    'src-vlei-configure': {
+      SIGNER: S, MODEL_WRAP: sep.WRAP_SRC, MODEL_POLICY: sep.VLEI_POLICY_SRC, NEW_WRAP: nsep.WRAP_SRC,
+      NEW_POLICY: nsep.VLEI_POLICY_SRC, VERIFIERS: LITERAL.VERIFIER_SEP, CONDUITS: `${sep.RETURN_RECEIVER}:${nsep.RETURN_RECEIVER}`,
+    },
+  }[id];
+  assert.ok(golden, `fixture: no golden environment for ${id}`);
+  return golden;
+}
+
+/** forge's argv for a row: the runbook's script and function, the signer as --sender, --force, Sepolia's flags. */
+function goldenArgvOf(id) {
+  const [, , chain, script, sig] = runbookRow(id);
+  return ['script', SCRIPT_OF[script], '--sig', sig, '--sender', SIGNER.address, '--force',
+    ...(chain === SEPOLIA ? ['--legacy', '--gas-estimate-multiplier', '900'] : [])];
+}
+
+/** The four files run-step reads (pin, trackers) and discovery.json as they stand just before row `id` of the runbook:
+ *  every CREATE of an earlier row recorded by this fixture's signer at its nonce (`nonces` overrides one), none later.
+ *  `news` holds each recorded successor in EIP-55 form. */
+function tableState(id, nonces = {}) {
+  const [at] = runbookRow(id);
+  const pin = structuredClone(TABLE_FIXTURE.pin);
+  const privateTracker = structuredClone(TABLE_FIXTURE.privateTracker);
+  const news = { [SEPOLIA]: {}, [ARBITRUM]: {} };
+  // the tracker's two older entries (no generation field) stay; one entry per CREATE recorded so far is added
+  privateTracker.generations = privateTracker.generations.filter((g) => g.generation !== 'neutral-tag');
+  for (const [number, rowId] of TABLE_RUNBOOK) {
+    if (!CREATE_OF[rowId]) continue;
+    const [chain, name, defaultNonce] = CREATE_OF[rowId];
+    const { side, replaced } = PIN_NAMES[chain];
+    const key = replaced[name];
+    const old = pin.predecessor[chain][name];
+    if (number >= at) {
+      pin.successor[chain][name] = null;
+      privateTracker[side].contracts[key] = old;
+      continue;
+    }
+    const nonce = nonces[rowId] ?? defaultNonce;
+    const made = getCreateAddress({ from: SIGNER.address, nonce });
+    news[chain][name] = made;
+    const written = name === 'WRAP_EUR' ? made.toLowerCase() : made;
+    pin.successor[chain][name] = written;
+    privateTracker[side].contracts[key] = written;
+    privateTracker.generations.push({
+      generation: 'neutral-tag', step: rowId, chainId: chain, date: new Date(Date.UTC(2026, 11, 13, number)).toISOString(),
+      source_commit: null, signer: SIGNER.address,
+      replaced: { [`${side}.${key}`]: getAddress(old) }, successor: { [`${side}.${key}`]: made },
+      txs: [{ tx: `0x${randomBytes(32).toString('hex')}`, nonce, block: (chain === SEPOLIA ? 9876000 : 337100000) + number }],
+    });
+  }
+  return {
+    pin, privateTracker, publicTracker: structuredClone(TABLE_FIXTURE.publicTracker),
+    discovery: structuredClone(TABLE_FIXTURE.discovery), news,
+  };
+}
+
+const TRUE_WORD = `0x${'0'.repeat(63)}1`;
+const ZERO_WORD = `0x${'0'.repeat(64)}`;
+const SOME_CODE = '0x6080604052';
+// an EIP-7702 delegation designator: what eth_getCode answers for an account that delegated its code
+const DELEGATED = `0xef0100${'ab'.repeat(20)}`;
+// the ccid each party's wallet is registered under (getIdentity returns a bytes32)
+const CCID = { [SEPOLIA]: hashOfText('fixture ccid of the payer'), [ARBITRUM]: hashOfText('fixture ccid of the beneficiary') };
+const selectorOf = (sig) => hashOfText(sig).slice(0, 10);
+/** The calldata of `sig` (its full signature) with `args`, in lower case. */
+function calldata(sig, args = []) {
+  const types = sig.slice(sig.indexOf('(') + 1, -1).split(',').filter(Boolean);
+  return `${selectorOf(sig)}${AbiCoder.defaultAbiCoder().encode(types, args).slice(2)}`.toLowerCase();
+}
+
+/** The two chains as they stand when `state` holds, as the plan says the old generation and the recorded successors
+ *  answer: per chain, eth_call answers by (to, data), code by address, and the identity registry's getIdentity. */
+function worldOf(state) {
+  const S = SIGNER.address;
+  const P = (c, n) => state.pin.predecessor[c][n];
+  const ns = state.news[SEPOLIA], na = state.news[ARBITRUM];
+  const w = {};
+  for (const c of [SEPOLIA, ARBITRUM]) w[c] = { calls: new Map(), code: new Map(), identities: new Map(), fallback: null };
+  const call = (c, to, sig, args, result) => w[c].calls.set(`${lower(to)}|${calldata(sig, args)}`, { result });
+  // section 6 probes of predecessors: the signer owns them; the old gate's relayer and the old composer's roles are its
+  for (const [c, n] of [[SEPOLIA, 'IDS_SRC'], [SEPOLIA, 'CREDS_SRC'], [SEPOLIA, 'MANAGER_SRC'], [SEPOLIA, 'WRAP_SRC'],
+    [SEPOLIA, 'RETURN_RECEIVER'], [SEPOLIA, 'ZK_POLICY_SRC'], [ARBITRUM, 'IDS_DST'], [ARBITRUM, 'CREDS_DST'],
+    [ARBITRUM, 'MANAGER_DST'], [ARBITRUM, 'WRAP_SGD'], [ARBITRUM, 'WRAP_EUR'], [ARBITRUM, 'ZK_POLICY_DST']]) {
+    call(c, P(c, n), 'owner()', [], word(S));
+  }
+  call(SEPOLIA, P(SEPOLIA, 'BENEFICIARY_GATE'), 'relayer()', [], word(S));
+  call(ARBITRUM, P(ARBITRUM, 'COMPOSER_ARBITRUM_FX'), 'operator()', [], word(S));
+  call(ARBITRUM, P(ARBITRUM, 'COMPOSER_ARBITRUM_FX'), 'complianceAdmin()', [], word(S));
+  // the model adapters are the test Safe's (rows 7, 10 and 22 read it), the model wrappers' manager is the reused one
+  // of their chain (rows 24 to 27 read it)
+  call(SEPOLIA, P(SEPOLIA, 'SRC_ADAPTER_FX'), 'owner()', [], word(LITERAL.TEST_SAFE));
+  call(ARBITRUM, P(ARBITRUM, 'RECV_ADAPTER_EUR'), 'owner()', [], word(LITERAL.TEST_SAFE));
+  call(SEPOLIA, P(SEPOLIA, 'WRAP_SRC'), 'policyManager()', [], word(P(SEPOLIA, 'MANAGER_SRC')));
+  call(ARBITRUM, P(ARBITRUM, 'WRAP_SGD'), 'policyManager()', [], word(P(ARBITRUM, 'MANAGER_DST')));
+  // each recorded successor: code on its own chain, its control getters (update-tracker-set STEPS) answer the signer
+  const CONTROL = { BENEFICIARY_GATE: ['relayer()'], COMPOSER_ARBITRUM_FX: ['operator()', 'complianceAdmin()'] };
+  for (const c of [SEPOLIA, ARBITRUM]) {
+    for (const [n, a] of Object.entries(state.news[c])) {
+      w[c].code.set(lower(a), SOME_CODE);
+      for (const g of CONTROL[n] ?? ['owner()']) call(c, a, g, [], word(S));
+    }
+  }
+  // X2: the new return receiver is unbound and is the new source pair's
+  if (ns.RETURN_RECEIVER) {
+    call(SEPOLIA, ns.RETURN_RECEIVER, 'trustedComposer()', [], ZERO_WORD);
+    call(SEPOLIA, ns.RETURN_RECEIVER, 'adapter()', [], word(ns.SRC_ADAPTER_FX));
+    call(SEPOLIA, ns.RETURN_RECEIVER, 'wrapper()', [], word(ns.WRAP_SRC));
+  }
+  // X3: the new composer is built for the new pair and the new receiver; the new gate guards the new SGD wrapper
+  if (ns.BENEFICIARY_GATE) call(SEPOLIA, ns.BENEFICIARY_GATE, 'arrivalWrapper()', [], word(na.WRAP_SGD));
+  if (na.COMPOSER_ARBITRUM_FX) {
+    const k = na.COMPOSER_ARBITRUM_FX;
+    call(ARBITRUM, k, 'returnReceiver()', [], word(ns.RETURN_RECEIVER));
+    call(ARBITRUM, k, 'adapter()', [], word(na.RECV_ADAPTER_EUR));
+    call(ARBITRUM, k, 'wrapperSgd()', [], word(na.WRAP_SGD));
+    call(ARBITRUM, k, 'wrapperEur()', [], word(na.WRAP_EUR));
+    call(ARBITRUM, na.RECV_ADAPTER_EUR, 'composers(address)', [k], TRUE_WORD);
+  }
+  // wire-src and wire-dest: each new adapter's endpoint is the tracker's, where the signer is its delegate
+  for (const [c, n] of [[SEPOLIA, 'SRC_ADAPTER_FX'], [ARBITRUM, 'RECV_ADAPTER_EUR']]) {
+    const a = state.news[c][n];
+    if (!a) continue;
+    call(c, a, 'endpoint()', [], word(ENDPOINT));
+    call(c, ENDPOINT, 'delegates(address)', [a], word(S));
+  }
+  // X1: each party's wallet is under its ccid in its chain's identity registry; every other address under none
+  const getIdentity = selectorOf('getIdentity(address)');
+  for (const [c, ids, party] of [[SEPOLIA, 'IDS_SRC', LITERAL.PAYER], [ARBITRUM, 'IDS_DST', LITERAL.BENEFICIARY]]) {
+    const registry = lower(P(c, ids));
+    const answers = w[c].identities;
+    answers.set(lower(party), { result: CCID[c] });
+    w[c].fallback = (to, data) => {
+      if (to !== registry || !data.startsWith(getIdentity) || data.length !== 74) return undefined;
+      return answers.get(`0x${data.slice(34)}`) ?? { result: ZERO_WORD };
+    };
+  }
+  return w;
+}
+
+function writeTreeJson(fx, rel, value) {
+  const p = join(fx.repo, rel);
+  writeFileSync(p, `${JSON.stringify(value, null, 2)}\n`);
+  chmodSync(p, 0o644);
+}
+
+/** discovery.json in the log folder, as redeploy-parity --discover writes it: a regular file of mode 600. */
+function writeDiscovery(fx, value) {
+  const p = join(fx.logDir, 'discovery.json');
+  rmSync(p, { recursive: true, force: true });
+  writeFileSync(p, typeof value === 'string' ? value : `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+  chmodSync(p, 0o600);
+  return p;
+}
+
+/** A fixture of the step table: the run-step fixture, its pin, trackers and discovery.json put in a runbook state by
+ *  fx.at(id), its stubs strict. fx.answer and fx.setCode change one answer of a chain after fx.at. */
+async function makeTableFixture({ sealed = true } = {}) {
+  const fx = await makeFixture({ sealed });
+  fx.sourceCommit = sealed ? fx.c0 : null;
+  const setForge = fx.setForge;
+  fx.setForge = (cfg = {}) => setForge({ record: ROW_VARIABLES, ...cfg });
+  fx.setForge({});
+  const stubOf = (chain) => (chain === SEPOLIA ? fx.sepolia : fx.arbitrum);
+  fx.at = (id, { nonces, edit, discovery = true } = {}) => {
+    const state = tableState(id, nonces);
+    state.pin.source_commit = fx.sourceCommit;
+    for (const g of state.privateTracker.generations) if (g.generation === 'neutral-tag') g.source_commit = fx.sourceCommit;
+    // the chains are as the honest records say; an edit changes the files only
+    fx.world = worldOf(state);
+    for (const c of [SEPOLIA, ARBITRUM]) {
+      Object.assign(stubOf(c).st, { strict: true, calls: fx.world[c].calls, code: fx.world[c].code, fallback: fx.world[c].fallback });
+    }
+    if (edit) edit(state);
+    writeTreeJson(fx, PIN, state.pin);
+    writeTreeJson(fx, PRIVATE_TRACKER, state.privateTracker);
+    writeTreeJson(fx, PUBLIC_TRACKER, state.publicTracker);
+    rmSync(join(fx.logDir, 'discovery.json'), { recursive: true, force: true });
+    if (discovery) writeDiscovery(fx, state.discovery);
+    fx.state = state;
+    return state;
+  };
+  fx.answer = (chain, to, sig, args, result) => {
+    stubOf(chain).st.calls.set(`${lower(to)}|${calldata(sig, args)}`, typeof result === 'string' ? { result } : result);
+  };
+  fx.setCode = (chain, a, code) => {
+    if (code === null) stubOf(chain).st.code.delete(lower(a));
+    else stubOf(chain).st.code.set(lower(a), code);
+  };
+  return fx;
+}
+
+async function withTableFixture(opts, body) {
+  const fx = await makeTableFixture(opts);
+  try { return await body(fx); } finally { fx.close(); }
+}
+
+/** An accepted simulation of row `id`: exit 0, forge run once with the row's golden argv, and the row's golden variables
+ *  with their values beside FORGE_BASE and nothing else, the RPC of the row's chain, no key; a log with its header and
+ *  footer. */
+async function acceptedRow(fx, id, label = id, opts = {}) {
+  const [, , chain] = runbookRow(id);
+  const before = listing(fx.logDir);
+  const calls = fx.scripts().length;
+  const r = await runStep(fx, SIM(id), opts);
+  const out = r.out + r.err;
+  assert.equal(r.status, 0, `${label}: exit ${r.status}, the simulation must be accepted\n${tail(out)}`);
+  noSecretIn(out, label);
+  const scripts = fx.scripts();
+  assert.equal(scripts.length, calls + 1, `${label}: forge script did not run once`);
+  const call = scripts.at(-1);
+  assert.deepEqual(call.argv, goldenArgvOf(id), `${label}: forge's argv is not the row's`);
+  checkForgeEnv(call, chain === SEPOLIA ? fx.sepolia.url : fx.arbitrum.url, label);
+  assert.equal(call.keyInEnv, false, `${label}: a key fragment in forge's environment`);
+  assert.deepEqual(keyLikeNames(call), [], `${label}: a key-like variable reached forge`);
+  const golden = goldenEnvOf(id, fx.state.news);
+  assert.deepEqual(call.names.filter((n) => !FORGE_BASE.has(n)).sort(), Object.keys(golden).sort(),
+    `${label}: forge is handed other variables than the row's`);
+  for (const [n, v] of Object.entries(golden)) assert.equal(call.values[n], v, `${label}: ${n} is not the row's value`);
+  const log = newLog(fx.logDir, before, label);
+  checkHeader(log.lines[0], { step: id, chain: (v) => v === String(chain), mode: 'sim', head: fx.head(), signer: SIGNER.address, label });
+  checkFooter(log.lines, 0, label);
+  return r;
+}
+
+/** A refusal (exit 2, forge not run, nothing written, no key or URL shown) whose component is one of `components` (any
+ *  when null) and whose line matches `pattern`; before any key when `beforeKey`. */
+async function refusedAs(fx, args, label, components, { beforeKey = false, pattern, ...opts } = {}) {
+  const r = beforeKey ? await refusedBeforeKey(fx, args, label, opts) : await refused(fx, args, label, opts);
+  const last = lastLine(r.err);
+  const m = /^run-step: refused: ([^:\s]+): (.+)$/.exec(last);
+  assert.ok(m, `${label}: the last line is not a refusal: ${last}`);
+  if (components) assert.ok(components.includes(m[1]), `${label}: refused by "${m[1]}", expected ${components.join(' or ')}: ${last}`);
+  if (pattern) assert.match(last, pattern, `${label}: the refusal does not say what the plan says`);
+  return r;
+}
+
+/** A broadcast of row `id`: refused by one of `refusedBy` (forge not run, no log written), or accepted (forge run once
+ *  more, with --broadcast). */
+async function rowBroadcast(fx, id, label, { refusedBy, pattern, env } = {}) {
+  const calls = fx.scripts().length;
+  const before = listing(fx.logDir);
+  const r = await runStep(fx, BROADCAST(id), { env });
+  const out = r.out + r.err;
+  noSecretIn(out, label);
+  if (refusedBy) {
+    assert.equal(r.status, 2, `${label}: exit ${r.status}, the broadcast must be refused\n${tail(out)}`);
+    assert.equal(fx.scripts().length, calls, `${label}: the fake forge ran for the refused broadcast`);
+    assert.deepEqual(listing(fx.logDir), before, `${label}: the refused broadcast wrote a log`);
+    const last = lastLine(r.err);
+    const m = /^run-step: refused: ([^:\s]+): (.+)$/.exec(last);
+    assert.ok(m && refusedBy.includes(m[1]), `${label}: refused by "${m?.[1]}", expected ${refusedBy.join(' or ')}: ${last}`);
+    if (pattern) assert.match(last, pattern, `${label}: the refusal does not say what the plan says`);
+  } else {
+    assert.equal(r.status, 0, `${label}: the broadcast exited ${r.status}\n${tail(out)}`);
+    assert.equal(fx.scripts().length, calls + 1, `${label}: forge script did not run once for the broadcast`);
+    assert.ok(fx.scripts().at(-1).argv.includes('--broadcast'), `${label}: forge ran without --broadcast`);
+  }
+  return r;
+}
+
+/** run-step, killed after `ms` if it has not ended: { status, out, err, killed }. */
+function runStepWithin(fx, args, ms, { env = {} } = {}) {
+  return new Promise((ok) => {
+    const p = underUmask(CALLER_UMASK, () => spawn(process.execPath, [join(fx.repo, 'test-layerzero', 'run-step.mjs'), ...args],
+      { cwd: fx.repo, env: { ...fx.env, ...env } }));
+    let out = '', err = '', killed = false;
+    const timer = setTimeout(() => { killed = true; p.kill('SIGKILL'); }, ms);
+    p.stdout.on('data', (c) => { out += c; });
+    p.stderr.on('data', (c) => { err += c; });
+    p.on('close', (status) => { clearTimeout(timer); ok({ status, out, err, killed }); });
+  });
+}
+
+const entryOf = (state, step) => state.privateTracker.generations.find((g) => g.generation === 'neutral-tag' && g.step === step);
+
+// ------------------------------------------------------------------------------------------------ R2b-12c accepted
+
+test('R2b-12c accepted: each of the 25 keyed rows other than identity and handover simulates in its runbook state, forge handed U1\'s golden argv and environment and nothing else', async (t) => {
+  await withTableFixture({}, async (fx) => {
+    for (const [number, id] of TABLE_RUNBOOK) {
+      if (id.startsWith('identity-') || id.startsWith('handover-')) continue;
+      await t.test(`${number} ${id}`, async () => {
+        fx.at(id);
+        await acceptedRow(fx, id);
+      });
+    }
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ R2b-12c, F-D
+
+test('R2b-12c F-D: a row that reads discovery.json is refused (discovery) before any key when the file is absent, a link, of mode 644 or 400, a folder, a FIFO, empty, over 1 MiB, or of another generation; it is accepted at mode 600, up to exactly 1 MiB', async (t) => {
+  await withTableFixture({}, async (fx) => {
+    const id = 'src-sanctions';
+    const p = join(fx.logDir, 'discovery.json');
+    const good = () => `${JSON.stringify(fx.state.discovery, null, 2)}\n`;
+    const elsewhere = folder(join(fx.base, 'elsewhere'));
+    const MIB = 1024 * 1024;
+    const cases = [
+      ['absent', () => rmSync(p, { force: true })],
+      ['a link to a file of mode 600 in a folder of this user', () => {
+        const q = join(elsewhere, 'discovery.json');
+        writeFileSync(q, good(), { mode: 0o600 });
+        chmodSync(q, 0o600);
+        rmSync(p, { force: true });
+        symlinkSync(q, p);
+      }],
+      ['of mode 644', () => chmodSync(p, 0o644)],
+      ['of mode 400', () => chmodSync(p, 0o400)],
+      ['a folder', () => { rmSync(p, { force: true }); folder(p); }],
+      ['empty', () => { writeFileSync(p, ''); chmodSync(p, 0o600); }],
+      ['of 1 MiB and one byte', () => {
+        const body = good();
+        writeFileSync(p, body + ' '.repeat(MIB + 1 - Buffer.byteLength(body)));
+        chmodSync(p, 0o600);
+      }],
+      ['of another generation', () => writeDiscovery(fx, { ...fx.state.discovery, generation: 'another-tag' })],
+    ];
+    for (const [what, make] of cases) {
+      await t.test(`discovery.json ${what}`, async () => {
+        fx.at(id);
+        make();
+        await refusedAs(fx, SIM(id), `discovery.json ${what}`, ['discovery'], { beforeKey: true });
+      });
+    }
+    await t.test('discovery.json a FIFO: refused without waiting for a writer (O_NONBLOCK)', async () => {
+      fx.at(id);
+      rmSync(p, { force: true });
+      const made = spawnSync('mkfifo', ['-m', '600', p]);
+      assert.equal(made.status, 0, `fixture: mkfifo failed: ${made.stderr}`);
+      const w = keyWitness(fx);
+      const r = await runStepWithin(fx, SIM(id), 60000, { env: { TMPDIR: w.dir } });
+      assert.ok(!r.killed, 'run-step still waited on the FIFO after 60 s: discovery.json is opened without O_NONBLOCK');
+      assert.equal(r.status, 2, `a FIFO: exit ${r.status}\n${tail(r.out + r.err)}`);
+      assert.match(lastLine(r.err), /^run-step: refused: discovery: \S/, 'a FIFO: not refused by the discovery check');
+      assert.equal(fx.scripts().length, 0, 'a FIFO: the fake forge ran');
+      assert.ok(w.untouched(), 'a FIFO: scripts/with-key.mjs ran before the refusal');
+      noSecretIn(r.out + r.err, 'a FIFO');
+    });
+    await t.test('control: mode 600, exactly 1 MiB', async () => {
+      fx.at(id);
+      const body = good();
+      writeFileSync(p, body + ' '.repeat(MIB - Buffer.byteLength(body)));
+      chmodSync(p, 0o600);
+      assert.equal(statSync(p).size, MIB, 'fixture: discovery.json is not 1 MiB');
+      await acceptedRow(fx, id, 'discovery.json of exactly 1 MiB');
+    });
+    await t.test('control: as redeploy-parity --discover writes it', async () => {
+      fx.at(id);
+      await acceptedRow(fx, id, 'discovery.json of mode 600');
+    });
+  });
+});
+
+test('R2b-12c F-D: a row that reads no discovery value never opens discovery.json: src-gate runs with it absent, of mode 644, a folder or a dangling link', async (t) => {
+  await withTableFixture({}, async (fx) => {
+    const p = join(fx.logDir, 'discovery.json');
+    for (const [what, make] of [
+      ['absent', () => {}],
+      ['of mode 644', () => { writeDiscovery(fx, fx.state.discovery); chmodSync(p, 0o644); }],
+      ['a folder', () => folder(p)],
+      ['a dangling link', () => symlinkSync(join(fx.base, 'no-such-discovery.json'), p)],
+    ]) {
+      await t.test(`discovery.json ${what}`, async () => {
+        fx.at('src-gate', { discovery: false });
+        make();
+        await acceptedRow(fx, 'src-gate', `src-gate, discovery.json ${what}`);
+      });
+    }
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ R2b-12c, E1
+
+test('R2b-12c E1: every chain a row reads needs its PC_RPC_<id>, https or loopback http, answering its chain id, checked before any key: src-bind (Sepolia, reads Arbitrum) and the CREATE rows (both chains, C4) are refused without the other chain\'s RPC, with it over plain http to another host, or answering the wrong chain', async () => {
+  await withTableFixture({}, async (fx) => {
+    fx.at('src-bind');
+    for (const [label, opts] of [
+      ['PC_RPC_421614 unset', { unset: ['PC_RPC_421614'] }],
+      ['PC_RPC_421614 empty', { env: { PC_RPC_421614: '' } }],
+      ['PC_RPC_421614 over plain http to another host', { env: { PC_RPC_421614: `http://rpc.example.invalid:8545/v2/${SECRET}` } }],
+      ['PC_RPC_421614 answering chain 11155111', { env: { PC_RPC_421614: fx.sepolia.url } }],
+    ]) {
+      await refusedAs(fx, SIM('src-bind'), `src-bind, ${label}`, ['rpc', 'PC_RPC_421614'], { beforeKey: true, pattern: /421614/, ...opts });
+    }
+    await acceptedRow(fx, 'src-bind', 'src-bind with both RPCs');
+  });
+  await withFixture({}, async (fx) => {
+    await refusedAs(fx, SIM('src-wrap'), 'src-wrap without PC_RPC_421614', ['rpc', 'PC_RPC_421614'],
+      { beforeKey: true, pattern: /421614/, unset: ['PC_RPC_421614'] });
+    await refusedAs(fx, SIM('dest-wrap-sgd'), 'dest-wrap-sgd, PC_RPC_11155111 answering chain 421614', ['rpc', 'PC_RPC_11155111'],
+      { beforeKey: true, pattern: /11155111/, env: { PC_RPC_11155111: fx.arbitrum.url } });
+    await simulated(fx, 'src-wrap', 'src-wrap with both RPCs');
+    await simulated(fx, 'dest-wrap-sgd', 'dest-wrap-sgd with both RPCs');
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ R2b-12c, P1 to P5
+
+test('R2b-12c P1 to P5: src-gate is refused (successor) before forge when the WRAP_SRC it uses is not proved the signer\'s CREATE as update-tracker-set recorded it, P1 before any key naming the row that records it; accepted when proved', async () => {
+  await withTableFixture({}, async (fx) => {
+    const id = 'src-gate';
+    const key = 'source.wEURX_PolicyWrapper';
+    fx.at(id, { edit: (s) => { s.pin.successor[SEPOLIA].WRAP_SRC = null; } });
+    await refusedAs(fx, SIM(id), 'P1: the pin\'s WRAP_SRC is null', ['successor'], { beforeKey: true, pattern: /src-wrap/ });
+    fx.at(id, { edit: (s) => { s.pin.successor[SEPOLIA].WRAP_SRC = '0x1234'; } });
+    const r = await refusedAs(fx, SIM(id), 'P1: the pin\'s WRAP_SRC is not an address', ['successor'], { beforeKey: true });
+    assert.ok(!lastLine(r.err).includes('0x1234'), 'P1: the refusal shows the value');
+    const broken = [
+      ['P2: no generations entry of src-wrap', (s) => { s.privateTracker.generations = s.privateTracker.generations.filter((g) => g.step !== 'src-wrap'); }],
+      ['P2: two generations entries of src-wrap', (s) => { s.privateTracker.generations.push(structuredClone(entryOf(s, 'src-wrap'))); }],
+      ['P2: the entry records another successor than the pin', (s) => { entryOf(s, 'src-wrap').successor[key] = randomAddress(); }],
+      ['P2: the entry records WRAP_SRC beside a second key', (s) => { entryOf(s, 'src-wrap').successor['source.TestSeal'] = randomAddress(); }],
+      ['P2: the private tracker\'s contracts hold another address than the pin', (s) => { s.privateTracker.source.contracts.wEURX_PolicyWrapper = randomAddress(); }],
+      ['P3: the entry is another signer\'s', (s) => { entryOf(s, 'src-wrap').signer = OTHER.address; }],
+      ['P3: no nonce of the entry gives WRAP_SRC as the signer\'s CREATE', (s) => { entryOf(s, 'src-wrap').txs[0].nonce += 1; }],
+    ];
+    for (const [label, edit] of broken) {
+      fx.at(id, { edit });
+      await refusedAs(fx, SIM(id), label, ['successor']);
+    }
+    fx.at(id);
+    const made = fx.state.news[SEPOLIA].WRAP_SRC;
+    fx.setCode(SEPOLIA, made, null);
+    fx.setCode(ARBITRUM, made, SOME_CODE);
+    await refusedAs(fx, SIM(id), 'P4: no code at WRAP_SRC on 11155111 (code at that address on 421614)', ['successor']);
+    for (const [label, answer] of [['another address', word(OTHER.address)], ['"0x"', '0x']]) {
+      fx.at(id);
+      fx.answer(SEPOLIA, made, 'owner()', [], answer);
+      await refusedAs(fx, SIM(id), `P5: WRAP_SRC.owner() answers ${label}`, ['successor', 'owner']);
+    }
+    fx.at(id);
+    await acceptedRow(fx, id, 'src-gate, WRAP_SRC proved');
+  });
+});
+
+test('R2b-12c: provenance holds for every successor a row uses, conduit mappings and checks included: src-sanctions is refused (successor) when a successor its CONDUITS map to is not proved, src-bind when a successor only its X3 checks read is not; both accepted when proved', async () => {
+  await withTableFixture({}, async (fx) => {
+    const cases = [
+      ['src-sanctions', 'P3 of RETURN_RECEIVER, a conduit mapping: its entry another signer\'s', { edit: (s) => { entryOf(s, 'src-receiver').signer = OTHER.address; } }],
+      ['src-sanctions', 'P3 of SRC_ADAPTER_FX, a conduit mapping: no nonce of its entry gives it', { edit: (s) => { entryOf(s, 'src-adapter').txs[0].nonce = 99; } }],
+      ['src-sanctions', 'P2 of SRC_ADAPTER_FX, a conduit mapping: the tracker holds another address', { edit: (s) => { s.privateTracker.source.contracts.SRC_ADAPTER_FX = randomAddress(); } }],
+      ['src-sanctions', 'P4 of RETURN_RECEIVER, a conduit mapping: no code', { after: (s) => fx.setCode(SEPOLIA, s.news[SEPOLIA].RETURN_RECEIVER, null) }],
+      ['src-sanctions', 'P5 of SRC_ADAPTER_FX, a conduit mapping: another owner', { after: (s) => fx.answer(SEPOLIA, s.news[SEPOLIA].SRC_ADAPTER_FX, 'owner()', [], word(OTHER.address)) }],
+      ['src-bind', 'P3 of the Arbitrum WRAP_EUR, read by a check only: its entry another signer\'s', { edit: (s) => { entryOf(s, 'dest-wrap-eur').signer = OTHER.address; } }],
+      ['src-bind', 'P2 of BENEFICIARY_GATE, read by a check only: no entry', { edit: (s) => { s.privateTracker.generations = s.privateTracker.generations.filter((g) => g.step !== 'src-mirror-gate'); } }],
+      ['src-bind', 'P5 of NEW_ADAPTER (SRC_ADAPTER_FX), which no probe reads: another owner', { after: (s) => fx.answer(SEPOLIA, s.news[SEPOLIA].SRC_ADAPTER_FX, 'owner()', [], word(OTHER.address)) }],
+      ['src-bind', 'P5 of the Arbitrum WRAP_SGD, read by a check only: another owner', { after: (s) => fx.answer(ARBITRUM, s.news[ARBITRUM].WRAP_SGD, 'owner()', [], word(OTHER.address)) }],
+    ];
+    for (const [id, label, { edit, after }] of cases) {
+      const s = fx.at(id, { edit });
+      if (after) after(s);
+      await refusedAs(fx, SIM(id), `${id}, ${label}`, ['successor', 'owner']);
+    }
+    for (const id of ['src-sanctions', 'src-bind']) {
+      fx.at(id);
+      await acceptedRow(fx, id, `${id}, every successor it uses proved`);
+    }
+  });
+});
+
+test('R2b-12c: a nonce or a successor shared by two generations entries, or an entry whose replaced is not the pin\'s predecessor, is refused (successor); the consistent tracker is accepted', async () => {
+  await withTableFixture({}, async (fx) => {
+    // src-receiver's entry also claims the nonce of src-adapter's (its own nonce still gives RETURN_RECEIVER)
+    fx.at('src-admit-receiver', { edit: (s) => {
+      const e = entryOf(s, 'src-receiver');
+      e.txs.unshift({ tx: `0x${randomBytes(32).toString('hex')}`, nonce: entryOf(s, 'src-adapter').txs[0].nonce, block: e.txs[0].block - 1 });
+    } });
+    await refusedAs(fx, SIM('src-admit-receiver'), 'one nonce in the entries of src-adapter and src-receiver', ['successor']);
+    // src-wrap created at the nonce dest-wrap-sgd used on the other chain: one address recorded for both
+    const s = fx.at('src-gate', { nonces: { 'src-wrap': CREATE_OF['dest-wrap-sgd'][2] } });
+    assert.equal(s.news[SEPOLIA].WRAP_SRC, s.news[ARBITRUM].WRAP_SGD, 'fixture: WRAP_SRC and WRAP_SGD are not one address');
+    await refusedAs(fx, SIM('src-gate'), 'one successor in the entries of dest-wrap-sgd (421614) and src-wrap (11155111)', ['successor']);
+    fx.at('src-gate', { edit: (st) => { entryOf(st, 'src-wrap').replaced['source.wEURX_PolicyWrapper'] = randomAddress(); } });
+    await refusedAs(fx, SIM('src-gate'), 'the src-wrap entry\'s replaced is not the pin\'s predecessor WRAP_SRC', ['successor']);
+    fx.at('src-gate', { edit: (st) => { entryOf(st, 'src-wrap').replaced['source.wEURX_PolicyWrapper'] = OLD[SEPOLIA].MANAGER_SRC; } });
+    await refusedAs(fx, SIM('src-gate'), 'the src-wrap entry\'s replaced is another predecessor of the pin', ['successor']);
+    fx.at('src-admit-receiver');
+    await acceptedRow(fx, 'src-admit-receiver', 'src-admit-receiver, one nonce per entry');
+    fx.at('src-gate');
+    await acceptedRow(fx, 'src-gate', 'src-gate, each successor in one entry, replaced the pin\'s predecessor');
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ R2b-12c, E3 and the lead's additions
+
+test('R2b-12c E3: the section 6 probes of the new rows are read: a predecessor\'s owner(), the old gate\'s relayer(), the old composer\'s complianceAdmin(), the wire rows\' endpoint() and delegates() answering another address are refused; each row accepted otherwise', async () => {
+  await withTableFixture({}, async (fx) => {
+    const cases = [
+      ['src-sanctions', SEPOLIA, () => OLD[SEPOLIA].ZK_POLICY_SRC, 'owner()', () => []],
+      ['identity-dest', ARBITRUM, () => OLD[ARBITRUM].CREDS_DST, 'owner()', () => []],
+      ['src-mirror-gate', SEPOLIA, () => OLD[SEPOLIA].BENEFICIARY_GATE, 'relayer()', () => []],
+      ['dest-composer', ARBITRUM, () => OLD[ARBITRUM].COMPOSER_ARBITRUM_FX, 'complianceAdmin()', () => []],
+      ['wire-src', SEPOLIA, () => ENDPOINT, 'delegates(address)', (s) => [s.news[SEPOLIA].SRC_ADAPTER_FX]],
+      ['wire-dest', ARBITRUM, (s) => s.news[ARBITRUM].RECV_ADAPTER_EUR, 'endpoint()', () => []],
+    ];
+    for (const [id, chain, to, getter, args] of cases) {
+      const s = fx.at(id);
+      fx.answer(chain, to(s), getter, args(s), word(OTHER.address));
+      await refusedAs(fx, SIM(id), `${id}: ${getter} answers another address`, ['owner', 'precondition']);
+    }
+    for (const id of new Set(cases.map(([id]) => id))) {
+      fx.at(id);
+      await acceptedRow(fx, id, `${id}, its probes answered`);
+    }
+  });
+});
+
+test('R2b-12c: a signer holding code on the row\'s chain (eth_getCode of SIGNER not "0x") is refused naming SIGNER, on a row of each of the six scripts and on src-wrap; each is accepted when the signer has none', async (t) => {
+  await withFixture({}, async (fx) => {
+    fx.sepolia.st.code.set(lower(SIGNER.address), DELEGATED);
+    await refusedAs(fx, SIM('src-wrap'), 'src-wrap, the signer delegated', null, { pattern: /\bSIGNER\b/ });
+    fx.sepolia.st.code.delete(lower(SIGNER.address));
+    await simulated(fx, 'src-wrap', 'src-wrap, a signer without code');
+  });
+  await withTableFixture({}, async (fx) => {
+    for (const id of ['identity-source', 'dest-gate-sgd', 'src-gate', 'src-sanctions', 'dest-vlei-deploy', 'wire-dest']) {
+      const [, , chain] = runbookRow(id);
+      await t.test(id, async () => {
+        fx.at(id);
+        fx.setCode(chain, SIGNER.address, DELEGATED);
+        await refusedAs(fx, SIM(id), `${id}, the signer delegated on ${chain}`, null, { pattern: /\bSIGNER\b/ });
+        fx.setCode(chain, SIGNER.address, null);
+        await acceptedRow(fx, id, `${id}, a signer without code`);
+      });
+    }
+  });
+});
+
+test('R2b-12c: rows 7, 10 and 22 read the model adapter\'s owner() and refuse (owner) one that is not RECORDED_TEST_SAFE (the signer, another address, "0x"); accepted when it is', async (t) => {
+  await withTableFixture({}, async (fx) => {
+    for (const [id, chain, name] of [['dest-adapter', ARBITRUM, 'RECV_ADAPTER_EUR'], ['src-adapter', SEPOLIA, 'SRC_ADAPTER_FX'], ['dest-reserve', ARBITRUM, 'RECV_ADAPTER_EUR']]) {
+      await t.test(id, async () => {
+        for (const [label, answer] of [['the signer', word(SIGNER.address)], ['another address', word(OTHER.address)], ['"0x"', '0x']]) {
+          fx.at(id);
+          fx.answer(chain, OLD[chain][name], 'owner()', [], answer);
+          await refusedAs(fx, SIM(id), `${id}: the model ${name}.owner() answers ${label}`, ['owner', 'precondition']);
+        }
+        fx.at(id);
+        await acceptedRow(fx, id, `${id}: the model ${name} is the test Safe's`);
+      });
+    }
+  });
+});
+
+test('R2b-12c: rows 24 to 27 refuse (precondition) a model wrapper whose policyManager() is not the reused manager of its chain (the other chain\'s, another address, "0x"); accepted when it is', async (t) => {
+  await withTableFixture({}, async (fx) => {
+    for (const [id, chain, wrap, otherManager] of [
+      ['dest-vlei-deploy', ARBITRUM, 'WRAP_SGD', OLD[SEPOLIA].MANAGER_SRC],
+      ['dest-vlei-configure', ARBITRUM, 'WRAP_SGD', OLD[SEPOLIA].MANAGER_SRC],
+      ['src-vlei-deploy', SEPOLIA, 'WRAP_SRC', OLD[ARBITRUM].MANAGER_DST],
+      ['src-vlei-configure', SEPOLIA, 'WRAP_SRC', OLD[ARBITRUM].MANAGER_DST],
+    ]) {
+      await t.test(id, async () => {
+        for (const [label, answer] of [['the other chain\'s manager', word(otherManager)], ['another address', word(OTHER.address)], ['"0x"', '0x']]) {
+          fx.at(id);
+          fx.answer(chain, OLD[chain][wrap], 'policyManager()', [], answer);
+          await refusedAs(fx, SIM(id), `${id}: the model ${wrap}.policyManager() answers ${label}`, ['precondition', 'owner']);
+        }
+        fx.at(id);
+        await acceptedRow(fx, id, `${id}: the model wrapper's manager is the reused one`);
+      });
+    }
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ R2b-12c, X1 to X3
+
+test('R2b-12c X1: identity-source and identity-dest are refused (identity) when another address of the four recorded files answers the account\'s ccid (the other party, a wallet of corridor-reference.json only), or when the scan meets an RPC error; accepted when every other address answers another ccid', async (t) => {
+  await withTableFixture({}, async (fx) => {
+    for (const [id, chain, other] of [['identity-source', SEPOLIA, LITERAL.BENEFICIARY], ['identity-dest', ARBITRUM, LITERAL.PAYER]]) {
+      await t.test(id, async () => {
+        fx.at(id);
+        fx.world[chain].identities.set(lower(other), { result: CCID[chain] });
+        await refusedAs(fx, SIM(id), `${id}: the other party's wallet under the account's ccid`, ['identity']);
+        fx.at(id);
+        const wallet = randomAddress();
+        const restore = keepFile(join(fx.repo, REFERENCE));
+        const reference = JSON.parse(readFileSync(join(fx.repo, REFERENCE), 'utf8'));
+        reference.fixture_wallet = lower(wallet);
+        writeTreeJson(fx, REFERENCE, reference);
+        fx.world[chain].identities.set(lower(wallet), { result: CCID[chain] });
+        try {
+          await refusedAs(fx, SIM(id), `${id}: a wallet of corridor-reference.json under the account's ccid`, ['identity']);
+        } finally { restore(); }
+        fx.at(id);
+        fx.world[chain].identities.set(lower(other), { error: { code: -32000, message: 'header not found' } });
+        await refusedAs(fx, SIM(id), `${id}: an RPC error in the scan`, ['identity', 'rpc', `PC_RPC_${chain}`]);
+        fx.at(id);
+        await acceptedRow(fx, id, `${id}: no second wallet under the ccid`);
+      });
+    }
+  });
+});
+
+test('R2b-12c X2: dest-composer is refused (precondition) when the new return receiver on 11155111 is already bound, answers "0x", or names another adapter or wrapper, or answers a word that is not 32 bytes; accepted otherwise', async () => {
+  await withTableFixture({}, async (fx) => {
+    const id = 'dest-composer';
+    const cases = [
+      ['trustedComposer() is not zero', 'trustedComposer()', (s) => word(randomAddress())],
+      ['trustedComposer() answers "0x"', 'trustedComposer()', () => '0x'],
+      ['adapter() is the old SRC_ADAPTER_FX', 'adapter()', () => word(OLD[SEPOLIA].SRC_ADAPTER_FX)],
+      ['adapter() answers 31 bytes', 'adapter()', (s) => word(s.news[SEPOLIA].SRC_ADAPTER_FX).slice(0, -2)],
+      ['wrapper() is the old WRAP_SRC', 'wrapper()', () => word(OLD[SEPOLIA].WRAP_SRC)],
+      ['wrapper() answers 33 bytes', 'wrapper()', (s) => `${word(s.news[SEPOLIA].WRAP_SRC)}00`],
+    ];
+    for (const [label, getter, answer] of cases) {
+      const s = fx.at(id);
+      fx.answer(SEPOLIA, s.news[SEPOLIA].RETURN_RECEIVER, getter, [], answer(s));
+      await refusedAs(fx, SIM(id), `${id}: ${label}`, ['precondition']);
+    }
+    fx.at(id);
+    await acceptedRow(fx, id, `${id}: the new return receiver unbound and the new pair's`);
+  });
+});
+
+test('R2b-12c X3: src-bind is refused, one check answering wrong at a time, by every check on the new composer (421614) and on the new gate and receiver (11155111), "0x", a short or a long word included, and when the composer\'s answers come from the other chain; accepted when all hold', async (t) => {
+  await withTableFixture({}, async (fx) => {
+    const id = 'src-bind';
+    const PRE = ['precondition'];
+    const cases = [
+      ['no code at the new composer', PRE.concat('successor'), (s) => fx.setCode(ARBITRUM, s.news[ARBITRUM].COMPOSER_ARBITRUM_FX, null)],
+      ['returnReceiver() is the old RETURN_RECEIVER', PRE, (s) => fx.answer(ARBITRUM, s.news[ARBITRUM].COMPOSER_ARBITRUM_FX, 'returnReceiver()', [], word(OLD[SEPOLIA].RETURN_RECEIVER))],
+      ['returnReceiver() answers "0x"', PRE, (s) => fx.answer(ARBITRUM, s.news[ARBITRUM].COMPOSER_ARBITRUM_FX, 'returnReceiver()', [], '0x')],
+      ['adapter() is the old RECV_ADAPTER_EUR', PRE, (s) => fx.answer(ARBITRUM, s.news[ARBITRUM].COMPOSER_ARBITRUM_FX, 'adapter()', [], word(OLD[ARBITRUM].RECV_ADAPTER_EUR))],
+      ['adapter() answers 31 bytes', PRE, (s) => fx.answer(ARBITRUM, s.news[ARBITRUM].COMPOSER_ARBITRUM_FX, 'adapter()', [], word(s.news[ARBITRUM].RECV_ADAPTER_EUR).slice(0, -2))],
+      ['composers(composer) is false', PRE, (s) => fx.answer(ARBITRUM, s.news[ARBITRUM].RECV_ADAPTER_EUR, 'composers(address)', [s.news[ARBITRUM].COMPOSER_ARBITRUM_FX], ZERO_WORD)],
+      ['composers(composer) answers "0x"', PRE, (s) => fx.answer(ARBITRUM, s.news[ARBITRUM].RECV_ADAPTER_EUR, 'composers(address)', [s.news[ARBITRUM].COMPOSER_ARBITRUM_FX], '0x')],
+      ['composers(composer) answers 33 bytes', PRE, (s) => fx.answer(ARBITRUM, s.news[ARBITRUM].RECV_ADAPTER_EUR, 'composers(address)', [s.news[ARBITRUM].COMPOSER_ARBITRUM_FX], `${TRUE_WORD}00`)],
+      ['wrapperSgd() is the new WRAP_EUR', PRE, (s) => fx.answer(ARBITRUM, s.news[ARBITRUM].COMPOSER_ARBITRUM_FX, 'wrapperSgd()', [], word(s.news[ARBITRUM].WRAP_EUR))],
+      ['wrapperEur() is the new WRAP_SGD', PRE, (s) => fx.answer(ARBITRUM, s.news[ARBITRUM].COMPOSER_ARBITRUM_FX, 'wrapperEur()', [], word(s.news[ARBITRUM].WRAP_SGD))],
+      ['operator() is another address', PRE.concat('successor', 'owner'), (s) => fx.answer(ARBITRUM, s.news[ARBITRUM].COMPOSER_ARBITRUM_FX, 'operator()', [], word(OTHER.address))],
+      ['complianceAdmin() is another address', PRE.concat('successor', 'owner'), (s) => fx.answer(ARBITRUM, s.news[ARBITRUM].COMPOSER_ARBITRUM_FX, 'complianceAdmin()', [], word(OTHER.address))],
+      ['arrivalWrapper() of the new gate is the old WRAP_SGD', PRE, (s) => fx.answer(SEPOLIA, s.news[SEPOLIA].BENEFICIARY_GATE, 'arrivalWrapper()', [], word(OLD[ARBITRUM].WRAP_SGD))],
+      ['trustedComposer() of the new receiver is the new composer: already bound', PRE, (s) => fx.answer(SEPOLIA, s.news[SEPOLIA].RETURN_RECEIVER, 'trustedComposer()', [], word(s.news[ARBITRUM].COMPOSER_ARBITRUM_FX))],
+      ['trustedComposer() answers "0x"', PRE, (s) => fx.answer(SEPOLIA, s.news[SEPOLIA].RETURN_RECEIVER, 'trustedComposer()', [], '0x')],
+      ['trustedComposer() answers 31 bytes', PRE, (s) => fx.answer(SEPOLIA, s.news[SEPOLIA].RETURN_RECEIVER, 'trustedComposer()', [], ZERO_WORD.slice(0, -2))],
+      ['the new composer\'s answers given by 11155111 and not by 421614', PRE.concat('successor', 'owner'), (s) => {
+        const k = lower(s.news[ARBITRUM].COMPOSER_ARBITRUM_FX);
+        for (const [key, value] of [...fx.arbitrum.st.calls]) {
+          if (!key.startsWith(`${k}|`)) continue;
+          fx.sepolia.st.calls.set(key, value);
+          fx.arbitrum.st.calls.delete(key);
+        }
+      }],
+    ];
+    for (const [label, components, change] of cases) {
+      await t.test(label, async () => {
+        const s = fx.at(id);
+        change(s);
+        await refusedAs(fx, SIM(id), `${id}: ${label}`, components);
+      });
+    }
+    await t.test('control: every X3 check holds', async () => {
+      fx.at(id);
+      await acceptedRow(fx, id, `${id}: every X3 check holds`);
+    });
+  });
+});
+
+test('R2b-12c X3: the checks are read again for the broadcast: a src-bind broadcast is refused (precondition) when trustedComposer() turned non-zero since its simulation, and accepted once it reads zero again', async () => {
+  await withTableFixture({}, async (fx) => {
+    const s = fx.at('src-bind');
+    await acceptedRow(fx, 'src-bind', 'the simulation');
+    fx.answer(SEPOLIA, s.news[SEPOLIA].RETURN_RECEIVER, 'trustedComposer()', [], word(s.news[ARBITRUM].COMPOSER_ARBITRUM_FX));
+    await rowBroadcast(fx, 'src-bind', 'the receiver bound between the simulation and the broadcast', { refusedBy: ['precondition'] });
+    fx.answer(SEPOLIA, s.news[SEPOLIA].RETURN_RECEIVER, 'trustedComposer()', [], ZERO_WORD);
+    await rowBroadcast(fx, 'src-bind', 'the receiver unbound again');
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ R2b-12c, C2 to C4
+
+test('R2b-12c C2: a CREATE row is refused (create: "record it with update-tracker-set first") while a broadcast log of the step may have sent a transaction: nonce_after above its nonce (exit 0 or 1), no footer, nonce_after unknown; a broadcast log whose nonce_after equals its nonce is accepted', async () => {
+  await withFixture({}, async (fx) => {
+    const head = fx.head();
+    const name = '2026-12-12T090000.000Z-src-wrap-11155111-broadcast.log';
+    const token = randomBytes(16).toString('hex');
+    const header = (nonce) => `RUN-STEP step=src-wrap chain=${SEPOLIA} mode=broadcast head=${head} source=null signer=${SIGNER.address} nonce=${nonce} block=${BLOCK - 5} forge=/opt/forge/bin/forge files=${'0'.repeat(64)} env=${'1'.repeat(64)} token=${token}`;
+    const body = ['Script ran successfully.', '', 'ONCHAIN EXECUTION COMPLETE & SUCCESSFUL.'];
+    const plantLog = (lines) => {
+      const p = join(fx.logDir, name);
+      rmSync(p, { force: true });
+      writeFileSync(p, `${lines.join('\n')}\n`, { mode: 0o600 });
+      chmodSync(p, 0o600);
+    };
+    const cases = [
+      ['a footer whose nonce_after is above its nonce', [header(NONCE - 1), ...body, `RUN-STEP exit=0 token=${token}`, `RUN-STEP exit=0 nonce_after=${NONCE} block_after=${BLOCK} token=${token}`]],
+      ['forge exited 1 after sending one transaction', [header(NONCE - 1), ...body, `RUN-STEP exit=1 token=${token}`, `RUN-STEP exit=1 nonce_after=${NONCE} block_after=${BLOCK} token=${token}`]],
+      ['no footer: the run stopped during forge', [header(NONCE), ...body]],
+      ['no footer: the run stopped once forge ended', [header(NONCE), ...body, `RUN-STEP exit=0 token=${token}`]],
+      ['a footer whose nonce_after is unknown', [header(NONCE), ...body, `RUN-STEP exit=0 token=${token}`, `RUN-STEP exit=0 nonce_after=unknown block_after=unknown token=${token}`]],
+    ];
+    for (const [label, lines] of cases) {
+      plantLog(lines);
+      await refusedAs(fx, SIM('src-wrap'), `C2: ${label}`, ['create'], { pattern: /record it with update-tracker-set first/ });
+    }
+    plantLog([header(NONCE), ...body, `RUN-STEP exit=1 token=${token}`, `RUN-STEP exit=1 nonce_after=${NONCE} block_after=${BLOCK} token=${token}`]);
+    await simulated(fx, 'src-wrap', 'C2: a broadcast log whose nonce_after equals its nonce');
+  });
+});
+
+test('R2b-12c C3: dest-wrap-eur is refused (create) while WRAP_SGD is not recorded (both write wrapper-latest.json on 421614); accepted once it is', async () => {
+  await withTableFixture({}, async (fx) => {
+    fx.at('dest-wrap-sgd');
+    await refusedAs(fx, SIM('dest-wrap-eur'), 'C3: dest-wrap-eur before WRAP_SGD is recorded', ['create'], { pattern: /WRAP_SGD/ });
+    fx.at('dest-wrap-eur');
+    await acceptedRow(fx, 'dest-wrap-eur', 'C3: dest-wrap-eur once WRAP_SGD is recorded');
+  });
+});
+
+test('R2b-12c C4: a CREATE row is refused (create) when the address its signer creates at the latest nonce lies in a recorded file (corridor-reference.json in lower case, the public tracker) or holds code on the other chain; accepted otherwise', async () => {
+  await withFixture({}, async (fx) => {
+    const predicted = getCreateAddress({ from: SIGNER.address, nonce: NONCE });
+    for (const [rel, form] of [[REFERENCE, lower(predicted)], [PUBLIC_TRACKER, predicted]]) {
+      const restore = keepFile(join(fx.repo, rel));
+      const doc = JSON.parse(readFileSync(join(fx.repo, rel), 'utf8'));
+      doc.fixture_wallet = form;
+      writeTreeJson(fx, rel, doc);
+      try {
+        await refusedAs(fx, SIM('src-wrap'), `C4: src-wrap's predicted address in ${rel}`, ['create']);
+      } finally { restore(); }
+    }
+    fx.arbitrum.st.code.set(lower(predicted), SOME_CODE);
+    await refusedAs(fx, SIM('src-wrap'), 'C4: code at src-wrap\'s predicted address on 421614', ['create']);
+    fx.arbitrum.st.code.delete(lower(predicted));
+    fx.sepolia.st.code.set(lower(predicted), SOME_CODE);
+    await refusedAs(fx, SIM('dest-wrap-sgd'), 'C4: code at dest-wrap-sgd\'s predicted address on 11155111', ['create']);
+    fx.sepolia.st.code.delete(lower(predicted));
+    await simulated(fx, 'src-wrap', 'C4: src-wrap, its predicted address unused');
+    await simulated(fx, 'dest-wrap-sgd', 'C4: dest-wrap-sgd, its predicted address unused');
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ R2b-12c, the broadcast gate
+
+test('R2b-12c: a broadcast whose last simulation printed no "Estimated amount required" line is refused: "the simulation sends no transaction: nothing to broadcast; read the step back"; two such lines are refused as before', async () => {
+  await withFixture({ sealed: true }, async (fx) => {
+    fx.setForge({ estimated: null });
+    await simulated(fx, 'src-wrap', 'a simulation that sends nothing');
+    fx.setForge({});
+    const r = await broadcastRefused(fx, 'nothing to broadcast');
+    assert.equal(lastLine(r.err), 'run-step: refused: simulation: the simulation sends no transaction: nothing to broadcast; read the step back');
+    fx.setForge({ estimateTwice: true });
+    await simulated(fx, 'src-wrap', 'a simulation printing two estimates');
+    fx.setForge({});
+    const r2 = await broadcastRefused(fx, 'two estimates');
+    assert.match(lastLine(r2.err), /^run-step: refused: simulation: .*carries 2 "Estimated amount required" lines/);
+  });
+});
+
+test('R2b-12c: a broadcast after a change in discovery.json is refused (simulation) until the row is simulated again', async () => {
+  await withTableFixture({}, async (fx) => {
+    const id = 'dest-vlei-configure';
+    fx.at(id);
+    await acceptedRow(fx, id, 'the simulation');
+    const d = structuredClone(fx.state.discovery);
+    d.chains[ARBITRUM].vlei_verifiers[0].verifiers.push(lower(randomAddress()));
+    writeDiscovery(fx, d);
+    await rowBroadcast(fx, id, 'a verifier added to discovery.json since the simulation', { refusedBy: ['simulation'] });
+    await simulated(fx, id, 'simulated again with the new discovery.json');
+    await rowBroadcast(fx, id, 'the broadcast after the new simulation');
+  });
+});
+
+test('R2b-12c: the simulation binds the RPC host of every chain the row reads: a src-bind broadcast through another Arbitrum host is refused (simulation); through the same hosts, another key in the path, it is accepted', async () => {
+  await withTableFixture({}, async (fx) => {
+    fx.at('src-bind');
+    await acceptedRow(fx, 'src-bind', 'the simulation');
+    const other = await stub(ARBITRUM);
+    try {
+      Object.assign(other.st, { strict: true, calls: fx.arbitrum.st.calls, code: fx.arbitrum.st.code, fallback: fx.arbitrum.st.fallback });
+      await rowBroadcast(fx, 'src-bind', 'through another Arbitrum host', { refusedBy: ['simulation'], env: { PC_RPC_421614: other.url } });
+    } finally { other.close(); }
+    await rowBroadcast(fx, 'src-bind', 'through the same hosts', { env: { PC_RPC_421614: `${fx.arbitrum.url}rotated` } });
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ R2b-12c, the steps run-step refuses
+
+test('R2b-12c: an unknown step is refused after the tree check: a well-formed unknown id in a tree the check refuses is refused by the tree check; in a clean tree by the step check; both before any key', async () => {
+  await withFixture({}, async (fx) => {
+    writeFileSync(join(fx.repo, 'notes.txt'), 'an untracked file\n');
+    await refusedAs(fx, SIM('no-such-step'), 'an unknown step in a tree holding an untracked file', ['tree'], { beforeKey: true });
+    rmSync(join(fx.repo, 'notes.txt'));
+    await refusedAs(fx, SIM('no-such-step'), 'an unknown step in a clean tree', ['step'], { beforeKey: true });
+  });
+});
+
+test('R2b-12c: the handover rows are refused as not wired (step), simulation and broadcast, before any key, with every successor recorded', async () => {
+  await withTableFixture({}, async (fx) => {
+    for (const id of ['handover-src', 'handover-dest']) {
+      fx.at(id);
+      await refusedAs(fx, SIM(id), id, ['step'], { beforeKey: true, pattern: /not wired/i });
+      await refusedAs(fx, BROADCAST(id), `${id} --broadcast`, ['step'], { beforeKey: true, pattern: /not wired/i });
+    }
+  });
+});
+
+test('R2b-12c: a row carrying a field the runner does not implement (witness, or one no runner knows) is refused (step) before any key, naming the field; the same row without it is accepted', async () => {
+  await withTableFixture({ sealed: false }, async (fx) => {
+    const rel = 'test-layerzero/run-step-table.mjs';
+    const p = join(fx.repo, rel);
+    const original = readFileSync(p, 'utf8');
+    const anchor = "  row(9, 'src-gate', SEPOLIA, RS, 'gate()', {\n";
+    assert.equal(original.split(anchor).length, 2, 'fixture: the src-gate row of run-step-table.mjs is not where this test expects it');
+    const commit = (text, message) => {
+      writeFileSync(p, text);
+      chmodSync(p, 0o644);
+      fx.git(['commit', '-q', '--no-verify', '-m', message, '--', rel]);
+      normalize(fx.repo);
+    };
+    for (const [field, line] of [['witness', "    witness: [hasCode(N('WRAP_SRC'))],\n"], ['note', "    note: 'a field no runner knows',\n"]]) {
+      commit(original.replace(anchor, anchor + line), `src-gate carries ${field}`);
+      fx.at('src-gate');
+      await refusedAs(fx, SIM('src-gate'), `src-gate carrying ${field}`, ['step'], { beforeKey: true, pattern: new RegExp(`\\b${field}\\b`) });
+    }
+    commit(original, 'src-gate as the table holds it');
+    fx.at('src-gate');
+    await acceptedRow(fx, 'src-gate', 'src-gate as the table holds it');
   });
 });

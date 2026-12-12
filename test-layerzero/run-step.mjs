@@ -5,11 +5,12 @@
 //   ENV_FILE=<key file> PC_STEP_LOG_DIR=<folder> PC_RPC_<chain id>=<url> \
 //     node test-layerzero/run-step.mjs <step-id> --key <NAME> [--broadcast]
 //
-// The step table below gives, for each step, its chain, its forge script and function, the environment that function
-// reads (built from the predecessors of test-layerzero/deployments-leg/redeploy-neutral-tag.json, never from the
-// caller) and the pinned contracts whose owner() must be the signer. A run:
-//   1. refuses, before any key is read: an unknown step; ENV_FILE, PC_STEP_LOG_DIR or the step chain's RPC unset; an RPC
-//      over http on another host than 127.0.0.1, ::1 or localhost (https otherwise); a key file, TMPDIR, log folder,
+// The step table, test-layerzero/run-step-table.mjs (loaded only once the tree check below has passed), gives each keyed
+// row of the runbook: its chain, its forge script and function, the environment that function reads (resolveEnv: from
+// the pin test-layerzero/deployments-leg/redeploy-neutral-tag.json, the two trackers and <PC_STEP_LOG_DIR>/discovery.json,
+// never from the caller), the successors it uses and the chain reads to make before forge. A run:
+//   1. refuses, before any key is read: a step id that is not lower-case words joined by -; ENV_FILE or PC_STEP_LOG_DIR
+//      unset; a key file, TMPDIR, log folder,
 //      tree or forge folder whose path is not safe (scripts/with-key.mjs cheminSur), ENV_FILE resolved once to the
 //      physical path of the caller's file; a key file other than a regular file of this user with mode 600; a log
 //      folder of another mode than 700 or inside the tree; a .env at the top of the tree or a
@@ -43,71 +44,90 @@
 //      then the folder of the ethers package run-step loads, or of one of its dependencies, whose path
 //      is not safe, or a folder, file or link inside them that fails the rule (ethers is loaded only after that walk,
 //      and after the checks above of the tree against HEAD, its index and its submodules, by scripts/with-key.mjs
-//      loadEthers, ws's optional modules off); one of those four recorded files absent, a link, not a regular file of
-//      this user, or writable by group or others; a pinned dependency that fails scripts/fetch-corridor-deps.mjs
-//      --check; a contract the step creates whose successor is already recorded; a broadcast with source_commit null;
-//      an RPC of another chain;
+//      loadEthers, ws's optional modules off); then, the table loaded: a step that is no row of it, a keyless check row,
+//      or a row carrying a field run-step does not implement (the handover rows' reads, witness and settings: not
+//      wired); for every chain the row reads, PC_RPC_<id> unset, not http(s), over http on another host than 127.0.0.1,
+//      ::1 or localhost, or answering another chain id; one of those four recorded files absent, a link, not a regular
+//      file of this user, or writable by group or others; a pinned dependency that fails
+//      scripts/fetch-corridor-deps.mjs --check; for a row that creates a contract, its successor already recorded (C1),
+//      a broadcast log of the row that may have sent a transaction (C2), or an earlier row writing the same forge
+//      broadcast file whose successor is not recorded (C3); for a row that reads discovery.json, that file failing rule
+//      F-D (readDiscovery); a value the table refuses (a successor not recorded, a discovery list, a tracker value); a
+//      private tracker whose generations entries share a nonce or a successor, or whose replaced is not the pin's
+//      predecessor; a broadcast with source_commit null;
 //   2. derives the signer's address through scripts/with-key.mjs, which prints an address only;
-//   3. refuses unless every probe's owner() is that address and the pending nonce equals the latest;
+//   3. refuses unless, on the chains the row reads: the pending nonce equals the latest; SIGNER holds no code; the
+//      address a creating row makes at that nonce lies in no recorded file and holds no code on the other chain (C4);
+//      every successor the row uses is the signer's CREATE as update-tracker-set recorded it (P1 to P3), holds code (P4)
+//      and answers the signer on its control getters (P5); every check of the row holds, each answer one 32-byte word
+//      (its section 6 probes, X2, X3); MODEL_ADAPTER's owner() is RECORDED_TEST_SAFE; MODEL_WRAP's policyManager() is
+//      the chain's reused manager where the row reads MODEL_POLICY; and, on an identity row, no other address of the
+//      recorded files answers the ccid of ACCOUNT (X1);
 //   4. runs forge, at the absolute path found once on PATH, from an argv array, never through a shell:
 //      `forge script <script> --sig <function> --sender <address> --force` (--force: no artifact of out-lz/ or
 //      cache-lz/, which git ignores, is reused; Sepolia adds --legacy --gas-estimate-multiplier 900).
 //      forge's environment, and with-key's, is an allowlist: PATH and HOME of the caller, TMPDIR at its physical path,
-//      then FOUNDRY_PROFILE=lz, the RPC in FOUNDRY_ETH_RPC_URL (`forge script` ignores ETH_RPC_URL), SIGNER, the step's
-//      MODEL_* and POSE_NAME; every other variable of the caller is left out and named (its name only);
+//      then FOUNDRY_PROFILE=lz, the step chain's RPC in FOUNDRY_ETH_RPC_URL (`forge script` ignores ETH_RPC_URL), SIGNER
+//      and the row's variables (resolveEnv); every other variable of the caller is left out and named (its name only);
 //   5. with --broadcast, only after the last simulation of the same step exited 0 at the same HEAD, source_commit, nonce,
-//      signer and forge, over the same bytes of the four recorded files and the same step environment and RPC host, and
-//      with a balance of at least twice its "Estimated amount required": the same command plus --broadcast --slow, run
-//      under scripts/with-key.mjs, which hands forge the key as an encrypted keystore (ETH_KEYSTORE, ETH_PASSWORD).
+//      signer and forge, over the same bytes of the four recorded files and of discovery.json, the same step environment
+//      and the same RPC host of every chain the row reads, and with a balance of at least twice its one "Estimated
+//      amount required" (a simulation that prints none sends nothing: there is nothing to broadcast): the same command
+//      plus --broadcast --slow, run under scripts/with-key.mjs, which hands forge the key as an encrypted keystore
+//      (ETH_KEYSTORE, ETH_PASSWORD).
 // forge's output is shown and written to a new log, <UTC>-<step>-<chain id>-<sim|broadcast>.log, created with O_EXCL and
 // mode 600: a header `RUN-STEP step= chain= mode= head= source= signer= nonce= block= forge= files= env= token=`, forge's
 // output, `RUN-STEP exit= token=` as soon as forge ends (before the chain is read again), and a footer
 // `RUN-STEP exit= nonce_after= block_after= token=`. files= and env= are digests of the four recorded files and of the
-// step environment (the RPC by its host); token= is drawn for each run, so a line forge prints never passes for a footer.
+// step environment (each RPC by its host, discovery.json by its bytes); token= is drawn for each run, so a line forge
+// prints never passes for a footer.
 // Exit: forge's own code; 2 on a refusal, one stderr line `run-step: refused: <component>: <reason>` that never shows a
 // key or a URL (an RPC is named by its host only).
 import { spawn, spawnSync } from 'node:child_process';
 import {
   readFileSync, lstatSync, statSync, accessSync, readlinkSync, realpathSync, readdirSync, mkdirSync, chmodSync, openSync,
-  writeSync, fchmodSync, fstatSync, closeSync, constants as fsc,
+  readSync, writeSync, fchmodSync, fstatSync, closeSync, constants as fsc,
 } from 'node:fs';
 import { constants as osc, tmpdir, homedir } from 'node:os';
 import { join, dirname, basename, delimiter, isAbsolute, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash, randomBytes } from 'node:crypto';
 import { cheminSur, fichierSur, loadEthers } from '../scripts/with-key.mjs';
 
 // ethers is loaded by main() through loadEthers, once the tree check has passed, then the walk of its folder and of
 // its dependencies'
-let getAddress, parseEther;
+let getAddress, parseEther, getCreateAddress, selectorOf, abi;
 
 const TREE = realpathSync.native(join(dirname(fileURLToPath(import.meta.url)), '..'));
 const WITH_KEY = join(TREE, 'scripts', 'with-key.mjs');
+// the step table: imported only once the tree check has proved its bytes equal to the index and to HEAD
+const TABLE = join(TREE, 'test-layerzero', 'run-step-table.mjs');
 const PIN = 'test-layerzero/deployments-leg/redeploy-neutral-tag.json';
+const PRIVATE_TRACKER = 'test-layerzero/deployments-leg/fx-corridor.json';
+const PUBLIC_TRACKER = 'deployments/fx-corridor.json';
 // the only files that may differ from HEAD, and from the pin's source_commit: what the redeployment itself records
-const MAY_DIFFER = new Set([PIN, 'test-layerzero/deployments-leg/fx-corridor.json', 'deployments/fx-corridor.json',
-  'deployments/corridor-reference.json']);
+const MAY_DIFFER = new Set([PIN, PRIVATE_TRACKER, PUBLIC_TRACKER, 'deployments/corridor-reference.json']);
 // the folders of the sources a step compiles and runs (test-layerzero is profile lz's src, test and script folder):
 // every untracked file there is refused, whatever rule ignores it (every tracked file of the tree is compared with the
 // index by its bytes, without git's filters)
 const SOURCES = ['test-layerzero', 'scripts', 'examples/corridor-fx'];
 const ORIGIN = /^(https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)Aiko-Academy\/programmable-compliance(\.git)?$/;
 const CHAINS = {
-  11155111: { flags: ['--legacy', '--gas-estimate-multiplier', '900'] },
-  421614: { flags: [] },
+  11155111: { flags: ['--legacy', '--gas-estimate-multiplier', '900'], other: 421614, manager: 'MANAGER_SRC' },
+  421614: { flags: [], other: 11155111, manager: 'MANAGER_DST' },
 };
 // an RPC over plain http is accepted on this machine only (URL.hostname keeps the brackets of an IPv6 address)
 const LOOPBACK = new Set(['127.0.0.1', '[::1]', 'localhost']);
-
-// One step, one CREATE. model: the variables the function reads, each the predecessor of a pin name on the step chain;
-// creates: the pin name of the contract the step deploys (its successor must still be null; forge prints POSE <name>=);
-// probes: the pin names whose owner() must be the signer. Later units add their steps here.
-const STEPS = new Map([
-  ['src-wrap', { chain: 11155111, script: 'test-layerzero/RedeploySource.s.sol:RedeploySource', sig: 'wrapper()',
-    model: { MODEL_WRAP: 'WRAP_SRC' }, creates: 'WRAP_SRC', probes: ['MANAGER_SRC', 'WRAP_SRC'] }],
-  ['dest-wrap-sgd', { chain: 421614, script: 'test-layerzero/RedeployDest.s.sol:RedeployDest', sig: 'wrapper()',
-    model: { MODEL_WRAP: 'WRAP_SGD' }, creates: 'WRAP_SGD', probes: ['MANAGER_DST', 'WRAP_SGD'] }],
-]);
+// the fields of a keyed row that run-step implements; a row carrying another (the handover rows' reads, witness and
+// settings) is not wired, and is refused before any key
+const WIRED = new Set(['id', 'number', 'chain', 'script', 'sig', 'creates', 'control', 'env', 'checks']);
+// discovery.json is written by redeploy-parity --discover; anything larger is not its record
+const DISCOVERY_MAX = 1024 * 1024;
+// one 32-byte word, and the words of an address, of zero and of a bool
+const WORD = /^0x[0-9a-fA-F]{64}$/;
+const ADDRESS_WORD = /^0x0{24}[0-9a-fA-F]{40}$/;
+// an address in a recorded file's text: 40 hex digits after 0x, neither inside a longer word nor a longer hex string
+const ADDRESS_IN_TEXT = /(?<![0-9A-Za-z])0x[0-9a-fA-F]{40}(?![0-9A-Za-z])/g;
 
 // The variables of the caller that reach forge and with-key; TMPDIR is set to its physical path, the rest by the step.
 const PASSED = ['PATH', 'HOME'];
@@ -158,9 +178,34 @@ function parseArgs(argv) {
     else refuse('arguments', `a second step at position ${i + 1}`);
   }
   if (o.step === null) refuse('step', 'a step id is required');
-  if (!STEPS.has(o.step)) refuse('step', `unknown step; the steps are ${[...STEPS.keys()].join(', ')}`);
+  // the form only: the table, which says whether the step exists, is loaded after the tree check
+  if (!/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(o.step)) refuse('step', 'a step id is lower-case words joined by -');
   if (o.key === null) refuse('--key', '--key NAME is required (no default)');
   return o;
+}
+
+/** The table's keyed row of that id. A check row is keyless (not wired here), and a row carrying a field run-step does
+ *  not implement is not wired either. The id printed is the table's, never the caller's. */
+function rowOf(table, id) {
+  if (table.CHECKS.some((r) => r.id === id)) refuse('step', `${id} is a keyless check row: not wired in run-step`);
+  const row = table.ROWS.find((r) => r.id === id);
+  if (!row) refuse('step', 'unknown step: no row of test-layerzero/run-step-table.mjs has that id');
+  const unknown = Object.keys(row).filter((k) => !WIRED.has(k));
+  if (unknown.length) refuse('step', `row ${id} is not wired: run-step does not implement its ${unknown.join(', ')}`);
+  return row;
+}
+
+/** The RPC of `chain`: set, http(s), http on loopback only. Its chain id is asked later, once every RPC passed this. */
+function rpcOf(chain) {
+  const name = `PC_RPC_${chain}`;
+  const url = need(name);
+  let endpoint = null;
+  try { endpoint = new URL(url); } catch { /* refused below */ }
+  if (!endpoint || (endpoint.protocol !== 'http:' && endpoint.protocol !== 'https:')) refuse(name, 'is not an http(s) URL');
+  if (endpoint.protocol === 'http:' && !LOOPBACK.has(endpoint.hostname)) {
+    refuse(name, `${endpoint.host} is reached over http; http is accepted on 127.0.0.1, ::1 and localhost only, https otherwise`);
+  }
+  return url;
 }
 
 function need(name) {
@@ -650,27 +695,134 @@ function readRecorded(rel) {
   return bytes;
 }
 
-/** The pin file, from the bytes readRecorded read. Gives the step chain's predecessors, the successor of what the step
- *  creates (still null) and source_commit. */
-function readPin(step, broadcast, bytes) {
-  let pin;
-  try { pin = JSON.parse(bytes.toString('utf8')); } catch { refuse('pin', `${PIN} is not JSON`); }
-  const chain = String(step.chain);
+/** A recorded file parsed from the bytes readRecorded read. */
+function parsed(recorded, rel) {
+  try { return JSON.parse(recorded.get(rel).toString('utf8')); } catch { return refuse(rel === PIN ? 'pin' : 'recorded', `${rel} is not JSON`); }
+}
+
+/** The pin file, from the bytes readRecorded read: the successor of what the row creates still null (C1) and
+ *  source_commit. */
+function readPin(row, broadcast, recorded) {
+  const pin = parsed(recorded, PIN);
+  const chain = String(row.chain);
   const pred = pin?.predecessor?.[chain], succ = pin?.successor?.[chain];
   if (typeof pred !== 'object' || pred === null || typeof succ !== 'object' || succ === null) refuse('pin', `no predecessor or successor for chain ${chain}`);
-  const address = (name) => {
-    const a = Object.hasOwn(pred, name) ? pred[name] : null;
-    if (!/^0x[0-9a-fA-F]{40}$/.test(a ?? '')) refuse('pin', `the predecessor ${name} on chain ${chain} is not an address`);
-    return getAddress(a);
-  };
-  if (step.creates) {
-    if (!Object.hasOwn(succ, step.creates)) refuse('pin', `no successor entry ${step.creates} on chain ${chain}`);
-    if (succ[step.creates] !== null) refuse('step', `the successor of ${step.creates} is already recorded: one CREATE per contract`);
+  if (row.creates) {
+    if (!Object.hasOwn(succ, row.creates)) refuse('pin', `no successor entry ${row.creates} on chain ${chain}`);
+    if (succ[row.creates] !== null) refuse('step', `the successor of ${row.creates} is already recorded: one CREATE per contract`);
   }
   const source = pin.source_commit;
   if (source !== null && !/^[0-9a-f]{40}$/.test(source ?? '')) refuse('pin', 'source_commit is neither null nor a full commit');
   if (broadcast && source === null) refuse('pin', 'source_commit is null: the source is sealed before any broadcast');
-  return { address, source };
+  return { json: pin, source };
+}
+
+/** C2 and C3, for a row that creates a contract, before any key. C2: no broadcast log of the row in the log folder may
+ *  have sent a transaction, one whose footer (the line carrying its header's token and nonce_after) does not show
+ *  nonce_after equal to its header's nonce: no footer, nonce_after unknown or above. Such a CREATE is recorded by
+ *  update-tracker-set before anything else runs. C3: an earlier row writing the same forge broadcast file
+ *  (broadcast/<script>/<chain>/<function>-latest.json, which update-tracker-set reads) has its successor recorded. */
+function checkCreate(table, row, pin, logs) {
+  for (const earlier of table.ROWS.filter((r) => r.creates && r.number < row.number)) {
+    if (earlier.chain !== row.chain || earlier.script !== row.script || earlier.sig !== row.sig) continue;
+    if (pin.successor?.[String(row.chain)]?.[earlier.creates] === null) {
+      refuse('create', `${earlier.id} and ${row.id} write one forge broadcast file on chain ${row.chain}: record ${earlier.creates} (${earlier.id}) first`);
+    }
+  }
+  if (!logs.exists) return;
+  const suffix = `-${row.id}-${row.chain}-broadcast.log`;
+  for (const name of readdirSync(logs.path).filter((n) => n.endsWith(suffix) && UTC.test(n.slice(0, -suffix.length))).sort()) {
+    let lines = [];
+    try {
+      if (!lstatSync(join(logs.path, name)).isFile()) throw new Error('not a file');
+      lines = readFileSync(join(logs.path, name), 'utf8').split('\n').map((l) => l.trimEnd()).filter(Boolean);
+    } catch { refuse('create', `${name} cannot be read: it may have sent a transaction; record it with update-tracker-set first`); }
+    const h = fields(lines[0]), f = fields(lines.at(-1));
+    const footer = h && f && /^[0-9a-f]{32}$/.test(h.token ?? '') && f.token === h.token && 'nonce_after' in f;
+    if (!footer || !/^\d+$/.test(h.nonce ?? '') || f.nonce_after !== h.nonce) {
+      refuse('create', `${name} may have sent a transaction: record it with update-tracker-set first`);
+    }
+  }
+}
+
+/** discovery.json under rule F-D: <PC_STEP_LOG_DIR>/discovery.json and no other path, in the log folder checkLogFolder
+ *  walked and held to this user and mode 700; its last component never a link (lstat, then O_NOFOLLOW, and O_NONBLOCK
+ *  so a FIFO never waits); on the open descriptor a regular file of this user, mode 600, at most 1 MiB, parsed from the
+ *  bytes read there. Returns { json, bytes }. */
+function readDiscovery(logs) {
+  const name = 'discovery.json';
+  if (!logs.exists) refuse('discovery', `${name} is absent: the log folder does not exist (redeploy-parity --discover writes it there)`);
+  const p = join(logs.path, name);
+  let s;
+  try { s = lstatSync(p); } catch (e) {
+    refuse('discovery', e.code === 'ENOENT' ? `${name} is absent from the log folder (redeploy-parity --discover writes it)` : `${name} cannot be read`);
+  }
+  if (s.isSymbolicLink()) refuse('discovery', `${name} is a link`);
+  if (!s.isFile()) refuse('discovery', `${name} is not a regular file`);
+  let fd;
+  try { fd = openSync(p, fsc.O_RDONLY | fsc.O_NOFOLLOW | fsc.O_NONBLOCK); } catch { refuse('discovery', `${name} cannot be opened`); }
+  let bytes;
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile()) refuse('discovery', `${name} is not a regular file`);
+    if (uid !== null && st.uid !== uid) refuse('discovery', `${name} is not this user's`);
+    if ((st.mode & 0o777) !== 0o600) refuse('discovery', `${name} must have mode 600`);
+    if (st.size > DISCOVERY_MAX) refuse('discovery', `${name} is larger than 1 MiB`);
+    const buffer = Buffer.alloc(DISCOVERY_MAX + 1);
+    let n = 0;
+    for (let r = 1; r > 0 && n < buffer.length; n += r) r = readSync(fd, buffer, n, buffer.length - n, null);
+    if (n > DISCOVERY_MAX) refuse('discovery', `${name} is larger than 1 MiB`);
+    bytes = buffer.subarray(0, n);
+  } finally { closeSync(fd); }
+  let json;
+  try { json = JSON.parse(bytes.toString('utf8')); } catch { refuse('discovery', `${name} is not JSON`); }
+  return { json, bytes };
+}
+
+/** The private tracker's generations entries of the pin's generation, as update-tracker-set writes them: each one of a
+ *  creating row of its chain, its replaced the pin's predecessor of that row's contract under its successor's one key;
+ *  no successor address in two entries, no nonce of one signer on one chain in two entries. */
+function checkGenerations(table, pin, tracker) {
+  const isObject = (v) => v !== null && typeof v === 'object';
+  const entries = (Array.isArray(tracker?.generations) ? tracker.generations : []).filter((g) => isObject(g) && g.generation === pin.generation);
+  const successors = new Map(), nonces = new Map();
+  for (const g of entries) {
+    const row = table.ROWS.find((r) => r.creates && r.id === g.step && r.chain === g.chainId);
+    if (!row) refuse('successor', `a generations entry of ${pin.generation} in the private tracker is of no creating row of its chain`);
+    const keys = isObject(g.successor) ? Object.keys(g.successor) : [];
+    const was = isObject(g.replaced) ? Object.keys(g.replaced) : [];
+    const old = pin.predecessor?.[String(row.chain)]?.[row.creates];
+    if (keys.length !== 1 || was.length !== 1 || was[0] !== keys[0] || typeof old !== 'string' || typeof g.replaced[was[0]] !== 'string'
+      || g.replaced[was[0]].toLowerCase() !== old.toLowerCase()) {
+      refuse('successor', `the generations entry of row ${row.id}: its replaced is not the pin's predecessor ${row.creates} under its successor's key`);
+    }
+    const made = String(g.successor[keys[0]]).toLowerCase();
+    if (successors.has(made)) refuse('successor', `the generations entries of rows ${successors.get(made)} and ${row.id} record one successor address`);
+    successors.set(made, row.id);
+    for (const t of Array.isArray(g.txs) ? g.txs : []) {
+      const key = `${g.chainId} ${String(g.signer).toLowerCase()} ${t?.nonce}`;
+      if (nonces.has(key) && nonces.get(key) !== row.id) {
+        refuse('successor', `the generations entries of rows ${nonces.get(key)} and ${row.id} claim one nonce of one signer on chain ${g.chainId}`);
+      }
+      nonces.set(key, row.id);
+    }
+  }
+}
+
+/** Every address in the four recorded files, in lower case (C4, X1). */
+function addressesIn(recorded) {
+  const found = new Set();
+  for (const bytes of recorded.values()) for (const [a] of bytes.toString('utf8').matchAll(ADDRESS_IN_TEXT)) found.add(a.toLowerCase());
+  return found;
+}
+
+/** A source of the table's row as a name, never a value: P(NAME[, chain]), N(...), T(path), the signer, a literal. */
+function described(d) {
+  if (d?.from === 'P' || d?.from === 'N') return `${d.from}(${d.name}${d.chain ? `, ${d.chain}` : ''})`;
+  if (d?.from === 'T') return `T(${d.path})`;
+  if (d?.from === 'SIGNER') return 'the signer';
+  if (d?.from === 'L') return String(d.value);
+  return 'the table\'s value';
 }
 
 /** The digest of the four recorded files, from the bytes readRecorded read: a simulation binds them. */
@@ -678,10 +830,13 @@ function filesDigest(recorded) {
   return sha256([...MAY_DIFFER].sort().map((rel) => `${rel} ${sha256(recorded.get(rel))}`).join('\n'));
 }
 
-/** The digest of what the step hands forge besides the files: its variables, the RPC by its host (URL.host: name and
- *  port; the path may carry a key, which may rotate), forge's path and argv. */
-function envDigest(stepEnv, url, forge, forgeArgs) {
-  return sha256(JSON.stringify({ env: Object.entries(stepEnv).sort(([a], [b]) => (a < b ? -1 : 1)), rpc: hostOf(url), forge, argv: forgeArgs }));
+/** The digest of what the step hands forge besides the files: its variables, the RPC of every chain the row reads by
+ *  its host (URL.host: name and port; the path may carry a key, which may rotate), discovery.json's bytes when the row
+ *  reads it, forge's path and argv. */
+function envDigest(stepEnv, urls, discovery, forge, forgeArgs) {
+  const rpc = Object.entries(urls).sort(([a], [b]) => (a < b ? -1 : 1)).map(([c, url]) => [c, hostOf(url)]);
+  return sha256(JSON.stringify({ env: Object.entries(stepEnv).sort(([a], [b]) => (a < b ? -1 : 1)), rpc,
+    discovery: discovery ? sha256(discovery.bytes) : null, forge, argv: forgeArgs }));
 }
 
 async function rpc(url, component, method, params) {
@@ -751,29 +906,21 @@ function lastSimulation(dir, id, chain, now) {
   if (!/^0x[0-9a-fA-F]{40}$/.test(h.signer ?? '') || getAddress(h.signer) !== now.signer) refuse('simulation', 'the last simulation had another signer');
   if (h.forge !== now.forge) refuse('simulation', 'the last simulation ran another forge');
   if (h.files !== now.files) refuse('simulation', 'the pin file, a tracker or corridor-reference.json changed since the last simulation');
-  if (h.env !== now.env) refuse('simulation', "the step's environment or the RPC host differs from the last simulation's");
+  if (h.env !== now.env) refuse('simulation', "the step's environment, discovery.json or an RPC host differs from the last simulation's");
   const estimates = lines.map((l) => /^Estimated amount required:\s*(\d+(?:\.\d+)?)\s*ETH$/.exec(l.trim())).filter(Boolean);
+  // forge prints no estimate when the script sends nothing: a configuration rerun already done
+  if (estimates.length === 0) refuse('simulation', 'the simulation sends no transaction: nothing to broadcast; read the step back');
   if (estimates.length !== 1) refuse('simulation', `${name} carries ${estimates.length} "Estimated amount required" lines, one expected`);
   return parseEther(estimates[0][1]);
 }
 
 async function main() {
   const o = parseArgs(process.argv.slice(2));
-  const step = STEPS.get(o.step);
-  const chain = step.chain;
   const mode = o.broadcast ? 'broadcast' : 'sim';
 
   // 1. rule F, before any key is read
   const envFileGiven = need('ENV_FILE');
   const logGiven = need('PC_STEP_LOG_DIR');
-  const rpcName = `PC_RPC_${chain}`;
-  const url = need(rpcName);
-  let endpoint = null;
-  try { endpoint = new URL(url); } catch { /* refused below */ }
-  if (!endpoint || (endpoint.protocol !== 'http:' && endpoint.protocol !== 'https:')) refuse(rpcName, 'is not an http(s) URL');
-  if (endpoint.protocol === 'http:' && !LOOPBACK.has(endpoint.hostname)) {
-    refuse(rpcName, `${endpoint.host} is reached over http; http is accepted on 127.0.0.1, ::1 and localhost only, https otherwise`);
-  }
   const tmp = walk('TMPDIR', tmpdir());
   const keyFile = keyFileOf(envFileGiven);
   const logs = checkLogFolder(logGiven);
@@ -781,15 +928,47 @@ async function main() {
   checkForgeSettings();
   const forge = resolveForge();
   const head = checkTree();
-  // ethers (getAddress, parseEther), loaded only once the tree check has passed, and once its folder and its
-  // dependencies' have passed the walk: in a tree that check refuses, no module of node_modules has run
-  try { ({ getAddress, parseEther } = await loadEthers()); } catch (e) { refuse('ethers', e.message); }
+  // ethers, loaded only once the tree check has passed, and once its folder and its dependencies' have passed the walk:
+  // in a tree that check refuses, no module of node_modules has run
+  try {
+    const ethers = await loadEthers();
+    ({ getAddress, parseEther, getCreateAddress } = ethers);
+    selectorOf = (signature) => ethers.id(signature).slice(0, 10);
+    abi = ethers.AbiCoder.defaultAbiCoder();
+  } catch (e) { refuse('ethers', e.message); }
+  // the table, its bytes now the index's and HEAD's; then the row, which says which chains to read
+  let table;
+  try { table = await import(pathToFileURL(TABLE).href); } catch { refuse('step', 'test-layerzero/run-step-table.mjs cannot be loaded'); }
+  const row = rowOf(table, o.step);
+  const chain = row.chain;
+  const fromTable = (f) => {
+    try { return f(); } catch (e) { if (e instanceof table.TableRefusal) refuse(e.component, e.reason); throw e; }
+  };
+  const chains = [...fromTable(() => table.chainsRead(row))].sort((a, b) => a - b);
+  const urls = {};
+  for (const c of chains) urls[c] = rpcOf(c);
+  for (const c of chains) {
+    const said = Number(quantity(`PC_RPC_${c}`, await rpc(urls[c], `PC_RPC_${c}`, 'eth_chainId', []), 'eth_chainId'));
+    if (said !== c) refuse(`PC_RPC_${c}`, `${hostOf(urls[c])} answers chain ${said}, the row reads chain ${c}`);
+  }
+  const rpcName = `PC_RPC_${chain}`;
+  const url = urls[chain];
   const recorded = new Map([...MAY_DIFFER].map((rel) => [rel, readRecorded(rel)]));
-  const pin = readPin(step, o.broadcast, recorded.get(PIN));
+  const pin = readPin(row, o.broadcast, recorded);
   if (pin.source !== null) checkSource(pin.source, head);
   checkDependencies();
-  const said = Number(quantity(rpcName, await rpc(url, rpcName, 'eth_chainId', []), 'eth_chainId'));
-  if (said !== chain) refuse(rpcName, `${hostOf(url)} answers chain ${said}, the step runs on chain ${chain}`);
+  if (row.creates) checkCreate(table, row, pin.json, logs);
+  // discovery.json, only for a row whose environment reads it (a row that reads none never opens it)
+  const discovery = Object.values(row.env).some((d) => d?.from === 'D') ? readDiscovery(logs) : null;
+  const ctx = {
+    pin: pin.json, privateTracker: parsed(recorded, PRIVATE_TRACKER), publicTracker: parsed(recorded, PUBLIC_TRACKER),
+    discovery: discovery?.json ?? null, reads: [], address: (a) => getAddress(a),
+    createAddress: (from, nonce) => getCreateAddress({ from, nonce }),
+  };
+  // every value of the row's environment, its successors recorded (P1) and its discovery lists well formed (E5)
+  fromTable(() => table.resolveEnv(row, ctx));
+  const used = fromTable(() => table.successorsUsed(row, ctx));
+  checkGenerations(table, pin.json, ctx.privateTracker);
 
   // forge's and with-key's environment: an allowlist; every other variable of the caller is left out, by name
   const base = { TMPDIR: tmp };
@@ -798,26 +977,115 @@ async function main() {
 
   // 2. the signer
   const signer = deriveSigner(keyFile, o.key, base);
+  const signed = { ...ctx, signer };
 
-  // 3. the chain: every probe owned by the signer, no transaction of the signer in flight
+  // 3. the chains, in simulation and broadcast alike: no transaction of the signer in flight, a signer without code
   const block = quantity(rpcName, await rpc(url, rpcName, 'eth_blockNumber', []), 'eth_blockNumber');
   const nonce = quantity('nonce', await rpc(url, rpcName, 'eth_getTransactionCount', [signer, 'latest']), 'the latest nonce');
   const pending = quantity('nonce', await rpc(url, rpcName, 'eth_getTransactionCount', [signer, 'pending']), 'the pending nonce');
   if (pending !== nonce) refuse('nonce', `the pending nonce ${pending} differs from the latest ${nonce}: a transaction of the signer is in flight`);
-  for (const name of step.probes) {
-    const word = await rpc(url, rpcName, 'eth_call', [{ to: pin.address(name), data: '0x8da5cb5b' }, 'latest']); // owner()
-    if (!/^0x0{24}[0-9a-fA-F]{40}$/.test(word ?? '')) refuse('owner', `${name}.owner() answers no address`);
-    if (getAddress(`0x${word.slice(26)}`) !== signer) refuse('owner', `${name}.owner() is not the signer's address`);
+  /** One answer of `getter` (its full signature, at most one argument) at `to` on chain `c`: one 32-byte word. */
+  const wordAt = async (c, to, getter, arg, component, what) => {
+    const types = getter.slice(getter.indexOf('(') + 1, -1).split(',').filter(Boolean);
+    const data = `${selectorOf(getter)}${types.length ? abi.encode(types, [arg]).slice(2) : ''}`;
+    const w = await rpc(urls[c], component, 'eth_call', [{ to, data }, 'latest']);
+    if (typeof w !== 'string' || !WORD.test(w)) refuse(component, `${what} answers no 32-byte word`);
+    return w.toLowerCase();
+  };
+  const addressAt = async (c, to, getter, arg, component, what) => {
+    const w = await wordAt(c, to, getter, arg, component, what);
+    if (!ADDRESS_WORD.test(w)) refuse(component, `${what} answers no address`);
+    return getAddress(`0x${w.slice(26)}`);
+  };
+  const codeAt = async (c, a, component) => {
+    const code = await rpc(urls[c], component, 'eth_getCode', [a, 'latest']);
+    if (typeof code !== 'string' || !/^0x[0-9a-fA-F]*$/.test(code)) refuse(component, `eth_getCode on chain ${c} answers no code`);
+    return code;
+  };
+  if (await codeAt(chain, signer, 'precondition') !== '0x') {
+    refuse('precondition', `SIGNER holds code on chain ${chain} (a contract or a delegation): every script needs an account without code`);
+  }
+  // C4: the address this CREATE makes is new to every record and to the other chain
+  if (row.creates) {
+    const made = getCreateAddress({ from: signer, nonce });
+    const other = CHAINS[chain].other;
+    if (addressesIn(recorded).has(made.toLowerCase())) {
+      refuse('create', `the address the signer creates at nonce ${nonce} on chain ${chain} lies in a recorded file: stop and ask, never send by hand`);
+    }
+    if (!urls[other]) refuse('create', `the table reads no RPC of chain ${other} for row ${row.id}`);
+    if (await codeAt(other, made, 'create') !== '0x') {
+      refuse('create', `the address the signer creates at nonce ${nonce} on chain ${chain} holds code on chain ${other}: stop and ask, never send by hand`);
+    }
+  }
+  // E4: every successor the row uses, P1 to P3 from the records, P4 and P5 on its chain
+  for (const s of used) {
+    const value = fromTable(() => table.provenance(s, signed));
+    const what = `the successor ${s.chain} ${s.name}`;
+    if (await codeAt(s.chain, value, 'successor') === '0x') refuse('successor', `${what} holds no code (P4)`);
+    const maker = table.ROWS.find((r) => r.creates === s.name && r.chain === s.chain);
+    for (const getter of maker.control) {
+      if (await addressAt(s.chain, value, getter, null, 'successor', `${getter} of ${what}`) !== signer) {
+        refuse('successor', `${getter} of ${what} is not the signer's address (P5)`);
+      }
+    }
+  }
+  // E3, X2, X3: the row's checks, each read on its chain; a getter that must answer the signer is an owner's
+  const specs = row.checks ?? [];
+  const checks = fromTable(() => table.checksOf(row, signed));
+  for (const [i, c] of checks.entries()) {
+    const component = c.kind === 'address' && c.expect === signer ? 'owner' : 'precondition';
+    const what = `${described(specs[i]?.to)}${c.getter ? `.${c.getter}` : ''} on chain ${c.chain}`;
+    if (c.kind === 'code') {
+      if (await codeAt(c.chain, c.to, component) === '0x') refuse(component, `${what} holds no code`);
+      continue;
+    }
+    const w = await wordAt(c.chain, c.to, c.getter, c.arg, component, what);
+    let holds;
+    if (c.kind === 'address') holds = ADDRESS_WORD.test(w) && getAddress(`0x${w.slice(26)}`) === getAddress(c.expect);
+    else if (c.kind === 'zero') holds = /^0x0{64}$/.test(w);
+    else if (c.kind === 'bool') holds = w === `0x${'0'.repeat(63)}${c.expect === true ? 1 : 0}`;
+    else if (c.kind === 'bytes32') holds = w === String(c.expect).toLowerCase();
+    else refuse('step', `row ${row.id} holds a check of a kind run-step does not know`);
+    if (!holds) refuse(component, `${what} is not ${c.kind === 'zero' ? 'zero' : described(specs[i]?.expect)}`);
+  }
+  const rowEnv = fromTable(() => table.resolveEnv(row, signed));
+  // the model adapter is still the test Safe's (rows 7, 10 and 22)
+  if (rowEnv.MODEL_ADAPTER !== undefined) {
+    const what = `MODEL_ADAPTER.owner() on chain ${chain}`;
+    if (await addressAt(chain, rowEnv.MODEL_ADAPTER, 'owner()', null, 'owner', what) !== getAddress(table.RECORDED_TEST_SAFE)) {
+      refuse('owner', `${what} is not RECORDED_TEST_SAFE (scripts/wiring/README.md)`);
+    }
+  }
+  // the model wrapper's manager is the chain's reused one (rows 24 to 27)
+  if (rowEnv.MODEL_POLICY !== undefined) {
+    const name = CHAINS[chain].manager;
+    const manager = pin.json.predecessor?.[String(chain)]?.[name];
+    if (!/^0x[0-9a-fA-F]{40}$/.test(manager ?? '')) refuse('pin', `the predecessor ${name} on chain ${chain} is not an address`);
+    const what = `MODEL_WRAP.policyManager() on chain ${chain}`;
+    if (await addressAt(chain, rowEnv.MODEL_WRAP, 'policyManager()', null, 'precondition', what) !== getAddress(manager.toLowerCase())) {
+      refuse('precondition', `${what} is not P(${name})`);
+    }
+  }
+  // X1: no other address of the recorded files is registered under the ccid of ACCOUNT, so no second wallet is cut
+  if (rowEnv.IDENTITY_REGISTRY !== undefined && rowEnv.ACCOUNT !== undefined) {
+    const ids = rowEnv.IDENTITY_REGISTRY;
+    const ccid = await wordAt(chain, ids, 'getIdentity(address)', rowEnv.ACCOUNT, 'identity', `IDENTITY_REGISTRY.getIdentity(ACCOUNT) on chain ${chain}`);
+    if (!/^0x0{64}$/.test(ccid)) {
+      for (const a of addressesIn(recorded)) {
+        if (a === rowEnv.ACCOUNT.toLowerCase()) continue;
+        if (await wordAt(chain, ids, 'getIdentity(address)', a, 'identity', `IDENTITY_REGISTRY.getIdentity on chain ${chain}`) === ccid) {
+          refuse('identity', `another address of the recorded files answers the ccid of ACCOUNT on chain ${chain}: a second wallet would be cut`);
+        }
+      }
+    }
   }
 
   // what forge is handed, and the digests a broadcast is bound by
-  const stepEnv = { FOUNDRY_PROFILE: 'lz', SIGNER: signer };
-  for (const [variable, name] of Object.entries(step.model)) stepEnv[variable] = pin.address(name);
-  if (step.creates) stepEnv.POSE_NAME = step.creates;
+  const stepEnv = { FOUNDRY_PROFILE: 'lz', ...rowEnv };
   // --force: out-lz/ and cache-lz/ lie outside git's view, so no artifact is reused; every source is compiled again
-  const forgeArgs = ['script', step.script, '--sig', step.sig, '--sender', signer, '--force', ...CHAINS[chain].flags];
+  const forgeArgs = ['script', row.script, '--sig', row.sig, '--sender', signer, '--force', ...CHAINS[chain].flags];
   const header = { head, source: pin.source ?? 'null', signer, nonce: String(nonce), forge: encodeURI(forge),
-    files: filesDigest(recorded), env: envDigest(stepEnv, url, forge, forgeArgs) };
+    files: filesDigest(recorded), env: envDigest(stepEnv, urls, discovery, forge, forgeArgs) };
   if (o.broadcast) {
     const estimate = lastSimulation(logs.path, o.step, chain, header);
     const balance = quantity('balance', await rpc(url, rpcName, 'eth_getBalance', [signer, 'latest']), 'the balance');

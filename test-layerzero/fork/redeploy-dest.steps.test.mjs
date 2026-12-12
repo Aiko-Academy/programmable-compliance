@@ -175,9 +175,9 @@ test('the committed step tables name RedeployDest.s.sol:RedeployDest and functio
     assert.deepEqual(s.pose, [name], `${step}: the POSE name it reads`);
     assert.ok(Object.hasOwn(PIN.successor[String(ARBITRUM)], name), `${step}: ${name} is a successor name of the pin`);
   }
-  const runStep = readFileSync(join(ROOT, 'test-layerzero', 'run-step.mjs'), 'utf8');
-  assert.match(runStep, /\['dest-wrap-sgd', \{ chain: 421614, script: 'test-layerzero\/RedeployDest\.s\.sol:RedeployDest', sig: 'wrapper\(\)'/,
-    'run-step.mjs: the dest-wrap-sgd row runs RedeployDest.s.sol:RedeployDest wrapper()');
+  const row = (await import('../run-step-table.mjs')).ROWS.find((r) => r.id === 'dest-wrap-sgd');
+  assert.deepEqual(row && [row.chain, row.script, row.sig, row.creates], [ARBITRUM, SCRIPT, 'wrapper()', 'WRAP_SGD'],
+    "run-step's table (test-layerzero/run-step-table.mjs): the dest-wrap-sgd row runs RedeployDest.s.sol:RedeployDest wrapper() on 421614 and creates WRAP_SGD");
 
   const forge = tool('forge');
   assert.ok(forge, 'forge is missing (neither on PATH nor in ~/.foundry/bin): install Foundry; this test never skips');
