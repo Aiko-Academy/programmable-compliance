@@ -38,6 +38,10 @@ abstract contract ForkBase is Test {
 
     /// Creates a fork of `chainId` at `blockNumber` from PC_RPC_<chainId>, then requires the RPC to serve the code of
     /// the chain's pinned manager at that block. The fork is not selected.
+    ///
+    /// The RPC must answer eth_chainId with `chainId`. An RPC that does not answer, or that refuses or fails the fork,
+    /// gets this file's own message, never forge's: forge's text can carry the URL, and a keyed provider carries its
+    /// key in the URL's path or query.
     function forkAt(uint256 chainId, uint256 blockNumber) internal returns (uint256 forkId) {
         string memory chain = vm.toString(chainId);
         string memory variable = string.concat("PC_RPC_", chain);
@@ -45,7 +49,30 @@ abstract contract ForkBase is Test {
         if (bytes(url).length == 0) {
             revert(string.concat(variable, " is required: an archive RPC of chain ", chain, ", no default"));
         }
-        forkId = vm.createFork(url, blockNumber);
+
+        uint256 served = _servedChainId(url, variable);
+        if (served != chainId) {
+            revert(
+                string.concat(
+                    variable, " serves chain ", vm.toString(served), ", not chain ", chain, ": give it an RPC of chain ", chain
+                )
+            );
+        }
+
+        try vm.createFork(url, blockNumber) returns (uint256 created) {
+            forkId = created;
+        } catch {
+            revert(
+                string.concat(
+                    variable,
+                    ": the RPC refused or failed the fork of chain ",
+                    chain,
+                    " at block ",
+                    vm.toString(blockNumber),
+                    " (it must be an archive RPC that serves that block; its URL is not printed)"
+                )
+            );
+        }
 
         address manager = predecessor(chainId, _managerName(chainId));
         string memory params = string.concat('["', vm.toString(manager), '","', _hexQuantity(blockNumber), '"]');
@@ -94,6 +121,27 @@ abstract contract ForkBase is Test {
     /// Fails, with a message that contains `what`, unless both encoded configurations are the same bytes.
     function assertSameConfig(bytes memory actual, bytes memory expected, string memory what) internal pure {
         assertEq(actual, expected, what);
+    }
+
+    /// The chain id the RPC answers to eth_chainId. No answer, or an answer that is not a quantity, reverts with a
+    /// message that names `variable` and never the URL.
+    function _servedChainId(string memory url, string memory variable) private returns (uint256 served) {
+        bytes memory raw;
+        try vm.rpc(url, "eth_chainId", "[]") returns (bytes memory got) {
+            raw = got;
+        } catch {
+            revert(
+                string.concat(
+                    variable, ": the RPC did not answer eth_chainId (unreachable or refused; its URL is not printed)"
+                )
+            );
+        }
+        if (raw.length == 0 || raw.length > 32) {
+            revert(string.concat(variable, ": the RPC's eth_chainId answer is not a chain id"));
+        }
+        for (uint256 i; i < raw.length; ++i) {
+            served = (served << 8) | uint8(raw[i]);
+        }
     }
 
     function _managerName(uint256 chainId) private pure returns (string memory) {
