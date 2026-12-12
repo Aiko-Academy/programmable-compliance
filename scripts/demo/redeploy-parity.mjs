@@ -15,12 +15,17 @@
 //     the pin file, with their count). A restriction or a freeze on an old wrapper stops it: the copy needs the owner.
 //   node scripts/demo/redeploy-parity.mjs --snapshot <file> | --against <file>
 //     records the old generation's configuration, then proves it unchanged.
+//   --after <chain id>:<block>, at most once per chain, in final mode, --partial and --against: the block of the step
+//     just broadcast (block_after in the step log). Every read sits a few blocks behind the head; while that block is
+//     below the given one the state after the step is not visible yet, and the run is refused.
 //
 // What is compared is configuration: runtime state (a last refusal, a last failure, a supply, counters) and values bound
 // to a contract's own address (a domain separator) are not. Events are replayed from each contract's creation block:
 // the block the trackers record (composersFromBlock, the vLEI policies' block), else a bisection on eth_getCode, which
 // needs an endpoint that keeps historical state; log queries are paged under 100,000 blocks, and pruned history is an
-// error, never an empty set.
+// error, never an empty set. An eth_getCode answer that is not hex is an RPC error, and the bisection trusts a "no code"
+// only where the LayerZero endpoint, older than the corridor, has code. A log of a queried event that does not decode
+// is an error, never dropped.
 //
 // Files: the tree of PC_ROOT, else this repository. RPCs: PC_RPC_11155111 and PC_RPC_421614, else the public endpoints of
 // scripts/check-bytecode-corridor.mjs; each chain id is checked first, every state read of a chain is made at one block,
@@ -160,10 +165,11 @@ const scrub = (s) => {
 const short = (s) => scrub(s).slice(0, 200);
 
 // ── arguments and files ─────────────────────────────────────────────────────────────────────────────────────────────
-const USAGE = `usage: node scripts/demo/${NAME}.mjs [--partial] | --discover --out <file> | --snapshot <file> | --against <file>`;
+const USAGE = `usage: node scripts/demo/${NAME}.mjs [--partial] | --discover --out <file> | --snapshot <file> | --against <file>`
+  + ` (final, --partial and --against take --after <chain id>:<block>, at most once per chain)`;
 
 function parseArgs(argv) {
-  const o = { partial: false };
+  const o = { partial: false, after: {} };
   let discover = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -177,13 +183,25 @@ function parseArgs(argv) {
     else if (a === '--out' && o.out === undefined) o.out = file();
     else if (a === '--snapshot' && o.snapshot === undefined) o.snapshot = file();
     else if (a === '--against' && o.against === undefined) o.against = file();
-    else throw new Refusal(`unexpected argument ${a}; ${USAGE}`);
+    else if (a === '--after') {
+      const v = argv[++i];
+      const m = /^(\d+):(\d+)$/.exec(v ?? '');
+      const id = m ? Number(m[1]) : NaN;
+      if (!m || (id !== SEP && id !== ARB) || !Number.isSafeInteger(Number(m[2]))) {
+        throw new Refusal(`--after needs <chain id>:<block> with the chain ${SEP} or ${ARB}, read ${v === undefined ? 'nothing' : JSON.stringify(v)}; ${USAGE}`);
+      }
+      if (id in o.after) throw new Refusal(`--after is given twice for chain ${id}; ${USAGE}`);
+      o.after[id] = Number(m[2]);
+    } else throw new Refusal(`unexpected argument ${a}; ${USAGE}`);
   }
   if (discover !== (o.out !== undefined)) throw new Refusal(`--discover and --out <file> go together; ${USAGE}`);
   const modes = [discover && 'discover', o.snapshot && 'snapshot', o.against && 'against'].filter(Boolean);
   if (modes.length > 1) throw new Refusal(`--${modes.join(' and --')} are separate runs; ${USAGE}`);
   if (o.partial && modes.length) throw new Refusal(`--partial applies to the comparison of the new generation only; ${USAGE}`);
   o.mode = modes[0] ?? 'compare';
+  if (Object.keys(o.after).length && (o.mode === 'discover' || o.mode === 'snapshot')) {
+    throw new Refusal(`--after applies to the comparisons (final, --partial, --against) only; ${USAGE}`);
+  }
   return o;
 }
 
@@ -365,13 +383,32 @@ async function hasCode(ch, addr, block) {
     if (e instanceof RpcError && PRUNED.test(e.rpcMessage)) throw historyRefusal(ch, e);
     throw e;
   }
-  return typeof code === 'string' && !/^0x0*$/.test(code);
+  // null, a number or a string that is not hex is a broken answer, never "no code"
+  if (typeof code !== 'string' || !/^0x[0-9a-fA-F]*$/.test(code)) {
+    throw new Refusal(`RPC ${ch.host} (chain ${ch.id}) answered eth_getCode for ${addr} at block ${block} with ${short(JSON.stringify(code))}, not hex`);
+  }
+  return !/^0x0*$/.test(code);
+}
+
+/** A contract older than the corridor on the chain: the LayerZero endpoint its predecessor adapter names, read once. */
+function endpointOf(ctx, id) {
+  ctx.endpoints[id] ??= (async () => {
+    const adapter = lc(ctx.pin.predecessor[id][ADAPTER_OF[id]]);
+    let ep;
+    try { ep = await call(ctx.chains[id], IF.adapter, adapter, 'endpoint'); } catch (e) {
+      if (!(e instanceof Revert)) throw e;
+    }
+    if (!isAddr(ep) || ep === ZERO) throw new Refusal(`chain ${id}: the LayerZero endpoint cannot be read through ${ADAPTER_OF[id]} ${adapter}`);
+    return ep;
+  })();
+  return ctx.endpoints[id];
 }
 
 /** The first block with code at the address, by bisection (the code is present at the block read). The answer is
  *  probed again, with the block before it: two load-balanced nodes that disagree would otherwise move the start of the
- *  replay past events without a word. */
-async function creationBlock(ch, addr) {
+ *  replay past events without a word. The "no code" before it is trusted only if the LayerZero endpoint, older than
+ *  the corridor, has code there: an endpoint that prunes state answers "0x" for every address below its horizon. */
+async function creationBlock(ctx, ch, addr) {
   let lo = 0;
   let hi = ch.block;
   while (lo < hi) {
@@ -380,6 +417,12 @@ async function creationBlock(ch, addr) {
   }
   const [before, at] = await Promise.all([hi > 0 ? hasCode(ch, addr, hi - 1) : false, hasCode(ch, addr, hi)]);
   if (before || !at) throw new Refusal(`${ch.host} (chain ${ch.id}) answers inconsistently about the code of ${addr} at block ${hi}; pass another archive endpoint in PC_RPC_${ch.id}`);
+  if (hi > 0) {
+    const ep = await endpointOf(ctx, ch.id);
+    if (!(await hasCode(ch, ep, hi - 1))) {
+      throw new Refusal(`history unavailable on ${ch.host} for chain ${ch.id}: ${addr} has no code before block ${hi}, nor has the LayerZero endpoint ${ep} (older than the corridor) at block ${hi - 1}, so the state there is pruned; pass an archive endpoint in PC_RPC_${ch.id}`);
+    }
+  }
   return hi;
 }
 
@@ -421,17 +464,24 @@ async function replayEvents(ctx, entries) {
     const ch = ctx.chains[id];
     await Promise.all(mine.map(async (e) => {
       const known = ctx.known.get(`${id}:${e.address}`);
-      e.from = known !== undefined ? Math.min(known, ch.block) : await creationBlock(ch, e.address);
+      e.from = known !== undefined ? Math.min(known, ch.block) : await creationBlock(ctx, ch, e.address);
     }));
     const topics = [...new Set(mine.flatMap((e) => EVENTS[e.kind][1].map((n) => EVENTS[e.kind][0].getEvent(n).topicHash)))];
     const logs = await scanLogs(ch, [...new Set(mine.map((e) => e.address))], topics, Math.min(...mine.map((e) => e.from)));
     for (const e of mine) {
       const [iface, names] = EVENTS[e.kind];
-      ctx.events.set(`${id}:${e.address}`, logs.filter((l) => lc(l.address) === e.address && l.block >= e.from).map((l) => {
-        let p = null;
-        try { p = iface.parseLog({ topics: l.topics, data: l.data }); } catch { p = null; }
-        return p && names.includes(p.name) ? { name: p.name, args: p.fragment.inputs.map((t, i) => norm(t, p.args[i])) } : null;
-      }).filter(Boolean));
+      // the topics queried for this kind of contract; a log of another kind's topic at its address is not its event
+      const own = new Map(names.map((n) => [iface.getEvent(n).topicHash, n]));
+      ctx.events.set(`${id}:${e.address}`, logs.filter((l) => lc(l.address) === e.address && l.block >= e.from && own.has(lc(l.topics?.[0]))).map((l) => {
+        const name = own.get(lc(l.topics[0]));
+        try {
+          const p = iface.parseLog({ topics: l.topics, data: l.data });
+          if (p?.name !== name) throw new Error(`read as ${p?.name ?? 'nothing'}`);
+          return { name, args: p.fragment.inputs.map((t, i) => norm(t, p.args[i])) };
+        } catch (err) {
+          throw new Refusal(`chain ${id}: a ${name} log (topic ${lc(l.topics[0])}) of ${e.name} ${e.address} at block ${l.block}, index ${l.index}, does not decode (${short(err.shortMessage ?? err.message)}); an event is never dropped`);
+        }
+      }));
     }
   }));
 }
@@ -799,11 +849,17 @@ async function main() {
   for (const id of [SEP, ARB]) chains[id] = await openChain(id);
   for (const id of [SEP, ARB]) {
     const ch = chains[id];
-    ch.block = Math.max(0, toInt(await rpc(ch, 'eth_blockNumber', []), `head of chain ${id}`) - LAG);
+    const head = toInt(await rpc(ch, 'eth_blockNumber', []), `head of chain ${id}`);
+    ch.block = Math.max(0, head - LAG);
     ch.tag = hex(ch.block);
-    console.log(`chain ${id}: block ${ch.block}, read from ${ch.host}`);
+    // a read before the step's block sees the state before the step: never a pass
+    const after = o.after[id];
+    if (after !== undefined && ch.block < after) {
+      throw new Refusal(`chain ${id}: the block read, ${ch.block} (the head ${head} of ${ch.host} minus ${LAG}), is below block ${after} given by --after; the state after that step is not visible yet: rerun once the head reaches ${after + LAG}`);
+    }
+    console.log(`chain ${id}: block ${ch.block}, read from ${ch.host}${after !== undefined ? `, at or after block ${after} (--after)` : ''}`);
   }
-  const ctx = { pin, M, P, chains, newRoot, candidates, known: knownBlocks(publicTracker), events: new Map(), kinds: new Map(), eids: {} };
+  const ctx = { pin, M, P, chains, newRoot, candidates, known: knownBlocks(publicTracker), events: new Map(), kinds: new Map(), eids: {}, endpoints: {} };
 
   if (o.mode === 'snapshot') return runSnapshot(ctx, o).then(() => 0);
   if (o.mode === 'discover') return runDiscover(ctx, o);

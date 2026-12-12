@@ -1078,3 +1078,39 @@ test('corridor-env --redeploy refuses a pinned value that is not an address, nam
     } finally { rmSync(tree, { recursive: true, force: true }); }
   }
 });
+
+test('corridor-env refuses an unknown flag (the plan\'s old --reprise among them), names it, and exports nothing', () => {
+  // A caller following the plan's old wording would otherwise get the tracker's exports and exit 0, without a MODEL_ or
+  // NEW_ variable, and eval "$(...)" would run on with the wrong set. The flag is refused wherever it stands, after
+  // --extra included.
+  const forms = [
+    ['--reprise'], ['--reprise', '--redeploy'], ['--redeploy', '--reprise'],
+    ['--extra', `RETURN_RECEIVER=${addr()}`, '--reprise'], ['--redeploy', '--no-such-flag'],
+  ];
+  const tree = treeCopy({ pin: pinFixture() });
+  try {
+    for (const args of forms) {
+      const flag = args.find((a) => a.startsWith('--') && a !== '--redeploy' && a !== '--extra');
+      const r = envCli(tree, args);
+      assert.equal(r.status, 2, `${args.join(' ')}: exit 2 (stdout: ${r.stdout.slice(0, 120)})`);
+      assert.deepEqual(exportsOf(r.stdout), [], `${args.join(' ')}: no export line`);
+      assert.match(r.stderr, new RegExp(`${flag}(?![a-z-])`), `${args.join(' ')}: the refusal names ${flag}`);
+    }
+  } finally { rmSync(tree, { recursive: true, force: true }); }
+});
+
+test('corridor-env: the known flags still run (--extra NAME=value adds a variable, alone or before --redeploy)', () => {
+  const pin = pinFixture();
+  const tree = treeCopy({ pin });
+  try {
+    const a = addr();
+    const plain = envCli(tree, ['--extra', `RETURN_RECEIVER=${a}`]);
+    assert.equal(plain.status, 0, plain.stderr);
+    eqAddr(Object.fromEntries(exportsOf(plain.stdout)).RETURN_RECEIVER, a, '--extra replaces RETURN_RECEIVER');
+    const both = envCli(tree, ['--extra', `EXTRA_ONE=${a}`, '--redeploy']);
+    assert.equal(both.status, 0, both.stderr);
+    const got = Object.fromEntries(exportsOf(both.stdout));
+    eqAddr(got.EXTRA_ONE, a, '--extra adds EXTRA_ONE beside --redeploy');
+    eqAddr(got.MODEL_WRAP_SRC, pin.predecessor[SEPOLIA].WRAP_SRC, '--redeploy still exports MODEL_WRAP_SRC');
+  } finally { rmSync(tree, { recursive: true, force: true }); }
+});

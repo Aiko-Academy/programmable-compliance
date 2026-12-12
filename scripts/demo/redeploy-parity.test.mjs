@@ -6,8 +6,8 @@
 // Run: node --test scripts/demo/redeploy-parity.test.mjs
 //
 // Readings of the contract (PLAN.md section 3, R2b-2), stated so a reviewer can contest them:
-// - Name: the plan says redeploy-parity; the repository's English-names rule renames it redeploy-parity, and the output
-//   prefix follows the script name like every neighbour (NAME below, one line to change).
+// - Name: the plan's name is replaced by redeploy-parity under the repository's English-names rule (naming N23), and the
+//   output prefix follows the script name like every neighbour (NAME below, one line to change).
 // - Fixture seam: the script reads the tree named by PC_ROOT (the house convention of live-pass-launcher.mjs), else its
 //   own tree: <root>/test-layerzero/deployments-leg/redeploy-neutral-tag.json (the pin), <root>/test-layerzero/
 //   deployments-leg/fx-corridor.json (private tracker), <root>/deployments/fx-corridor.json (public tracker) and
@@ -27,6 +27,17 @@
 // - The discovery file is judged without a fixed layout: each discovered fact must link, in one record or one path,
 //   the contract it was read on (its address; a policy may instead be named by its role, a chain by its id) to its
 //   values, and only the final replayed state is listed (a key, verifier or composer switched off is absent).
+// Readings added by unit R2b-2b (four ways to print 0 difference while the chains differ), also open to contest:
+// - eth_getCode: a result that is not a hex string (null, a number, "0xzz") is an RPC error, exit 2, wherever it is read,
+//   the endpoint named by its host and the call by its method. In the creation-block bisection, a "no code" at the block
+//   before the creation found is trusted only when a contract older than the corridor (the LayerZero endpoint or the
+//   reused manager) has code at that block; otherwise the endpoint prunes state: exit 2, pointing to an archive endpoint.
+// - A log returned for a queried topic and address that does not decode is an error, exit 2, naming the contract (its
+//   address or its pin name) and the topic (the event name or its topic hash); it is never dropped.
+// - --after <chain id>:<block>, at most once per chain, in the modes that compare (final, --partial, --against); this
+//   file does not try it with --discover or --snapshot. The reader keeps its read block behind the head and refuses,
+//   exit 2, naming the chain and the given block, while that read block is below the given block; at or above it the run
+//   is unchanged. The operator takes the block from the step log's footer (block_after). Any other form is a usage error.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -455,8 +466,11 @@ function rpcAnswer(ch, method, params) {
       };
     }
     case 'eth_getCode': {
+      // opts.getCode(address, block, truth) stands for an endpoint that answers otherwise (pruned state, two nodes)
       const c = ch.contracts.get(lc(params[0]));
-      return c && c.created <= at(params[1]) ? FAKE_CODE : '0x';
+      const block = at(params[1]);
+      const truth = c && c.created <= block ? FAKE_CODE : '0x';
+      return ch.opts.getCode ? ch.opts.getCode(lc(params[0]), block, truth) : truth;
     }
     case 'eth_getBalance': case 'eth_getTransactionCount': return '0x0';
     case 'eth_call': {
@@ -505,15 +519,29 @@ function rpcAnswer(ch, method, params) {
   }
 }
 
+// Besides the answers: ch.arrivals (the time and methods of each HTTP request, in arrival order) and ch.maxInFlight (the
+// most requests held at once). opts.rateLimit(n), for the n-th request, answers 'http' (HTTP 429) or 'json' (a JSON-RPC
+// rate-limit error) or nothing; opts.delayMs holds each answer that long.
 function serve(ch) {
+  ch.arrivals = [];
+  ch.inFlight = 0;
+  ch.maxInFlight = 0;
   const server = createServer((req, res) => {
+    ch.inFlight++;
+    ch.maxInFlight = Math.max(ch.maxInFlight, ch.inFlight);
+    res.on('close', () => { ch.inFlight--; });
     let raw = '';
     req.on('data', (c) => { raw += c; });
-    req.on('end', () => {
+    req.on('end', () => (ch.opts.delayMs ? setTimeout(answer, ch.opts.delayMs) : answer()));
+    function answer() {
       if (ch.opts.httpStatus) { res.statusCode = ch.opts.httpStatus; res.end('service unavailable'); return; }
       let body;
       try { body = JSON.parse(raw); } catch { res.statusCode = 400; res.end('{}'); return; }
+      const n = ch.arrivals.push({ t: performance.now(), methods: (Array.isArray(body) ? body : [body]).map((m) => m?.method) });
+      const limited = ch.opts.rateLimit?.(n);
+      if (limited === 'http') { res.statusCode = 429; res.end('too many requests'); return; }
       const one = (m) => {
+        if (limited === 'json') return { jsonrpc: '2.0', id: m.id, error: { code: -32005, message: 'rate limit exceeded, retry later' } };
         ch.calls.push({ method: m.method, params: m.params ?? [] });
         try { return { jsonrpc: '2.0', id: m.id, result: rpcAnswer(ch, m.method, m.params ?? []) }; } catch (e) {
           if (e instanceof RpcError) return { jsonrpc: '2.0', id: m.id, error: { code: e.code, message: e.message, ...(e.data !== undefined ? { data: e.data } : {}) } };
@@ -522,7 +550,7 @@ function serve(ch) {
       };
       res.setHeader('content-type', 'application/json');
       res.end(JSON.stringify(Array.isArray(body) ? body.map(one) : one(body)));
-    });
+    }
   });
   return new Promise((ok) => server.listen(0, '127.0.0.1', () => ok({ server, url: `http://127.0.0.1:${server.address().port}/v2/${SECRET}` })));
 }
@@ -852,14 +880,14 @@ function run(args, env, timeoutMs = 60_000) {
 const readDir = (d) => Object.fromEntries(existsSync(d) ? readdirSync(d).map((n) => [n, readFileSync(join(d, n), 'utf8')]) : []);
 
 /** Runs the script against the world. `{out}` in an argument is the output folder; `outDir` keeps one across runs. */
-async function play(world, args, { env = {}, outDir } = {}) {
+async function play(world, args, { env = {}, outDir, timeoutMs } = {}) {
   const root = writeTree(world);
   const out = outDir ?? mkdtempSync(join(tmpdir(), 'redeploy-parity-out-'));
   const chains = await startChains(world);
   try {
     const r = await run(args.map((a) => a.replaceAll('{out}', out)), {
       PC_ROOT: root, PC_RPC_11155111: chains.urls[SEP], PC_RPC_421614: chains.urls[ARB], ...env,
-    });
+    }, timeoutMs);
     r.files = readDir(out);
     r.calls = { [SEP]: world.chains[SEP].calls, [ARB]: world.chains[ARB].calls };
     return r;
@@ -1271,4 +1299,244 @@ test('--against: a composer registered on an old adapter is a difference', async
 
 test('--against a snapshot that does not exist exits 2', async () => {
   assertRefused(await play(makeWorld('none'), ['--against', '{out}/missing.json']));
+});
+
+// ── R2b-2b: four ways the reader could print 0 difference while the chains differ ────────────────────────────────
+// The fixture difference most of these tests hide behind a defect: the new gate lacks the mirror key K1 of org O1. With
+// whole history it is a named difference; each defect below would drop the old gate's KeyMirrored(O1, K1) of block
+// 11,936,010 from the model as well, and both sides would agree.
+const PRUNE_BELOW = 11_936_015; // after the old gate's creation (11,936,000) and its KeyMirrored(O1, K1)
+const withoutKeyK1 = (w) => dropEvents(w, SEP, NEW.G, 'KeyMirrored', (e) => lc(e.args[0]) === lc(O1) && lc(e.args[1]) === lc(K1));
+const prunedBelow = (n) => (address, block, truth) => (block < n ? '0x' : truth);
+
+test('control: the new gate without the mirror key (O1, K1) is a named difference when the endpoint keeps all state', async () => {
+  const world = makeWorld('final');
+  withoutKeyK1(world);
+  assertDifference(await play(world, []), [/key/i]);
+});
+
+// 1. eth_getCode in the creation-block bisection
+test('bisection: eth_getCode answering "0x" where state is pruned is refused (exit 2), never read as "no code"', async () => {
+  // A full node keeps the logs and recent state; below its horizon it answers "0x" for every address. The bisection then
+  // takes the horizon for the old gate's creation, the replay starts there, and the key the new gate lacks leaves the
+  // model too. The endpoint (block 1,000,000) and the reused manager (11,900,000) have code at any block a corridor
+  // contract was created: their "no code" at the block before the creation found is the witness of pruned state.
+  const world = makeWorld('final');
+  withoutKeyK1(world);
+  world.chains[SEP].opts.getCode = prunedBelow(PRUNE_BELOW);
+  assertRefused(await play(world, []), [/127\.0\.0\.1/, /archive|histor|prun/i]);
+});
+
+test('--discover: eth_getCode answering "0x" where state is pruned is refused (exit 2), and no discovery file is written', async () => {
+  const world = makeWorld('none');
+  world.chains[SEP].opts.getCode = prunedBelow(PRUNE_BELOW);
+  const r = await play(world, ['--discover', '--out', '{out}/discovery.json']);
+  assertRefused(r, [/archive|histor|prun/i]);
+  assert.deepEqual(Object.keys(r.files), [], 'a discovery file was written from pruned state');
+});
+
+for (const [what, value] of [['null', null], ['a number', 0], ['a string that is not hex', '0xzz']]) {
+  test(`bisection: eth_getCode answering ${what} is an RPC error (exit 2), read neither as "no code" nor as code`, async () => {
+    // Only the old gate's answers are wrong here: the endpoint and the manager answer truly, so the witness of pruned
+    // state cannot catch it; the type of the answer must.
+    const world = makeWorld('final');
+    withoutKeyK1(world);
+    world.chains[SEP].opts.getCode = (address, block, truth) => (address === lc(OLD.G) && block < PRUNE_BELOW ? value : truth);
+    assertRefused(await play(world, []), [/127\.0\.0\.1/, /eth_getCode/]);
+  });
+}
+
+test('eth_getCode answering null at the block read is an RPC error (exit 2), not "no code at the successor"', async () => {
+  const world = makeWorld('final');
+  world.chains[ARB].opts.getCode = (address, block, truth) => (address === lc(NEW.C) ? null : truth);
+  assertRefused(await play(world, []), [/127\.0\.0\.1/, /eth_getCode/]);
+});
+
+// 2. a log of a queried topic and address that does not decode
+/** Appends a raw log to the chain, as the endpoint would return it (topics and data as given, never encoded). */
+function rawLog(world, id, address, topics, data, block) {
+  const ch = world.chains[id];
+  const logIndex = ch.events.filter((e) => e.block === block).length;
+  ch.events.push({ address: lc(address), name: 'undecodable', args: [], block, logIndex, data, topics: topics.map(lc) });
+}
+const topicOf = (kind, name) => IFACE[kind].getEvent(name).topicHash;
+const BOOL_TRUE = ABI.encode(['bool'], [true]);
+const UNDECODABLE = [
+  // what, stage, args, chain, contract, its pin name, kind, event, topics after topic0, data, block
+  ['ThresholdMirrored on the old gate, without its data', 'final', [], SEP, OLD.G, 'BENEFICIARY_GATE', 'gate', 'ThresholdMirrored', [O1], '0x', 11_960_000],
+  ['ComposerSet on the old source adapter, without its indexed composer', 'final', [], SEP, OLD.A_S, 'SRC_ADAPTER_FX', 'adapter', 'ComposerSet', [], BOOL_TRUE, 11_960_000],
+  ['VerifierSet on the new destination vLEI policy, without its data', 'final', [], ARB, NEW.VD, 'VLEI_POLICY_DST', 'vlei', 'VerifierSet', [zeroPadValue(R.V1, 32)], '0x', 330_000_800],
+  ['KeyMirrored on the old gate, without its key topic, in --discover', 'none', ['--discover', '--out', '{out}/discovery.json'], SEP, OLD.G, 'BENEFICIARY_GATE', 'gate', 'KeyMirrored', [O1], BOOL_TRUE, 11_960_000],
+];
+for (const [what, stage, args, id, address, pinName, kind, event, rest, data, block] of UNDECODABLE) {
+  test(`a log that does not decode is an error (exit 2) naming the contract and the topic: ${what}`, async () => {
+    const world = makeWorld(stage);
+    rawLog(world, id, address, [topicOf(kind, event), ...rest], data, block);
+    const r = await play(world, args);
+    assertRefused(r, [anyOf(address, pinName), anyOf(event, topicOf(kind, event))]);
+    assert.deepEqual(Object.keys(r.files), [], 'a file was written past a log that does not decode');
+  });
+}
+
+// 3. --after <chain id>:<block>: the read block must not lie before the step's block
+const afterArg = (id, block) => ['--after', `${id}:${block}`];
+/** A block number as printed, with or without thousands separators. */
+const numberIn = (n) => new RegExp(`(?<![0-9])${String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '[,_ ]?')}(?![0-9])`);
+
+test('--after: a read block below the step block on one chain is refused (exit 2), the chain and the block named', async () => {
+  // The step was mined two blocks before the head; the read, behind the head, still sees the state before it.
+  const step = HEAD[ARB] - 2;
+  const r = await play(makeWorld('final'), [...afterArg(SEP, HEAD[SEP] - 1000), ...afterArg(ARB, step)]);
+  assertRefused(r, [/421614/, numberIn(step)]);
+  assert.ok(r.calls[ARB].some((c) => c.method === 'eth_blockNumber'), `the head of chain ${ARB} was never read\n${show(r)}`);
+});
+
+test('--after with --partial (the run after each step): a step block beyond the endpoint head is refused (exit 2)', async () => {
+  const step = HEAD[SEP] + 3;
+  const r = await play(makeWorld('destGated'), ['--partial', ...afterArg(SEP, step)]);
+  assertRefused(r, [/11155111/, numberIn(step)]);
+});
+
+test('--after with --against: a read block below the step block is refused (exit 2)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'redeploy-parity-after-'));
+  try {
+    const world = makeWorld('none');
+    const snap = await play(world, ['--snapshot', '{out}/old-before.json'], { outDir: dir });
+    assert.equal(snap.status, 0, show(snap));
+    const step = HEAD[ARB] - 1;
+    const r = await play(world, ['--against', '{out}/old-before.json', ...afterArg(SEP, HEAD[SEP] - 1000), ...afterArg(ARB, step)], { outDir: dir });
+    assertRefused(r, [/421614/, numberIn(step)]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('--after at or below the read block changes nothing: final, --partial and --against pass as without it', async () => {
+  const both = [...afterArg(SEP, HEAD[SEP] - 50), ...afterArg(ARB, HEAD[ARB] - 50)];
+  assertZero(await play(makeWorld('final'), both));
+  const partial = await play(makeWorld('destGated'), ['--partial', ...afterArg(ARB, HEAD[ARB] - 50)]);
+  assert.equal(partial.status, 0, show(partial));
+  assert.match(lastLine(partial), ZERO_PARTIAL, show(partial));
+  const dir = mkdtempSync(join(tmpdir(), 'redeploy-parity-after-'));
+  try {
+    const world = makeWorld('none');
+    const snap = await play(world, ['--snapshot', '{out}/old-before.json'], { outDir: dir });
+    assert.equal(snap.status, 0, show(snap));
+    assertZero(await play(world, ['--against', '{out}/old-before.json', ...both], { outDir: dir }));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('--after in any other form than <chain id>:<block>, or twice for one chain, is a usage error (exit 2)', async () => {
+  const forms = [['--after'], ['--after', String(HEAD[ARB])], ['--after', `1:${HEAD[ARB]}`], ['--after', `${ARB}:soon`],
+    ['--after', `${ARB}:-5`], [...afterArg(ARB, 100), ...afterArg(ARB, 200)]];
+  for (const args of forms) {
+    const r = await play(makeWorld('final'), args);
+    assert.equal(r.status, 2, `${args.join(' ')}\n${show(r)}`);
+    assert.ok(!lastLine(r).startsWith(`${NAME}: 0`), `${args.join(' ')}: a usage error read as a pass\n${show(r)}`);
+  }
+});
+
+// 4. behaviour that had no test
+test('bisection: two nodes that disagree about the creation block are refused (exit 2), the contract and the host named', async () => {
+  // Behind one endpoint, the node that answers a block for the second time has the old gate one block later (a load
+  // balancer's second node); the first answer for each block is the truth. The bisection's last probes are second answers.
+  const world = makeWorld('final');
+  const created = world.chains[SEP].contracts.get(lc(OLD.G)).created;
+  const asked = new Set();
+  world.chains[SEP].opts.getCode = (address, block, truth) => {
+    if (address !== lc(OLD.G)) return truth;
+    if (!asked.has(block)) { asked.add(block); return truth; }
+    return block > created ? FAKE_CODE : '0x';
+  };
+  assertRefused(await play(world, []), [/127\.0\.0\.1/, anyOf(OLD.G, 'BENEFICIARY_GATE')]);
+});
+
+// The slow witness of the rate limit runs in the background from the first rate-limit test on (it waits about a
+// minute by design: seven attempts, the pause doubling from 0.8 s); the last test of this file reads it.
+let exhausted;
+function exhaustion() {
+  exhausted ??= (async () => {
+    const world = makeWorld('final');
+    world.chains[ARB].opts.rateLimit = () => 'http';
+    const r = await play(world, [], { timeoutMs: 150_000 });
+    return { r, arrivals: world.chains[ARB].arrivals };
+  })();
+  return exhausted;
+}
+
+test('rate limit: HTTP 429 and a JSON-RPC "rate limit" are retried after a pause that grows, and the result is unchanged', async () => {
+  exhaustion();
+  const world = makeWorld('final');
+  world.chains[ARB].opts.rateLimit = (n) => (n <= 2 ? 'http' : undefined);
+  world.chains[SEP].opts.rateLimit = (n) => (n === 1 ? 'json' : undefined);
+  assertZero(await play(world, []));
+  const t = world.chains[ARB].arrivals.slice(0, 3).map((a) => a.t);
+  assert.ok(t[1] - t[0] >= 500, `chain ${ARB}: the request after a 429 came ${Math.round(t[1] - t[0])} ms later, with no pause`);
+  assert.ok(t[2] - t[1] >= 1000, `chain ${ARB}: the pause after a second 429 (${Math.round(t[2] - t[1])} ms) did not grow`);
+});
+
+test('rate limit: at most eight requests are in flight at one endpoint', async () => {
+  const world = makeWorld('final');
+  for (const id of [SEP, ARB]) world.chains[id].opts.delayMs = 10;
+  assertZero(await play(world, []));
+  for (const id of [SEP, ARB]) {
+    assert.ok(world.chains[id].maxInFlight <= 8, `chain ${id}: ${world.chains[id].maxInFlight} requests in flight at once`);
+  }
+});
+
+const PIN_REFUSALS = [
+  ['a successor equal to its own predecessor', (p) => { p.successor[ARB].WRAP_SGD = OLD.W_SGD; }, [/WRAP_SGD/]],
+  ['a successor equal to a reused contract, in another case', (p) => { p.successor[ARB].WRAP_SGD = lc(R.MGR_D); }, [/WRAP_SGD/]],
+  ['a successor equal to a predecessor of the other chain', (p) => { p.successor[SEP].WRAP_SRC = OLD.W_SGD; }, [/WRAP_SRC/]],
+  ['two successors at one address on one chain', (p) => { p.successor[ARB].WRAP_EUR = p.successor[ARB].WRAP_SGD; }, [/WRAP_EUR/, /WRAP_SGD/]],
+  ['two successors at one address on two chains', (p) => { p.successor[SEP].WRAP_SRC = p.successor[ARB].WRAP_SGD.toUpperCase().replace('0X', '0x'); }, [/WRAP_SRC/, /WRAP_SGD/]],
+];
+for (const [what, edit, needles] of PIN_REFUSALS) {
+  test(`the pin file is refused (exit 2), the entries named: ${what}`, async () => {
+    const world = makeWorld('final');
+    edit(world.pin);
+    assertRefused(await play(world, []), needles);
+  });
+}
+
+test('a record is never overwritten: --snapshot and --discover --out on a file that exists exit 2 and leave it as it was', async () => {
+  for (const args of [['--snapshot', '{out}/record.json'], ['--discover', '--out', '{out}/record.json']]) {
+    const dir = mkdtempSync(join(tmpdir(), 'redeploy-parity-record-'));
+    try {
+      const before = '{ "record": "written earlier, kept as it is" }\n';
+      writeFileSync(join(dir, 'record.json'), before);
+      const r = await play(makeWorld('none'), args, { outDir: dir });
+      assertRefused(r, [/record\.json/]);
+      assert.equal(r.files['record.json'], before, `${args[0]}: the record that existed was changed`);
+      assert.deepEqual(Object.keys(r.files), ['record.json'], `${args[0]}: another file was written beside it`);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }
+});
+
+test('--against refuses a snapshot that records other contracts than the pin names (exit 2), the contract named', async () => {
+  const cases = [
+    ['another address for WRAP_SGD', (s) => { s.contracts.WRAP_SGD.address = syn('ab', 1); }, /WRAP_SGD/],
+    ['no COMPOSER_ARBITRUM_FX', (s) => { delete s.contracts.COMPOSER_ARBITRUM_FX; }, /COMPOSER_ARBITRUM_FX/],
+  ];
+  for (const [what, edit, needle] of cases) {
+    const dir = mkdtempSync(join(tmpdir(), 'redeploy-parity-against-'));
+    try {
+      const world = makeWorld('none');
+      const snap = await play(world, ['--snapshot', '{out}/old-before.json'], { outDir: dir });
+      assert.equal(snap.status, 0, show(snap));
+      const file = join(dir, 'old-before.json');
+      const recorded = JSON.parse(readFileSync(file, 'utf8'));
+      edit(recorded);
+      writeFileSync(file, JSON.stringify(recorded, null, 2) + '\n');
+      const r = await play(world, ['--against', '{out}/old-before.json'], { outDir: dir });
+      assert.equal(r.status, 2, `${what}\n${show(r)}`);
+      assertRefused(r, [needle]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }
+});
+
+// Last: the slow witness started in the background above.
+test('rate limit: an endpoint that keeps answering 429 fails the run (exit 2) after seven refusals of one request, backing off', async () => {
+  const { r, arrivals } = await exhaustion();
+  assertRefused(r, [/rate limit/i, /127\.0\.0\.1/]);
+  assert.equal(arrivals.length, 7, `chain ${ARB}: ${arrivals.length} request(s) before the run gave up, seven expected`);
+  assert.ok(arrivals.at(-1).t - arrivals[0].t >= 30_000, `chain ${ARB}: seven refusals in ${Math.round(arrivals.at(-1).t - arrivals[0].t)} ms, with no backoff`);
 });
