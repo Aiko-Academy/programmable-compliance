@@ -12,29 +12,33 @@
 //                 contracts the redeploy scripts read (taken from the private tracker), every successor null.
 // seal-source     records HEAD as the pin's source_commit, once.
 // <redeploy-step>  one CREATE step of the redeployment (STEPS below). The log is the broadcast log run-step wrote, read under
-//                 trust rule F: PC_STEP_LOG_DIR walked from /, the user's, mode 700, outside this tree; the log in
-//                 it, not a link, the user's, mode 600, its first line the header of this step, its last the footer
-//                 of a run that exited 0. Only the POSE names the step expects are read. Before anything is written,
-//                 the address is confirmed on chain (PC_RPC_<chainId>): created by the log's signer at a nonce of the
-//                 log's range, code present, the control getter (owner(), or relayer(), operator() where there is no
-//                 owner) equal to the signer, the identifying getter equal to the model's or to a successor already
-//                 recorded. The transactions of forge's broadcast file (default
-//                 broadcast/<script>/<chainId>/<function>-latest.json) are leads only: each is read back by hash, from
-//                 the signer, its nonce in [nonce, nonce_after), and the range is covered with no gap. The successor
-//                 goes into the pin and the tracker's contracts{}, the replaced value into generations[].
+//                 trust rule F: PC_STEP_LOG_DIR walked from / (scripts/with-key.mjs cheminSur), the user's, mode 700,
+//                 outside this tree; the log in it, not a link, the user's, mode 600, its first line run-step's header
+//                 of this step with its run token, its last the footer of a run that exited 0 with the same token, and
+//                 no RUN-STEP line between them but `RUN-STEP exit= token=` of that run. The header carries step=,
+//                 chain=, mode=, head=, source=, signer=, nonce=, block= and token=; its other fields are never read.
+//                 Only the POSE names the step expects are read. Before anything is written, the address is confirmed
+//                 on chain (PC_RPC_<chainId>): created by the log's signer at a nonce of the log's range, code present,
+//                 the control getter (owner(), or relayer(), operator() where there is no owner) equal to the signer,
+//                 the identifying getter equal to the model's or to a successor already recorded. The transactions of
+//                 forge's broadcast file (default broadcast/<script>/<chainId>/<function>-latest.json) are leads only:
+//                 each is read back by hash, from the signer, its nonce in [nonce, nonce_after), and the range is
+//                 covered with no gap. The successor goes into the pin and the tracker's contracts{}, the replaced value
+//                 into generations[].
 // source|dest|... the PoseDurcie steps, as before: the addresses printed as `POSE NAME=0x...` replace the tracker's,
 //                 the replaced ones kept under generations[].
 //
 // Without --execute: prints the change, writes nothing. A refusal prints `update-tracker-set: refused: <reason>` and
 // exits 2, nothing written. apply() is the logic without the command line: it reads, never writes.
 import {
-  readFileSync, writeFileSync, renameSync, lstatSync, realpathSync, readlinkSync, openSync, fstatSync, closeSync,
+  readFileSync, writeFileSync, renameSync, lstatSync, realpathSync, openSync, fstatSync, closeSync,
   statSync, rmSync, constants as fsc,
 } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join, dirname, resolve, basename, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getAddress, getCreateAddress, isAddress, id } from 'ethers';
+import { cheminSur } from '../../scripts/with-key.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const TRACKER = join(ROOT, 'test-layerzero', 'deployments-leg', 'fx-corridor.json');
@@ -150,51 +154,14 @@ function seal({ pin, tracker, head }) {
 const userId = () => (typeof process.getuid === 'function' ? process.getuid() : null);
 const mode = (s) => (s.mode & 0o777).toString(8);
 
-function trustedFolder(path, s, what) {
-  const uid = userId();
-  if (uid !== null && s.uid !== 0 && s.uid !== uid) refuse(`${what}: ${path} belongs to another user`);
-  // a folder of root with the sticky bit (/tmp) is accepted: no one else may rename or remove what is not theirs
-  if ((s.mode & 0o022) && !(s.uid === 0 && (s.mode & 0o1000))) refuse(`${what}: ${path} is writable by group or others`);
-}
-
-/** Walks `given` from /, one component at a time with lstat. A link is followed only once its parent folder has been
- *  accepted, its target replacing it and the walk restarting from /, 8 links at most; the last component may be a
- *  link only when `lastLink` is true. Returns the path walked, free of links. */
-function walk(given, what, lastLink) {
-  let parts = (given.startsWith(sep) ? given : process.cwd() + sep + given).split(sep);
-  let links = 0;
-  for (;;) {
-    let cur = sep;
-    trustedFolder(cur, lstatSync(cur), what);
-    let restart = false;
-    for (let i = 0; i < parts.length; i++) {
-      const c = parts[i];
-      if (c === '' || c === '.') continue;
-      if (c === '..') { cur = dirname(cur); continue; }
-      const next = join(cur, c);
-      const last = parts.slice(i + 1).every((p) => p === '' || p === '.');
-      let s;
-      try { s = lstatSync(next); } catch { refuse(`${what}: ${next} cannot be read`); }
-      if (s.isSymbolicLink()) {
-        if (last && !lastLink) refuse(`${what}: ${next} is a link`);
-        if (++links > 8) refuse(`${what}: more than 8 links on the path`);
-        const target = readlinkSync(next);
-        parts = [...(target.startsWith(sep) ? target : cur + sep + target).split(sep), ...parts.slice(i + 1)];
-        restart = true;
-        break;
-      }
-      if (s.isDirectory()) trustedFolder(next, s, what);
-      else if (!last) refuse(`${what}: ${next} is not a directory`);
-      cur = next;
-    }
-    if (!restart) return cur;
-  }
-}
-
-/** The accepted log directory: walked, the user's, mode 700, outside this tree. Returns its real path. */
+/** The accepted log directory: walked from / by scripts/with-key.mjs's cheminSur (every folder root's or the user's
+ *  and writable by neither group nor others, a sticky folder of root excepted; a link followed only from a folder
+ *  already accepted, 8 at most; `..` taken as the kernel takes it), the user's, mode 700, outside this tree. Returns
+ *  its physical path. */
 function logDirectory(given) {
   if (typeof given !== 'string' || given === '') refuse('PC_STEP_LOG_DIR is unset: the log directory has no default');
-  const real = realpathSync(walk(given, 'PC_STEP_LOG_DIR', true));
+  let real;
+  try { real = cheminSur(given); } catch (e) { refuse(`PC_STEP_LOG_DIR: ${e.message}`); }
   const s = lstatSync(real);
   if (!s.isDirectory()) refuse(`PC_STEP_LOG_DIR: ${real} is not a directory`);
   if (userId() !== null && s.uid !== userId()) refuse(`PC_STEP_LOG_DIR: ${real} is not the user's`);
@@ -231,40 +198,61 @@ function readLog(log, dir) {
 const POSE_LINE = /^\s*POSE ([A-Za-z_][A-Za-z0-9_]*)=(0x[0-9a-fA-F]{40})\s*$/;
 const MAX_RANGE = 32;
 
+// The lines run-step writes (test-layerzero/run-step.mjs): its header first, `RUN-STEP exit= token=` once forge ends,
+// its footer last. HEADER lists the fields a header must carry; its other fields (forge=, files=, env=) are allowed and
+// never read. The run token, drawn for each run, ties the footer to the header: forge prints what it likes, never it.
+const HEADER = ['step', 'chain', 'mode', 'head', 'source', 'signer', 'nonce', 'block', 'token'];
+const EXIT = ['exit', 'token'];
+const FOOTER = ['exit', 'nonce_after', 'block_after', 'token'];
+const TOKEN = /^[0-9a-f]{32}$/;
+
+/** The fields of a line `RUN-STEP k=v k=v ...`; null when the line is not one, has a word without `=` or a key twice. */
+function runStepFields(line) {
+  const words = line.split(' ');
+  if (words[0] !== 'RUN-STEP') return null;
+  const o = Object.create(null);
+  for (const w of words.slice(1)) {
+    const m = /^([a-z_]+)=(.*)$/.exec(w);
+    if (!m || m[1] in o) return null;
+    o[m[1]] = m[2];
+  }
+  return o;
+}
+const exactly = (o, keys) => o !== null && Object.keys(o).length === keys.length && keys.every((k) => k in o);
+
 /** The header, the footer and the step's POSE address, from the log's text. */
 function readRun(text, step, s, sourceCommit) {
   const lines = text.split('\n').map((l) => l.replace(/\r$/, ''));
-  if (lines.filter((l) => l.startsWith('RUN-STEP')).length !== 2) refuse('the log holds no single RUN-STEP header and footer');
-  const fields = (line, keys) => {
-    const words = line.split(' ');
-    if (words[0] !== 'RUN-STEP' || words.length !== keys.length + 1) return null;
-    const o = {};
-    for (const [i, k] of keys.entries()) {
-      const w = words[i + 1];
-      if (!w.startsWith(`${k}=`)) return null;
-      o[k] = w.slice(k.length + 1);
-    }
-    return o;
-  };
-  const h = fields(lines[0], ['step', 'chain', 'mode', 'head', 'source', 'signer', 'nonce', 'block']);
-  if (!h) refuse('the first line of the log is not a RUN-STEP header');
+  while (lines.length && lines.at(-1).trim() === '') lines.pop();
+  const h = runStepFields(lines[0] ?? '');
+  // a simulation's log is refused as one, before its form is read
+  if (h?.mode !== undefined && h.mode !== 'broadcast') refuse(`the log is a ${h.mode} log: a tracker is written from a broadcast only`);
+  if (!h || !('step' in h)) refuse('the first line of the log is not a RUN-STEP header');
+  for (const k of HEADER) if (!(k in h)) refuse(`the log header has no ${k}=`);
+  if (!TOKEN.test(h.token)) refuse('the log header token is not a run token (32 hex digits)');
+  const f = lines.length > 1 ? runStepFields(lines.at(-1)) : null;
+  if (!f || !('nonce_after' in f)) refuse('the log ends without a RUN-STEP footer: the step did not finish');
+  if (f.token !== h.token) refuse('the log footer does not carry the header\'s token: it is not the footer of this run');
+  if (!exactly(f, FOOTER)) refuse(`the log footer is not RUN-STEP ${FOOTER.map((k) => `${k}=`).join(' ')}`);
+  const body = lines.slice(1, -1);
+  for (const l of body) {
+    if (l.split(' ')[0] !== 'RUN-STEP') continue;
+    const m = runStepFields(l);
+    if (m && 'step' in m) refuse('the log holds two RUN-STEP headers');
+    if (!exactly(m, EXIT) || m.token !== h.token) refuse('a RUN-STEP line between the header and the footer is not this run\'s RUN-STEP exit= token=');
+  }
   if (h.step !== step) refuse(`the log header is for step ${h.step}, not ${step}`);
   if (h.chain !== String(s.chain)) refuse(`the log header names chain ${h.chain}, step ${step} runs on ${s.chain}`);
-  if (h.mode !== 'broadcast') refuse(`the log is a ${h.mode} log: a tracker is written from a broadcast only`);
   if (h.source !== sourceCommit) refuse(`the log ran from source ${h.source}, the pin is sealed at ${sourceCommit}`);
   if (!isAddr(h.signer)) refuse('the log header signer is not an address');
   if (!/^\d+$/.test(h.nonce)) refuse('the log header nonce is not a number');
-  const body = lines.slice(1);
-  while (body.length && body.at(-1).trim() === '') body.pop();
-  const f = fields(body.at(-1) ?? '', ['exit', 'nonce_after', 'block_after']);
-  if (!f) refuse('the log ends without a RUN-STEP footer: the step did not finish');
   if (f.exit !== '0') refuse(`the step exited ${f.exit}: a tracker is written from a successful broadcast only`);
   if (!/^\d+$/.test(f.nonce_after)) refuse('the log footer nonce_after is not a number');
   const nonce = Number(h.nonce), nonceAfter = Number(f.nonce_after);
   if (nonceAfter <= nonce) refuse(`the nonce range [${nonce}, ${nonceAfter}) is empty: nothing was sent`);
   if (nonceAfter - nonce > MAX_RANGE) refuse(`the nonce range [${nonce}, ${nonceAfter}) is wider than ${MAX_RANGE}`);
   const found = new Map();
-  for (const l of body.slice(0, -1)) {
+  for (const l of body) {
     const m = POSE_LINE.exec(l);
     if (m && s.pose.includes(m[1])) found.set(lc(m[2]), m[2]);
   }

@@ -20,6 +20,15 @@
 //   rpc        { 11155111: url, 421614: url } (the same URLs are also in PC_RPC_<chain>)
 // A refusal is an Error whose message is the reason; the command line prints `update-tracker-set: refused: <reason>`
 // and exits 2.
+//
+// The step log, as test-layerzero/run-step.mjs writes it (R2b-1b: the reader takes run-step's format, lead's ruling):
+//   RUN-STEP step= chain= mode= head= source= signer= nonce= block= forge= files= env= token=   the header, first line
+//   <forge's output>
+//   RUN-STEP exit= token=                                    as soon as forge ends (any number of such lines is read)
+//   RUN-STEP exit= nonce_after= block_after= token=          the footer, last line, carrying the header's token
+// forge= is the physical path of forge (under the owner's home folder), files= and env= are digests, token= is drawn
+// for each run. The reader uses eight header fields; the others are allowed and never copied into the tracker or pin.
+// examples/corridor-fx/update-tracker-set.seam.test.mjs feeds it a log the real run-step.mjs wrote.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -28,7 +37,7 @@ import {
   mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, chmodSync, symlinkSync, cpSync, copyFileSync,
   existsSync, readdirSync, lstatSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { tmpdir, homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
@@ -269,13 +278,34 @@ function world(step) {
     receipts: [receiptOf({ hash: H, from: S, contractAddress: NEW, block: block + 1 })],
     libraries: [], pending: [], returns: {}, timestamp: 1765472400, chain: k.chain, commit: C.slice(0, 7),
   };
-  return { step, k, S, N, H, C, NEW, block, chain, broadcast, after };
+  // what run-step's header carries besides the eight fields the reader uses: forge's physical path (under the home folder,
+  // as on the owner's machine, encodeURI'd as run-step writes it), the digests of the recorded files and of the step
+  // environment, and the token drawn for the run
+  const run = {
+    T: randomBytes(16).toString('hex'),
+    FORGE: encodeURI(join(homedir(), '.foundry', 'bin', 'forge')),
+    FILES: randomBytes(32).toString('hex'),
+    ENV: randomBytes(32).toString('hex'),
+  };
+  return { step, k, S, N, H, C, NEW, block, chain, broadcast, after, ...run };
 }
 
+/** The log of one run as run-step writes it: the header, forge's output, `RUN-STEP exit= token=` (exitLines of them,
+ *  run-step writes one), the footer, a final newline. `edit(lines)` returns the lines to write instead, for a test that
+ *  changes the form itself. */
 function logText(w, { step = w.step, poseLines = [`POSE ${w.k.pose}=${w.NEW}`], nonceAfter = w.N + 1, source = w.C, chain = w.k.chain,
-  mode = 'broadcast', exit = 0 } = {}) {
+  mode = 'broadcast', exit = 0, head = w.C, token = w.T, footerToken = token, exitLines = 1, edit = null } = {}) {
+  const header = `RUN-STEP step=${step} chain=${chain} mode=${mode} head=${head} source=${source} signer=${w.S} nonce=${w.N}`
+    + ` block=${w.block} forge=${w.FORGE} files=${w.FILES} env=${w.ENV} token=${token}`;
+  const exits = Array.from({ length: exitLines }, () => `RUN-STEP exit=${exit} token=${token}`);
+  const footer = `RUN-STEP exit=${exit} nonce_after=${nonceAfter} block_after=${w.block + 2} token=${footerToken}`;
+  const lines = [header, ...forgeOutput(w, poseLines), ...exits, footer];
+  return [...(edit ? edit(lines) : lines), ''].join('\n');
+}
+
+/** What `forge script --broadcast` prints between run-step's header and its exit line. */
+function forgeOutput(w, poseLines) {
   return [
-    `RUN-STEP step=${step} chain=${chain} mode=${mode} head=${w.C} source=${source} signer=${w.S} nonce=${w.N} block=${w.block}`,
     'Compiling 1 files with Solc 0.8.24',
     'No files changed, compilation skipped',
     'Script ran successfully.',
@@ -292,12 +322,11 @@ function logText(w, { step = w.step, poseLines = [`POSE ${w.k.pose}=${w.NEW}`], 
     `Block: ${w.block + 1}`,
     '',
     'ONCHAIN EXECUTION COMPLETE & SUCCESSFUL.',
-    `RUN-STEP exit=${exit} nonce_after=${nonceAfter} block_after=${w.block + 2}`,
-    '',
-  ].join('\n');
+  ];
 }
 
-const logName = (step, chain, mode = 'broadcast') => `20261211T170000Z-${step}-${chain}-${mode}.log`;
+// run-step's name: <new Date().toISOString() without its colons>-<step>-<chain id>-<sim|broadcast>.log
+const logName = (step, chain, mode = 'broadcast') => `2026-12-11T170000.000Z-${step}-${chain}-${mode}.log`;
 function privateDir(mode = 0o700) {
   const d = mkdtempSync(join(tmpdir(), 'r2b1-logs-'));
   chmodSync(d, mode); // explicit, whatever the umask
@@ -344,8 +373,18 @@ async function attempt(w, o = {}) {
   const dirs = [];
   const saved = { a: process.env[`PC_RPC_${SEPOLIA}`], b: process.env[`PC_RPC_${ARBITRUM}`], c: process.env.PC_STEP_LOG_DIR };
   try {
-    const logDir = privateDir(o.dirMode ?? 0o700);
-    dirs.push(logDir);
+    // o.where(base): builds folders in a fresh private base and returns { physical, given }: the folder the log is
+    // written in, and the PC_STEP_LOG_DIR the reader is given (a link, a `..`, an unsafe parent on the way)
+    let logDir, given;
+    if (o.where) {
+      const base = privateDir();
+      dirs.push(base);
+      ({ physical: logDir, given } = o.where(base));
+    } else {
+      logDir = privateDir(o.dirMode ?? 0o700);
+      dirs.push(logDir);
+      given = logDir;
+    }
     const text = logText(w, o.log || {});
     const name = logName(o.log?.step || w.step, w.k.chain, o.log?.mode);
     let log;
@@ -361,8 +400,8 @@ async function attempt(w, o = {}) {
     if (o.dirMode) chmodSync(logDir, o.dirMode);
     process.env[`PC_RPC_${SEPOLIA}`] = s1.url;
     process.env[`PC_RPC_${ARBITRUM}`] = s2.url;
-    process.env.PC_STEP_LOG_DIR = logDir;
-    return await tryApply({ step: o.step || w.step, pin, tracker, log, logDir, broadcast: w.broadcast, rpc: { [SEPOLIA]: s1.url, [ARBITRUM]: s2.url } });
+    process.env.PC_STEP_LOG_DIR = given;
+    return await tryApply({ step: o.step || w.step, pin, tracker, log, logDir: given, broadcast: w.broadcast, rpc: { [SEPOLIA]: s1.url, [ARBITRUM]: s2.url } });
   } finally {
     for (const [k, v] of [[`PC_RPC_${SEPOLIA}`, saved.a], [`PC_RPC_${ARBITRUM}`, saved.b], ['PC_STEP_LOG_DIR', saved.c]]) {
       if (v === undefined) delete process.env[k]; else process.env[k] = v;
@@ -509,7 +548,8 @@ test('the vLEI step accepts the PoseVlei line (POSE VleiAttestationPolicy=) and 
 
 test('a log from another step is refused', async () => {
   const w = world('src-wrap');
-  assertRefused(await attempt(w, { log: { step: 'src-adapter' } }), /step/i, 'header of src-adapter');
+  // the step the header names is in the reason: /step/i alone matches any text that says RUN-STEP
+  assertRefused(await attempt(w, { log: { step: 'src-adapter' } }), [/step/i, /src-adapter/], 'header of src-adapter');
 });
 
 test('a name printed twice with two addresses is refused', async () => {
@@ -741,6 +781,164 @@ test('a POSE name the step does not expect is never written (refused or ignored)
   assert.ok(!lc(JSON.stringify(r.result)).includes(lc(stray)), 'the stray address appears nowhere');
   assert.equal(r.result.pin.successor[SEPOLIA].SRC_ADAPTER_FX, null);
   eqAddr(r.result.tracker.source.contracts.SRC_ADAPTER_FX, REPLACED[SEPOLIA].SRC_ADAPTER_FX);
+});
+
+// ------------------------------------------------------------------- the log as run-step writes it (R2b-1b)
+// Each refusal below comes after a control: the same step's log as run-step writes it is accepted, so a refusal is the
+// form under test, never a reader that refuses every log.
+
+/** An accepted src-wrap run: the successor recorded in the pin and the tracker, the entry carrying the hash. */
+function assertRecorded(r, w, what) {
+  assert.equal(r.error, undefined, `${what}: accepted (refused: ${r.error?.message})`);
+  eqAddr(r.result.pin.successor[w.k.chain][w.k.name], w.NEW, `${what}: the successor in the pin`);
+  eqAddr(r.result.tracker[w.k.side].contracts[w.k.key], w.NEW, `${what}: the successor in the tracker`);
+  const g = r.result.tracker.generations.at(-1);
+  assert.equal(g.step, w.step, `${what}: the generation entry's step`);
+  assert.ok(lc(JSON.stringify(g.txs)).includes(lc(w.H)), `${what}: the entry carries the transaction confirmed on chain`);
+}
+
+async function control(step = 'src-wrap') {
+  const w = world(step);
+  assertRecorded(await attempt(w), w, 'control, the log as run-step writes it');
+}
+
+/** Each case: [what, log options or a function of the world giving them, the reason's pattern]; each refused. */
+async function eachRefused(cases, step = 'src-wrap') {
+  await control(step);
+  for (const [what, log, re] of cases) {
+    const w = world(step);
+    assertRefused(await attempt(w, { log: typeof log === 'function' ? log(w) : log }), re, what);
+  }
+}
+
+const otherToken = () => randomBytes(16).toString('hex');
+const withoutField = (line, field) => line.replace(new RegExp(` ${field}=\\S+`), '');
+
+test('run-step\'s log is read whatever extra fields its header carries and however many RUN-STEP exit= token= lines precede the footer', async () => {
+  const cases = [
+    ['as run-step writes it: twelve header fields, one exit line, the footer', {}],
+    ['no RUN-STEP exit= token= line before the footer', { exitLines: 0 }],
+    ['two RUN-STEP exit= token= lines before the footer', { exitLines: 2 }],
+    ['a header field run-step may add later', { edit: (lines) => [lines[0].replace(' token=', ' fixture_field=1 token='), ...lines.slice(1)] }],
+  ];
+  for (const [what, log] of cases) {
+    const w = world('src-wrap');
+    assertRecorded(await attempt(w, { log }), w, what);
+  }
+});
+
+test('a footer without the header\'s token, or with another token, is refused, nothing written (forge prints what it likes, never the run token)', async () => {
+  await eachRefused([
+    ['a footer with no token= (a footer forge could print)', { edit: (lines) => [...lines.slice(0, -1), withoutField(lines.at(-1), 'token')] }, /token|footer/i],
+    ['a footer carrying another run\'s token', () => ({ footerToken: otherToken() }), /token|footer/i],
+  ]);
+});
+
+test('a header without a token is refused, nothing written, even in the two-line form whose footer carries none either', async () => {
+  // The token binds the footer to its header: with none in the header, a footer forge printed would pass for run-step's.
+  await eachRefused([
+    ['the two-line form: eight header fields, no exit line, a three-field footer',
+      { edit: (lines) => [lines[0].replace(/ forge=.*$/, ''), ...lines.slice(1, -2), withoutField(lines.at(-1), 'token')] },
+      /token|header|footer/i],
+    ['a header with no token=, the exit line and the footer still carrying one',
+      { edit: (lines) => [withoutField(lines[0], 'token'), ...lines.slice(1)] }, /token|header|footer/i],
+  ]);
+});
+
+test('a log whose last line is not the footer is refused, nothing written: a run stopped after forge or inside its output, a line after the footer', async () => {
+  await eachRefused([
+    ['stopped while run-step read the chain after forge: the exit line is last', { edit: (lines) => lines.slice(0, -1) }, /footer|finish|stopped/i],
+    ['stopped inside forge\'s output: no run-step line after the header', { edit: (lines) => lines.slice(0, -2) }, /footer|finish|stopped/i],
+    ['a line of forge after the footer', { edit: (lines) => [...lines, 'Transactions saved to: /fixture/broadcast/RedeploySource.s.sol/11155111/wrapper-latest.json'] },
+      /footer|finish|stopped|last/i],
+  ]);
+});
+
+test('two headers are refused, nothing written: the header repeated inside forge\'s output, or the header of another run', async () => {
+  await eachRefused([
+    ['the header repeated inside forge\'s output', { edit: (lines) => [lines[0], ...lines.slice(1, 4), lines[0], ...lines.slice(4)] }, /header/i],
+    ['the header of another run (its own token) before the footer',
+      { edit: (lines) => [...lines.slice(0, -2), lines[0].replace(/token=\S+/, `token=${otherToken()}`), ...lines.slice(-2)] }, /header/i],
+  ]);
+});
+
+test('a header missing a field the reader uses (signer=, nonce=, source=) is refused, nothing written', async () => {
+  const drop = (field) => ({ edit: (lines) => [withoutField(lines[0], field), ...lines.slice(1)] });
+  await eachRefused([
+    ['no signer=', drop('signer'), /signer|header/i],
+    ['no nonce=', drop('nonce'), /nonce|header/i],
+    ['no source=', drop('source'), /source|header/i],
+  ]);
+});
+
+test('a footer whose nonce_after is unknown (run-step could not read the chain after forge) is refused, nothing written', async () => {
+  // run-step writes `nonce_after=unknown block_after=unknown` when its read of the chain after forge fails
+  await eachRefused([
+    ['nonce_after=unknown block_after=unknown',
+      { edit: (lines) => [...lines.slice(0, -1), lines.at(-1).replace(/nonce_after=\S+ block_after=\S+/, 'nonce_after=unknown block_after=unknown')] },
+      /nonce_after|nonce/i],
+  ]);
+});
+
+/** The header values run-step writes that the reader never records, in every form a file could carry them. */
+function unrecorded(w, extra = []) {
+  const home = homedir();
+  const values = [w.FORGE, decodeURI(w.FORGE), w.FILES, w.ENV, w.T, ...extra];
+  if (home.length > 1) values.push(home); // the owner's home folder, of which forge= is a path
+  return values;
+}
+function assertNoneIn(text, values, what) {
+  const t = lc(text);
+  for (const v of values) assert.ok(!t.includes(lc(v)), `${what} carries ${v.length > 40 ? `${v.slice(0, 12)}...` : v}, a header field the reader does not record`);
+}
+
+test('apply() copies no header field but those it records: not forge= (a path under the home folder), files=, env=, token= or head=', async () => {
+  const w = world('src-wrap');
+  const head = commit(); // HEAD after the seal: a tracker commit may follow source_commit
+  const state = stateFor(w);
+  const values = unrecorded(w, [head]);
+  assertNoneIn(JSON.stringify(state), values, 'control: the pin and tracker given'); // so only a copy can put them there
+  const r = await attempt(w, { state, log: { head } });
+  assertRecorded(r, w, 'a header whose forge= lies under the home folder');
+  assertNoneIn(JSON.stringify(r.result.pin), values, 'the pin returned');
+  assertNoneIn(JSON.stringify(r.result.tracker), values, 'the tracker returned');
+});
+
+test('the log folder is walked under rule F: through a link from an accepted folder, or a `..` after a link as the kernel takes it, it is accepted; under a group-writable folder, or through a link kept in one, refused', async () => {
+  const folder = (p, m = 0o700) => { mkdirSync(p); chmodSync(p, m); return p; };
+  const accepted = [
+    ['PC_STEP_LOG_DIR a link, in an accepted folder, to the log folder', (base) => {
+      const physical = folder(join(base, 'real'));
+      symlinkSync(physical, join(base, 'link'));
+      return { physical, given: join(base, 'link') };
+    }],
+    ['PC_STEP_LOG_DIR <link>/../logs, the link to deep/inner: the folder is deep/logs, never the base\'s own logs (mode 755)', (base) => {
+      const deep = folder(join(base, 'deep'));
+      folder(join(deep, 'inner'));
+      const physical = folder(join(deep, 'logs'));
+      folder(join(base, 'logs'), 0o755); // where a lexical reading of the `..` would land
+      symlinkSync(join(deep, 'inner'), join(base, 'lnk'));
+      return { physical, given: `${join(base, 'lnk')}/../logs` };
+    }],
+  ];
+  for (const [what, where] of accepted) {
+    const w = world('src-wrap');
+    assertRecorded(await attempt(w, { where }), w, what);
+  }
+  const refused = [
+    ['the log folder under a group-writable folder', (base) => {
+      const open = folder(join(base, 'open'), 0o775);
+      const physical = folder(join(open, 'logs'));
+      return { physical, given: physical };
+    }],
+    ['PC_STEP_LOG_DIR a link kept in a folder others may write', (base) => {
+      const physical = folder(join(base, 'real'));
+      const open = folder(join(base, 'open'), 0o777);
+      symlinkSync(physical, join(open, 'logs'));
+      return { physical, given: join(open, 'logs') };
+    }],
+  ];
+  for (const [what, where] of refused) assertRefused(await attempt(world('src-wrap'), { where }), /writable/i, what);
 });
 
 // ---------------------------------------------------------------------- the command line, in a copy of this tree
@@ -997,6 +1195,23 @@ test('command line --broadcast: without its file, naming a file that is absent, 
       assert.match(r.stderr, /broadcast/i, `${what}: the refusal is about the option or its file`);
       assert.deepEqual(x.bytes(), before, `${what}: tracker and pin as they were`);
     }
+  } finally { await x.done(); }
+});
+
+test('command line: the tracker and the pin written from run-step\'s log carry the successor, and not forge= (a path under the home folder), files=, env= or token=', async () => {
+  const x = await wrapperSgdRun();
+  try {
+    const before = x.bytes();
+    const values = unrecorded(x.w);
+    assertNoneIn(`${before.t}${before.p}`, values, 'control: the tracker and pin before the run');
+    const r = await cliRun(x.tree, [x.w.step, x.log, '--broadcast', x.own, '--execute'], x.env);
+    assert.equal(r.status, 0, `exit 0 (stderr: ${r.stderr})`);
+    const after = x.bytes();
+    const [t, p] = [after.t.toString('utf8'), after.p.toString('utf8')];
+    eqAddr(JSON.parse(p).successor[ARBITRUM].WRAP_SGD, x.w.NEW, 'the pin written carries the successor');
+    eqAddr(JSON.parse(t).destination.contracts.wSGDX_delivery_PolicyWrapper, x.w.NEW, 'the tracker written carries the successor');
+    assertNoneIn(t, values, 'the tracker written');
+    assertNoneIn(p, values, 'the pin written');
   } finally { await x.done(); }
 });
 
