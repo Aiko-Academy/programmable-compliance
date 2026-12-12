@@ -106,7 +106,7 @@ interface IWiringAdapter {
 ///         and forty zeros), is refused naming REMOTE_ADAPTER (and no other variable) in check(), run() and handover(),
 ///         before any write. Before, run() set no peer for it and check() read an empty peer as equal to it, so a
 ///         fresh adapter could pass for wired. The typed zero keeps its documented meaning in EXTRA_REQUIRED_DVN, "no
-///         second DVN" (a control, beyond the letter: the lead strikes it if that meaning is ruled out).
+///         second DVN" (a control test keeps that meaning).
 ///
 ///         Why environment checks: vm.setEnv writes the process environment and forge runs tests in parallel threads,
 ///         so fork runs use --threads 1 (lead's ruling W1), and every call of the script is followed by a check that
@@ -987,8 +987,7 @@ contract WireLZForkTest is ForkBase {
 
     /// R2b-6b, control beyond the letter (green today): the zero refusal is REMOTE_ADAPTER's alone. A typed zero
     /// EXTRA_REQUIRED_DVN keeps its documented meaning, "no second DVN": run() on a fresh adapter accepts it and writes
-    /// one required DVN, LayerZero Labs, on both sides. (For the lead to strike if that meaning is ruled out, security
-    /// review Q3 of R2b-10.)
+    /// one required DVN, LayerZero Labs, on both sides.
     function test_Control_ATypedZeroExtraRequiredDvn_StillMeansNoSecondDvn_InRun() public {
         Side memory s = _select(SEPOLIA);
         address fresh = _freshAdapter(s);

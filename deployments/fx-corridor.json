@@ -1025,7 +1025,7 @@
     ]
   },
   "wiring": {
-    "note": "LayerZero pathway of the FX corridor, pinned by the application on both chains (all six steps of the OFT wiring list). Re-applied to the second-generation adapters on 2026-10-18; the library, executor and gas values are unchanged. On 2026-10-20 a second required DVN was added on both chains (send and receive): two required DVNs, LayerZero Labs and Horizen. Replayed read-only by scripts/demo/wiring-check.mjs; set by scripts/wiring/WireLZ.s.sol. Enforced options ADD to the caller's options, so the sender passes none.",
+    "note": "LayerZero pathway of the FX corridor, pinned by the application on both chains (all six steps of the OFT wiring list), except the optional DVNs of the Arbitrum Sepolia receive side, which inherit LayerZero's default (destination.note). Re-applied to the second-generation adapters on 2026-10-18; the library, executor and gas values are unchanged. On 2026-10-20 a second required DVN was added on both chains (send and receive): two required DVNs, LayerZero Labs and Horizen. Replayed read-only by scripts/demo/wiring-check.mjs; set by scripts/wiring/WireLZ.s.sol. Enforced options ADD to the caller's options, so the sender passes none.",
     "read_on": "2026-10-20",
     "source": {
       "chainId": 11155111,

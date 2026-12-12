@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0
 // Witness, with the real tools, of what a refused scripts/wiring/WireLZ.s.sol prints. A failed `forge script` prints
 // its trace, and the trace shows the argument of every call the script makes and what each call answers: forge masks
 // what its env cheatcodes return and the value in their parse errors, nothing else (measured on forge 1.8.5). So a

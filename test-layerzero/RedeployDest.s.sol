@@ -96,9 +96,11 @@ contract RedeployDest is RedeployBase {
 
     /// @notice Mints to NEW_ADAPTER the underlying the model adapter holds, minus what NEW_ADAPTER already holds. A new
     ///         adapter holding more than the model is refused, naming both balances: reserve() never takes back.
-    ///         MODEL_ADAPTER is anchored as adapter() anchors it: its policyWrapper() is plugged into a manager SIGNER
-    ///         owns, so that the token and the amount S mints are never chosen by the getters of a contract outside the
-    ///         corridor. The model adapter itself need not be SIGNER's (the live one is the test Safe's).
+    ///         MODEL_ADAPTER is anchored as adapter() anchors it: the policyWrapper() it answers is plugged into a manager
+    ///         SIGNER owns. Each link of that anchor is a getter, so it does not prove MODEL_ADAPTER is the old
+    ///         generation's adapter: run-step takes it from the pin. The token is pinned by NEW_ADAPTER, SIGNER's own
+    ///         adapter, answering the same underlyingToken(); the amount is MODEL_ADAPTER's balance of that token. The
+    ///         model adapter itself need not be SIGNER's (the live one is the test Safe's).
     function reserve() external {
         address signer = _begin("reserve");
         address model = _envContract("MODEL_ADAPTER");

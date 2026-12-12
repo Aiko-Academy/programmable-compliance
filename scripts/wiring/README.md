@@ -57,7 +57,7 @@ nor the trace forge prints of a failed run shows what the variable holds, so a s
 does not reach the terminal or a log. Each command below sets every variable its entry point requires:
 
 - `LOCAL_ADAPTER`: the adapter on the chain being run, an address that holds code there (an address without code
-  is refused by name); `REMOTE_ADAPTER`: its peer on the other chain;
+  is refused by name); `REMOTE_ADAPTER`: its peer on the other chain (the zero address is refused by name);
 - `EXTRA_REQUIRED_DVN`: the second required DVN, an address on the chain being run (see below);
 - `ENFORCED_LZRECEIVE_GAS` and `ENFORCED_COMPOSE_GAS`: 500000 and 4500000, required on both chains (the compose
   amount is applied on the Sepolia side only), at most uint128;

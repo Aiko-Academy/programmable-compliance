@@ -237,10 +237,12 @@ contract RedeploySource is RedeployBase {
     ///         a wrong composer means a new receiver, its admission, new conduits and a new composer (plan section 5).
     ///         On Sepolia this checks its own side only: NEW_RETURN_RECEIVER is SIGNER's, not bound yet, built over
     ///         NEW_ADAPTER and NEW_WRAP; MODEL_RETURN_RECEIVER is another receiver, SIGNER's (as returnReceiver()
-    ///         requires), so that its trustedComposer() is the old composer and not that of any receiver; NEW_COMPOSER
-    ///         is not zero and not that old composer. NEW_COMPOSER lives on Arbitrum Sepolia: its code is never asked
-    ///         for here, and run-step reads its side there before this step (returnReceiver(), adapter(), the reception
-    ///         adapter's composers(), wrapperSgd()). A rerun is refused: the receiver is bound.
+    ///         requires); NEW_COMPOSER is not zero and not the model's trustedComposer(). These checks do not prove the
+    ///         model is the old generation's bound receiver: an unbound receiver of SIGNER answers a zero
+    ///         trustedComposer() and passes them. run-step takes MODEL_RETURN_RECEIVER from the pin. NEW_COMPOSER lives
+    ///         on Arbitrum Sepolia: its code is never asked for here, so its side there (returnReceiver(), adapter(),
+    ///         the reception adapter's composers(), wrapperSgd()) must be read before this step. A rerun is refused:
+    ///         the receiver is bound.
     function bind() external {
         address signer = _begin("bind");
         address model = _envContract("MODEL_RETURN_RECEIVER");
@@ -287,8 +289,8 @@ contract RedeploySource is RedeployBase {
                 )
             );
         }
-        // the model is the old generation's receiver, never the one being bound, and SIGNER's: only then is its
-        // trustedComposer() the old composer
+        // the model is another receiver than the one being bound, and SIGNER's; its trustedComposer() stands for the
+        // old composer (a getter: run-step takes the model from the pin)
         if (model == receiver) {
             revert(_why("MODEL_RETURN_RECEIVER is NEW_RETURN_RECEIVER: the model is the old generation's receiver"));
         }

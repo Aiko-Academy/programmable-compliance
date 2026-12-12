@@ -272,9 +272,12 @@ contract OriginForwarder {
 ///         R2b-9c round 2 (lead's rulings P1 and P2), in configurePolicy(), each refusal before any write and naming
 ///         NEW_POLICY:
 ///         - P1: NEW_POLICY is a CREATE address of SIGNER, vm.computeCreateAddress(SIGNER, n) for some n below SIGNER's
-///           nonce, checked before any configOf. A CREATE of SIGNER ran the genuine constructor with SIGNER as owner
-///           from birth: nothing was planted in it. Refused: (a) the genuine code created by another account, seeded
-///           with its own verifier and a conduit for NEW_WRAP, then handed to S by transferOwnership; (b) the model's
+///           nonce, checked before any configOf. P1 proves who sent the CREATE, not who owned the policy at birth: a
+///           CREATE of SIGNER made for another owner, seeded by it and handed back, would pass; configurePolicy must
+///           be given the pin's successor, which update-tracker-set records only from SIGNER's deployPolicy
+///           transactions. Refused: (a) the genuine code
+///           created by another account, seeded with its own verifier and a conduit for NEW_WRAP, then handed to S by
+///           transferOwnership; (b) the model's
 ///           runtime code, byte for byte, etched at an address S did not create, its owner slot set to S and an
 ///           isVerifier slot set. Both pass every round-1 rule.
 ///         - P2: the owner() read tolerates no answer, as the policyManager() read does: (c) a CREATE of S that answers
