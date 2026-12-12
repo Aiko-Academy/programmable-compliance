@@ -1,35 +1,545 @@
 #!/usr/bin/env node
-// Reporte au traceur `fx-corridor.json` les adresses imprimees par PoseDurcie (lignes `POSE NOM=0x...`), en gardant
-// l'ancienne generation sous `generations[]` : rien n'est efface, une adresse remplacee reste lisible.
-//   node examples/corridor-fx/update-tracker-set.mjs source|dest|composeur|miroir|sanctions|adaptateur <fichier-de-log> [--execute]
-// Sans --execute : imprime le diff. Les adresses viennent du journal de la pose, jamais d'une saisie.
-import { readFileSync, writeFileSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+// SPDX-License-Identifier: AGPL-3.0
+// Records in the trackers what a deployment printed, and keeps what it replaced: nothing is erased.
+//
+//   node examples/corridor-fx/update-tracker-set.mjs pin [--execute]
+//   node examples/corridor-fx/update-tracker-set.mjs seal-source [--execute]
+//   node examples/corridor-fx/update-tracker-set.mjs <reprise-step> <log> [--broadcast <file>] [--execute]
+//   node examples/corridor-fx/update-tracker-set.mjs source|dest|composeur|miroir|adaptateur <log> [--execute]
+//
+// pin             writes test-layerzero/deployments-leg/reprise-neutral-tag.json once: generation neutral-tag, the
+//                 time of the call, source_commit null, the predecessor of each replaced contract and of the reused
+//                 contracts the reprise scripts read (taken from the private tracker), every successor null.
+// seal-source     records HEAD as the pin's source_commit, once.
+// <reprise-step>  one CREATE step of the reprise (STEPS below). The log is the broadcast log run-step wrote, read under
+//                 trust rule F: PC_STEP_LOG_DIR walked from /, the user's, mode 700, outside this tree; the log in
+//                 it, not a link, the user's, mode 600, its first line the header of this step, its last the footer
+//                 of a run that exited 0. Only the POSE names the step expects are read. Before anything is written,
+//                 the address is confirmed on chain (PC_RPC_<chainId>): created by the log's signer at a nonce of the
+//                 log's range, code present, the control getter (owner(), or relayer(), operator() where there is no
+//                 owner) equal to the signer, the identifying getter equal to the model's or to a successor already
+//                 recorded. The transactions of forge's broadcast file (default
+//                 broadcast/<script>/<chainId>/<function>-latest.json) are leads only: each is read back by hash, from
+//                 the signer, its nonce in [nonce, nonce_after), and the range is covered with no gap. The successor
+//                 goes into the pin and the tracker's contracts{}, the replaced value into generations[].
+// source|dest|... the PoseDurcie steps, as before: the addresses printed as `POSE NAME=0x...` replace the tracker's,
+//                 the replaced ones kept under generations[].
+//
+// Without --execute: prints the change, writes nothing. A refusal prints `update-tracker-set: refused: <reason>` and
+// exits 2, nothing written. apply() is the logic without the command line: it reads, never writes.
+import {
+  readFileSync, writeFileSync, renameSync, lstatSync, realpathSync, readlinkSync, openSync, fstatSync, closeSync,
+  statSync, rmSync, constants as fsc,
+} from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { join, dirname, resolve, basename, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-const here = dirname(fileURLToPath(import.meta.url));
-const chemin = join(here, '..', '..', 'test-layerzero', 'deployments-leg', 'fx-corridor.json');
-const [etape, log] = process.argv.slice(2);
-const EXECUTE = process.argv.includes('--execute');
-const pose = {};
-for (const l of readFileSync(log, 'utf8').split('\n')) { const m = l.match(/POSE ([A-Z_]+)=(0x[0-9a-fA-F]{40})/); if (m) pose[m[1]] = m[2]; }
-const PILE = { IDS: 'AtelierIds', CREDS: 'AtelierCreds', SEAL: 'TestSeal', EXTRACTOR: 'ERC20TransferExtractor', MANAGER: 'AtelierPolicyManager', REQUIRED: 'AtelierRequiredChecksPolicy', BINDING: 'AtelierEnvelopeBindingPolicy', VALIDATOR: 'TestAttestationValidatorPolicy' };
-const MAP = {
-  source: { cible: 'source', noms: { ...PILE, WRAP_SRC: 'wEURX_PolicyWrapper', SRC_ADAPTER_FX: 'SRC_ADAPTER_FX', RETURN_RECEIVER: 'RETURN_RECEIVER' } },
-  dest: { cible: 'destination', noms: { ...PILE, WRAP_DST: 'wSGDX_delivery_PolicyWrapper', WRAP_EUR: 'wEURX_reception_PolicyWrapper', RECV_ADAPTER_EUR: 'RECV_ADAPTER_EUR' } },
-  composeur: { cible: 'destination', noms: { COMPOSER_ARBITRUM_FX: 'COMPOSER_ARBITRUM_FX' } },
-  miroir: { cible: 'source', noms: { BENEFICIARY_GATE: 'BeneficiaryMirrorGate' } },
-  adaptateur: { cible: 'source', noms: { SRC_ADAPTER_FX: 'SRC_ADAPTER_FX', RETURN_RECEIVER: 'RETURN_RECEIVER' } },
+import { getAddress, getCreateAddress, isAddress, id } from 'ethers';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+export const TRACKER = join(ROOT, 'test-layerzero', 'deployments-leg', 'fx-corridor.json');
+export const PIN = join(ROOT, 'test-layerzero', 'deployments-leg', 'reprise-neutral-tag.json');
+export const GENERATION = 'neutral-tag';
+const SEPOLIA = 11155111;
+const ARBITRUM = 421614;
+
+export class Refusal extends Error {}
+const refuse = (reason) => { throw new Refusal(reason); };
+const lc = (v) => String(v).toLowerCase();
+const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
+const HASH = /^0x[0-9a-fA-F]{64}$/;
+const COMMIT = /^[0-9a-f]{40}$/;
+const isAddr = (v) => typeof v === 'string' && ADDRESS.test(v) && isAddress(v);
+
+/** The pinned names per chain, with the tracker side and the tracker key each name stands for. A name serves one
+ *  chain only, so that corridor-env --reprise can export MODEL_<NAME> and NEW_<NAME> without a collision. */
+export const PINNED = {
+  [SEPOLIA]: {
+    side: 'source',
+    names: {
+      WRAP_SRC: 'wEURX_PolicyWrapper', SRC_ADAPTER_FX: 'SRC_ADAPTER_FX', RETURN_RECEIVER: 'RETURN_RECEIVER',
+      BENEFICIARY_GATE: 'BeneficiaryMirrorGate', VLEI_POLICY_SRC: 'VleiAttestationPolicy',
+      MANAGER_SRC: 'AtelierPolicyManager', ZK_POLICY_SRC: 'AtelierZkSanctionsWrapperPolicy', EURX_SEPOLIA: 'EURX_TokenRep',
+      SEAL_SRC: 'TestSeal', IDS_SRC: 'AtelierIds', CREDS_SRC: 'AtelierCreds',
+    },
+  },
+  [ARBITRUM]: {
+    side: 'destination',
+    names: {
+      WRAP_SGD: 'wSGDX_delivery_PolicyWrapper', WRAP_EUR: 'wEURX_reception_PolicyWrapper', RECV_ADAPTER_EUR: 'RECV_ADAPTER_EUR',
+      COMPOSER_ARBITRUM_FX: 'COMPOSER_ARBITRUM_FX', VLEI_POLICY_DST: 'VleiAttestationPolicy',
+      MANAGER_DST: 'AtelierPolicyManager', ZK_POLICY_DST: 'AtelierZkSanctionsWrapperPolicy',
+      EURX_ARBITRUM: 'EURX_reception_TokenRep', SGDX_ARBITRUM: 'SGDX_delivery_TokenRep',
+      SEAL_DST: 'TestSeal', IDS_DST: 'AtelierIds', CREDS_DST: 'AtelierCreds',
+    },
+  },
 };
-const m = MAP[etape];
-if (!m) { console.error('etape : source|dest|composeur|miroir|sanctions|adaptateur'); process.exit(2); }
-const tr = JSON.parse(readFileSync(chemin, 'utf8'));
-const c = tr[m.cible].contracts;
-const gen = { date: new Date().toISOString(), etape, remplace: {} };
-for (const [k, nom] of Object.entries(m.noms)) {
-  if (!pose[k]) { console.error(`POSE ${k} absent du journal ${log}`); process.exit(1); }
-  if (c[nom] && c[nom].toLowerCase() !== pose[k].toLowerCase()) gen.remplace[nom] = c[nom];
-  console.log(`${m.cible}.${nom} : ${c[nom] || '(nouveau)'} -> ${pose[k]}`);
-  c[nom] = pose[k];
+
+// The CREATE steps of the reprise, one replaced contract each. `pose`: the POSE names the step's log may print for it
+// (PoseVlei prints the contract name). `control`: the getters that must answer the signer. `identity`: a getter of the
+// new contract and the values it must equal: { model } read on the predecessor, { pinned } a predecessor of the same
+// chain, { successor: [chain, NAME] } a successor already recorded. `script` and `fn` locate forge's broadcast file.
+const wrapper = (chain, name, token, script) => ({
+  chain, name, pose: [name], script, fn: 'wrapper', control: ['owner()'],
+  identity: [['underlying()', { model: 'underlying()' }, { pinned: token }]],
+});
+const vlei = (chain, name, manager) => ({
+  chain, name, pose: ['VLEI_POLICY', 'VleiAttestationPolicy'], script: 'PoseVlei.s.sol', fn: 'repriseDeploy', control: ['owner()'],
+  identity: [['policyManager()', { model: 'policyManager()' }, { pinned: manager }]],
+});
+export const STEPS = {
+  'dest-wrap-sgd': wrapper(ARBITRUM, 'WRAP_SGD', 'SGDX_ARBITRUM', 'RepriseDest.s.sol'),
+  'dest-wrap-eur': wrapper(ARBITRUM, 'WRAP_EUR', 'EURX_ARBITRUM', 'RepriseDest.s.sol'),
+  'dest-adapter': {
+    chain: ARBITRUM, name: 'RECV_ADAPTER_EUR', pose: ['RECV_ADAPTER_EUR'], script: 'RepriseDest.s.sol', fn: 'adapter',
+    control: ['owner()'], identity: [['policyWrapper()', { successor: [ARBITRUM, 'WRAP_EUR'] }]],
+  },
+  'src-wrap': wrapper(SEPOLIA, 'WRAP_SRC', 'EURX_SEPOLIA', 'RepriseSource.s.sol'),
+  'src-adapter': {
+    chain: SEPOLIA, name: 'SRC_ADAPTER_FX', pose: ['SRC_ADAPTER_FX'], script: 'RepriseSource.s.sol', fn: 'adapter',
+    control: ['owner()'], identity: [['policyWrapper()', { successor: [SEPOLIA, 'WRAP_SRC'] }]],
+  },
+  'src-receiver': {
+    chain: SEPOLIA, name: 'RETURN_RECEIVER', pose: ['RETURN_RECEIVER'], script: 'RepriseSource.s.sol', fn: 'returnReceiver',
+    control: ['owner()'], identity: [['adapter()', { successor: [SEPOLIA, 'SRC_ADAPTER_FX'] }]],
+  },
+  'src-mirror-gate': {
+    chain: SEPOLIA, name: 'BENEFICIARY_GATE', pose: ['BENEFICIARY_GATE'], script: 'RepriseSource.s.sol', fn: 'mirrorGate',
+    control: ['relayer()'], identity: [['arrivalWrapper()', { successor: [ARBITRUM, 'WRAP_SGD'] }]],
+  },
+  'dest-composer': {
+    chain: ARBITRUM, name: 'COMPOSER_ARBITRUM_FX', pose: ['COMPOSER_ARBITRUM_FX'], script: 'RepriseDest.s.sol', fn: 'composer',
+    control: ['operator()', 'complianceAdmin()'],
+    identity: [['adapter()', { successor: [ARBITRUM, 'RECV_ADAPTER_EUR'] }], ['returnReceiver()', { successor: [SEPOLIA, 'RETURN_RECEIVER'] }]],
+  },
+  'dest-vlei-deploy': vlei(ARBITRUM, 'VLEI_POLICY_DST', 'MANAGER_DST'),
+  'src-vlei-deploy': vlei(SEPOLIA, 'VLEI_POLICY_SRC', 'MANAGER_SRC'),
+};
+/** The replaced contracts per chain: the successors the pin holds. */
+export const REPLACED = Object.fromEntries([SEPOLIA, ARBITRUM].map((c) => [c, Object.values(STEPS).filter((s) => s.chain === c).map((s) => s.name)]));
+
+// ------------------------------------------------------------------------------------------------- pin and seal
+
+function pinFrom({ pin, tracker }) {
+  if (pin) refuse('the pin file already exists: a pin is written once, never rewritten');
+  const out = { generation: GENERATION, pinned_at: new Date().toISOString(), source_commit: null, predecessor: {}, successor: {} };
+  for (const [chain, { side, names }] of Object.entries(PINNED)) {
+    if (tracker?.[side]?.chainId !== Number(chain)) refuse(`the tracker's ${side}.chainId is not ${chain}`);
+    out.predecessor[chain] = {};
+    for (const [name, key] of Object.entries(names)) {
+      const v = tracker[side].contracts?.[key];
+      if (!isAddr(v)) refuse(`the tracker's ${side}.contracts.${key} (pin name ${name}) is ${v === undefined ? 'absent' : 'not an address'}`);
+      out.predecessor[chain][name] = v;
+    }
+    out.successor[chain] = Object.fromEntries(REPLACED[chain].map((n) => [n, null]));
+  }
+  return { pin: out, tracker: structuredClone(tracker) };
 }
-if (Object.keys(gen.remplace).length) (tr.generations ||= []).push(gen);
-if (EXECUTE) { writeFileSync(chemin, JSON.stringify(tr, null, 2) + '\n'); console.log('traceur ecrit'); } else console.log('--dry : traceur non ecrit');
+
+function seal({ pin, tracker, head }) {
+  if (!pin) refuse('no pin file: run "pin --execute" first');
+  if (pin.source_commit !== null) refuse(`source_commit is already set (${pin.source_commit}): the source is sealed once`);
+  if (!COMMIT.test(head ?? '')) refuse('HEAD is not a commit');
+  const out = structuredClone(pin);
+  out.source_commit = head;
+  return { pin: out, tracker: structuredClone(tracker) };
+}
+
+// ------------------------------------------------------------------------------------------------ trust rule F
+
+const userId = () => (typeof process.getuid === 'function' ? process.getuid() : null);
+const mode = (s) => (s.mode & 0o777).toString(8);
+
+function trustedFolder(path, s, what) {
+  const uid = userId();
+  if (uid !== null && s.uid !== 0 && s.uid !== uid) refuse(`${what}: ${path} belongs to another user`);
+  // a folder of root with the sticky bit (/tmp) is accepted: no one else may rename or remove what is not theirs
+  if ((s.mode & 0o022) && !(s.uid === 0 && (s.mode & 0o1000))) refuse(`${what}: ${path} is writable by group or others`);
+}
+
+/** Walks `given` from /, one component at a time with lstat. A link is followed only once its parent folder has been
+ *  accepted, its target replacing it and the walk restarting from /, 8 links at most; the last component may be a
+ *  link only when `lastLink` is true. Returns the path walked, free of links. */
+function walk(given, what, lastLink) {
+  let parts = (given.startsWith(sep) ? given : process.cwd() + sep + given).split(sep);
+  let links = 0;
+  for (;;) {
+    let cur = sep;
+    trustedFolder(cur, lstatSync(cur), what);
+    let restart = false;
+    for (let i = 0; i < parts.length; i++) {
+      const c = parts[i];
+      if (c === '' || c === '.') continue;
+      if (c === '..') { cur = dirname(cur); continue; }
+      const next = join(cur, c);
+      const last = parts.slice(i + 1).every((p) => p === '' || p === '.');
+      let s;
+      try { s = lstatSync(next); } catch { refuse(`${what}: ${next} cannot be read`); }
+      if (s.isSymbolicLink()) {
+        if (last && !lastLink) refuse(`${what}: ${next} is a link`);
+        if (++links > 8) refuse(`${what}: more than 8 links on the path`);
+        const target = readlinkSync(next);
+        parts = [...(target.startsWith(sep) ? target : cur + sep + target).split(sep), ...parts.slice(i + 1)];
+        restart = true;
+        break;
+      }
+      if (s.isDirectory()) trustedFolder(next, s, what);
+      else if (!last) refuse(`${what}: ${next} is not a directory`);
+      cur = next;
+    }
+    if (!restart) return cur;
+  }
+}
+
+/** The accepted log directory: walked, the user's, mode 700, outside this tree. Returns its real path. */
+function logDirectory(given) {
+  if (typeof given !== 'string' || given === '') refuse('PC_STEP_LOG_DIR is unset: the log directory has no default');
+  const real = realpathSync(walk(given, 'PC_STEP_LOG_DIR', true));
+  const s = lstatSync(real);
+  if (!s.isDirectory()) refuse(`PC_STEP_LOG_DIR: ${real} is not a directory`);
+  if (userId() !== null && s.uid !== userId()) refuse(`PC_STEP_LOG_DIR: ${real} is not the user's`);
+  if ((s.mode & 0o777) !== 0o700) refuse(`PC_STEP_LOG_DIR: ${real} is mode ${mode(s)}, not 700`);
+  const tree = realpathSync(ROOT);
+  if (real === tree || real.startsWith(tree + sep)) refuse(`PC_STEP_LOG_DIR: ${real} lies inside this tree; the logs live outside it`);
+  return real;
+}
+
+/** The log's text: in the accepted directory, not a link, a regular file of the user, mode 600. */
+function readLog(log, dir) {
+  if (typeof log !== 'string' || log === '') refuse('the step log is required');
+  const name = basename(log);
+  let s;
+  try { s = lstatSync(log); } catch { refuse(`the log ${name} cannot be read`); }
+  if (s.isSymbolicLink()) refuse(`the log ${name} is a link`);
+  let parent;
+  try { parent = realpathSync(dirname(resolve(log))); } catch { refuse(`the folder of the log ${name} cannot be read`); }
+  if (parent !== dir) refuse(`the log ${name} lies outside the log directory`);
+  let fd;
+  try { fd = openSync(join(dir, name), fsc.O_RDONLY | fsc.O_NOFOLLOW); } catch (e) {
+    refuse(e.code === 'ELOOP' ? `the log ${name} is a link` : `the log ${name} cannot be opened`);
+  }
+  try {
+    const f = fstatSync(fd);
+    if (!f.isFile()) refuse(`the log ${name} is not a regular file`);
+    if (userId() !== null && f.uid !== userId()) refuse(`the log ${name} is not the user's`);
+    if ((f.mode & 0o777) !== 0o600) refuse(`the log ${name} is mode ${mode(f)}, not 600`);
+    if (f.size > 64 * 1024 * 1024) refuse(`the log ${name} is larger than 64 MiB`);
+    return readFileSync(fd, 'utf8');
+  } finally { closeSync(fd); }
+}
+
+const POSE_LINE = /^\s*POSE ([A-Za-z_][A-Za-z0-9_]*)=(0x[0-9a-fA-F]{40})\s*$/;
+const MAX_RANGE = 32;
+
+/** The header, the footer and the step's POSE address, from the log's text. */
+function readRun(text, step, s, sourceCommit) {
+  const lines = text.split('\n').map((l) => l.replace(/\r$/, ''));
+  if (lines.filter((l) => l.startsWith('RUN-STEP')).length !== 2) refuse('the log holds no single RUN-STEP header and footer');
+  const fields = (line, keys) => {
+    const words = line.split(' ');
+    if (words[0] !== 'RUN-STEP' || words.length !== keys.length + 1) return null;
+    const o = {};
+    for (const [i, k] of keys.entries()) {
+      const w = words[i + 1];
+      if (!w.startsWith(`${k}=`)) return null;
+      o[k] = w.slice(k.length + 1);
+    }
+    return o;
+  };
+  const h = fields(lines[0], ['step', 'chain', 'mode', 'head', 'source', 'signer', 'nonce', 'block']);
+  if (!h) refuse('the first line of the log is not a RUN-STEP header');
+  if (h.step !== step) refuse(`the log header is for step ${h.step}, not ${step}`);
+  if (h.chain !== String(s.chain)) refuse(`the log header names chain ${h.chain}, step ${step} runs on ${s.chain}`);
+  if (h.mode !== 'broadcast') refuse(`the log is a ${h.mode} log: a tracker is written from a broadcast only`);
+  if (h.source !== sourceCommit) refuse(`the log ran from source ${h.source}, the pin is sealed at ${sourceCommit}`);
+  if (!isAddr(h.signer)) refuse('the log header signer is not an address');
+  if (!/^\d+$/.test(h.nonce)) refuse('the log header nonce is not a number');
+  const body = lines.slice(1);
+  while (body.length && body.at(-1).trim() === '') body.pop();
+  const f = fields(body.at(-1) ?? '', ['exit', 'nonce_after', 'block_after']);
+  if (!f) refuse('the log ends without a RUN-STEP footer: the step did not finish');
+  if (f.exit !== '0') refuse(`the step exited ${f.exit}: a tracker is written from a successful broadcast only`);
+  if (!/^\d+$/.test(f.nonce_after)) refuse('the log footer nonce_after is not a number');
+  const nonce = Number(h.nonce), nonceAfter = Number(f.nonce_after);
+  if (nonceAfter <= nonce) refuse(`the nonce range [${nonce}, ${nonceAfter}) is empty: nothing was sent`);
+  if (nonceAfter - nonce > MAX_RANGE) refuse(`the nonce range [${nonce}, ${nonceAfter}) is wider than ${MAX_RANGE}`);
+  const found = new Map();
+  for (const l of body.slice(0, -1)) {
+    const m = POSE_LINE.exec(l);
+    if (m && s.pose.includes(m[1])) found.set(lc(m[2]), m[2]);
+  }
+  const names = s.pose.map((p) => `POSE ${p}=`).join(' or ');
+  if (found.size === 0) refuse(`the log prints no ${names}`);
+  if (found.size > 1) refuse(`${names} is printed more than once, with two addresses`);
+  return { signer: getAddress(h.signer), nonce, nonceAfter, address: getAddress([...found.values()][0]) };
+}
+
+// ------------------------------------------------------------------------------------------------------ the chain
+
+// An endpoint is named by its host only: a keyed provider carries its key in the URL path or query.
+const hostOf = (url) => { try { return new URL(url).host; } catch { return 'an unparsable URL'; } };
+const short = (s, url) => String(s ?? '').split(url).join(hostOf(url)).replace(/https?:\/\/\S+/g, (u) => hostOf(u)).slice(0, 160);
+
+async function rpc(url, method, params) {
+  let r;
+  try {
+    r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(30000) });
+  } catch (e) { refuse(`RPC ${hostOf(url)} unreachable: ${short(e.message, url)}`); }
+  if (!r.ok) refuse(`RPC ${hostOf(url)} answered HTTP ${r.status} to ${method}`);
+  let j;
+  try { j = await r.json(); } catch { refuse(`RPC ${hostOf(url)} answered ${method} with something else than JSON`); }
+  if (j.error) refuse(`RPC ${hostOf(url)} ${method}: ${short(j.error.message, url)}`);
+  return j.result;
+}
+
+async function readAddress(url, to, getter) {
+  const word = await rpc(url, 'eth_call', [{ to, data: id(getter).slice(0, 10) }, 'latest']);
+  if (typeof word !== 'string' || !/^0x0{24}[0-9a-fA-F]{40}$/.test(word)) refuse(`${getter} of ${to} answered no address`);
+  return getAddress('0x' + word.slice(26));
+}
+
+const quantity = (v, what) => {
+  if (typeof v !== 'string' || !/^0x[0-9a-fA-F]+$/.test(v)) refuse(`${what} is not a quantity`);
+  return Number(BigInt(v));
+};
+
+// ------------------------------------------------------------------------------------------------ a reprise step
+
+async function record(step, s, { pin: pin0, tracker: tracker0, log, logDir, broadcast, rpc: urls }) {
+  if (!pin0) refuse('no pin file: run "pin --execute" first');
+  const pin = structuredClone(pin0), tracker = structuredClone(tracker0);
+  const chain = s.chain, { side } = PINNED[chain], key = PINNED[chain].names[s.name];
+  if (pin.generation !== GENERATION) refuse(`the pin is for generation ${pin.generation}, not ${GENERATION}`);
+  if (!COMMIT.test(pin.source_commit ?? '')) refuse('the pin has no source_commit: run "seal-source --execute" first');
+  const pred = pin.predecessor?.[chain], succ = pin.successor?.[chain];
+  if (!pred || !succ || !(s.name in succ)) refuse(`the pin has no successor entry ${chain} ${s.name}`);
+  if (succ[s.name] !== null) refuse(`the successor ${s.name} is already recorded (${succ[s.name]}): one CREATE per step`);
+  const model = pred[s.name];
+  if (!isAddr(model)) refuse(`the pin's predecessor ${chain} ${s.name} is not an address`);
+  const current = tracker?.[side]?.contracts?.[key];
+  if (lc(current) !== lc(model)) refuse(`the tracker's ${side}.contracts.${key} is ${current}, not the pinned predecessor ${model}`);
+  if (tracker.generations !== undefined && !Array.isArray(tracker.generations)) refuse('the tracker\'s generations is not a list');
+  const expected = (src) => {
+    if (src.pinned) {
+      if (!isAddr(pred[src.pinned])) refuse(`the pin has no predecessor ${chain} ${src.pinned}`);
+      return { value: pred[src.pinned], what: `the pinned ${src.pinned}` };
+    }
+    if (src.successor) {
+      const [c, n] = src.successor;
+      const v = pin.successor?.[c]?.[n];
+      if (!isAddr(v)) refuse(`step ${step} needs the successor ${n} recorded first`);
+      return { value: v, what: `the successor ${n}` };
+    }
+    return null;
+  };
+  for (const [, ...sources] of s.identity) for (const src of sources) expected(src);
+
+  // the log, under trust rule F
+  const dir = logDirectory(logDir);
+  const run = readRun(readLog(log, dir), step, s, pin.source_commit);
+  const range = Array.from({ length: run.nonceAfter - run.nonce }, (_, i) => run.nonce + i);
+
+  // the address: created by the signer in the range, code, control and identity read on chain
+  if (!range.some((n) => lc(getCreateAddress({ from: run.signer, nonce: n })) === lc(run.address)))
+    refuse(`${run.address} is not created by the signer ${run.signer} at a nonce in [${run.nonce}, ${run.nonceAfter})`);
+  const url = urls?.[chain];
+  if (typeof url !== 'string' || url === '') refuse(`no RPC for chain ${chain} (PC_RPC_${chain})`);
+  const served = quantity(await rpc(url, 'eth_chainId', []), 'eth_chainId');
+  if (served !== chain) refuse(`RPC ${hostOf(url)} serves chain ${served}, step ${step} runs on ${chain}`);
+  const code = await rpc(url, 'eth_getCode', [run.address, 'latest']);
+  if (typeof code !== 'string' || !/^0x[0-9a-fA-F]+$/.test(code) || code === '0x') refuse(`no code at ${run.address} on chain ${chain}`);
+  for (const g of s.control) {
+    const v = await readAddress(url, run.address, g);
+    if (lc(v) !== lc(run.signer)) refuse(`${g} of ${run.address} is ${v}, not the signer ${run.signer} of the log`);
+  }
+  for (const [g, ...sources] of s.identity) {
+    const v = await readAddress(url, run.address, g);
+    for (const src of sources) {
+      const e = expected(src) ?? { value: await readAddress(url, model, src.model), what: `the model's ${src.model}` };
+      if (lc(v) !== lc(e.value)) refuse(`${g} of ${run.address} is ${v}, not ${e.value} (${e.what})`);
+    }
+  }
+
+  // the transactions: forge's file gives leads, the chain confirms them
+  if (!broadcast || !Array.isArray(broadcast.transactions)) refuse('no transaction list in forge\'s broadcast file');
+  if (broadcast.chain !== undefined && Number(broadcast.chain) !== chain) refuse(`forge's broadcast file is for chain ${broadcast.chain}, not ${chain}`);
+  const leads = [...new Set(broadcast.transactions.map((t) => t?.hash))];
+  const txs = [];
+  for (const h of leads) {
+    if (typeof h !== 'string' || !HASH.test(h)) refuse(`forge's broadcast file holds a transaction hash that is not one: ${String(h).slice(0, 20)}`);
+    const tx = await rpc(url, 'eth_getTransactionByHash', [h]);
+    if (!tx) refuse(`transaction ${h} is unknown to chain ${chain}`);
+    if (lc(tx.from) !== lc(run.signer)) refuse(`transaction ${h} is from ${tx.from}, not the signer ${run.signer}`);
+    const n = quantity(tx.nonce, `the nonce of ${h}`);
+    if (n < run.nonce || n >= run.nonceAfter) refuse(`transaction ${h} has nonce ${n}, outside [${run.nonce}, ${run.nonceAfter})`);
+    if (tx.blockNumber === null || tx.blockNumber === undefined) refuse(`transaction ${h} is not mined`);
+    txs.push({ tx: lc(h), nonce: n, block: quantity(tx.blockNumber, `the block of ${h}`) });
+  }
+  for (const n of range) {
+    if (!txs.some((t) => t.nonce === n)) refuse(`nonce ${n} of [${run.nonce}, ${run.nonceAfter}) has no confirmed transaction: the range has a gap`);
+  }
+  txs.sort((a, b) => a.nonce - b.nonce);
+
+  pin.successor[chain][s.name] = run.address;
+  tracker[side].contracts[key] = run.address;
+  (tracker.generations ??= []).push({
+    generation: pin.generation, step, chainId: chain, date: new Date().toISOString(), source_commit: pin.source_commit,
+    signer: run.signer, replaced: { [`${side}.${key}`]: current }, successor: { [`${side}.${key}`]: run.address }, txs,
+  });
+  return { pin, tracker };
+}
+
+/** The logic without the command line. step: 'pin', 'seal-source' or a reprise step; pin: the pin's JSON or null;
+ *  tracker: the private tracker's JSON; head: the commit seal-source records; log, logDir, broadcast, rpc: what a
+ *  reprise step reads (rpc maps a chain id to its URL). Returns new { pin, tracker }, writes nothing, throws a Refusal. */
+export async function apply(input) {
+  const { step } = input ?? {};
+  if (step === 'pin') return pinFrom(input);
+  if (step === 'seal-source') return seal(input);
+  if (typeof step !== 'string' || !Object.hasOwn(STEPS, step)) {
+    refuse(`unknown step ${JSON.stringify(step)}; steps: pin, seal-source, ${Object.keys(STEPS).join(', ')}`);
+  }
+  return record(step, STEPS[step], input);
+}
+
+// --------------------------------------------------------------------------------------- the PoseDurcie steps
+
+const STACK = { IDS: 'AtelierIds', CREDS: 'AtelierCreds', SEAL: 'TestSeal', EXTRACTOR: 'ERC20TransferExtractor', MANAGER: 'AtelierPolicyManager',
+  REQUIRED: 'AtelierRequiredChecksPolicy', BINDING: 'AtelierEnvelopeBindingPolicy', VALIDATOR: 'TestAttestationValidatorPolicy' };
+const LEGACY = {
+  source: { side: 'source', names: { ...STACK, WRAP_SRC: 'wEURX_PolicyWrapper', SRC_ADAPTER_FX: 'SRC_ADAPTER_FX', RETURN_RECEIVER: 'RETURN_RECEIVER' } },
+  dest: { side: 'destination', names: { ...STACK, WRAP_DST: 'wSGDX_delivery_PolicyWrapper', WRAP_EUR: 'wEURX_reception_PolicyWrapper', RECV_ADAPTER_EUR: 'RECV_ADAPTER_EUR' } },
+  composeur: { side: 'destination', names: { COMPOSER_ARBITRUM_FX: 'COMPOSER_ARBITRUM_FX' } },
+  miroir: { side: 'source', names: { BENEFICIARY_GATE: 'BeneficiaryMirrorGate' } },
+  adaptateur: { side: 'source', names: { SRC_ADAPTER_FX: 'SRC_ADAPTER_FX', RETURN_RECEIVER: 'RETURN_RECEIVER' } },
+};
+
+/** The PoseDurcie steps, as before: returns the exit code. */
+function legacy(step, log, execute) {
+  const m = LEGACY[step];
+  const pose = {};
+  for (const l of readFileSync(log, 'utf8').split('\n')) { const x = l.match(/POSE ([A-Z_]+)=(0x[0-9a-fA-F]{40})/); if (x) pose[x[1]] = x[2]; }
+  const tr = JSON.parse(readFileSync(TRACKER, 'utf8'));
+  const c = tr[m.side].contracts;
+  const gen = { date: new Date().toISOString(), etape: step, remplace: {} };
+  for (const [k, name] of Object.entries(m.names)) {
+    if (!pose[k]) { console.error(`update-tracker-set: POSE ${k} absent from the log ${log}`); return 1; }
+    if (c[name] && c[name].toLowerCase() !== pose[k].toLowerCase()) gen.remplace[name] = c[name];
+    console.log(`${m.side}.${name}: ${c[name] || '(new)'} -> ${pose[k]}`);
+    c[name] = pose[k];
+  }
+  if (Object.keys(gen.remplace).length) (tr.generations ||= []).push(gen);
+  if (execute) { writeFileSync(TRACKER, JSON.stringify(tr, null, 2) + '\n'); console.log('tracker written'); } else console.log('--execute absent: tracker not written');
+  return 0;
+}
+
+// ------------------------------------------------------------------------------------------- the command line
+
+const rel = (p) => relative(ROOT, p) || p;
+const json = (v) => JSON.stringify(v, null, 2) + '\n';
+
+function exists(p) {
+  try { lstatSync(p); return true; } catch (e) { if (e.code === 'ENOENT') return false; throw e; }
+}
+function readJson(p, what) {
+  let text;
+  try { text = readFileSync(p, 'utf8'); } catch { refuse(`${what} ${rel(p)} cannot be read`); }
+  try { return JSON.parse(text); } catch { refuse(`${what} ${rel(p)} is not JSON`); }
+}
+const readPin = () => (exists(PIN) ? readJson(PIN, 'the pin file') : null);
+
+/** Replaces the files together: each new text goes to a temporary file beside it, then every file is renamed. */
+function replace(files) {
+  const tmps = [];
+  try {
+    for (const [p, text] of files) {
+      const t = `${p}.tmp-${process.pid}`;
+      writeFileSync(t, text, { flag: 'wx', mode: statSync(p).mode & 0o777 });
+      tmps.push([t, p]);
+    }
+  } catch (e) {
+    for (const [t] of tmps) rmSync(t, { force: true });
+    throw e;
+  }
+  for (const [t, p] of tmps) renameSync(t, p);
+}
+
+function head() {
+  const env = { ...process.env };
+  for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY', 'GIT_PREFIX']) delete env[k];
+  const r = spawnSync('git', ['-C', ROOT, 'rev-parse', '--verify', 'HEAD^{commit}'], { encoding: 'utf8', env });
+  if (r.status !== 0) refuse(`${ROOT} has no git HEAD`);
+  return r.stdout.trim();
+}
+
+function options(argv) {
+  const o = { execute: false, broadcast: null, rest: [] };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--execute') o.execute = true;
+    else if (a === '--broadcast') { if (argv[i + 1] === undefined) refuse('--broadcast needs a file'); o.broadcast = argv[++i]; }
+    else if (a.startsWith('-')) refuse(`unknown option ${a}`);
+    else o.rest.push(a);
+  }
+  return o;
+}
+
+const USAGE = `usage: pin | seal-source | <step> <log> [--broadcast <file>] [--execute]; steps: ${Object.keys(STEPS).join(', ')}`;
+
+async function main(argv) {
+  const o = options(argv);
+  const [step, log, ...extra] = o.rest;
+  if (!step) refuse(USAGE);
+  if (extra.length) refuse(`unexpected argument ${extra[0]}`);
+  if (Object.hasOwn(LEGACY, step)) {
+    if (o.broadcast !== null) refuse('--broadcast applies to a reprise step only');
+    if (!log) refuse(`step ${step} needs its log`);
+    return legacy(step, log, o.execute);
+  }
+  if (step === 'pin' || step === 'seal-source') {
+    if (log !== undefined) refuse(`unexpected argument ${log}`);
+    if (o.broadcast !== null) refuse('--broadcast applies to a reprise step only');
+    const pin = readPin();
+    if (step === 'seal-source' && !pin) refuse(`no pin file ${rel(PIN)}: run "pin --execute" first`);
+    const tracker = step === 'pin' ? readJson(TRACKER, 'the tracker') : null;
+    const r = await apply(step === 'pin' ? { step, pin, tracker } : { step, pin, tracker, head: head() });
+    if (step === 'pin') console.log(json(r.pin).trimEnd());
+    else console.log(`source_commit: null -> ${r.pin.source_commit}`);
+    if (!o.execute) { console.log(`--execute absent: ${rel(PIN)} not written`); return 0; }
+    if (step === 'pin') writeFileSync(PIN, json(r.pin), { flag: 'wx' });
+    else replace([[PIN, json(r.pin)]]);
+    console.log(`${rel(PIN)} written`);
+    return 0;
+  }
+  if (!Object.hasOwn(STEPS, step)) refuse(`unknown step ${JSON.stringify(step)}; ${USAGE}`);
+  const s = STEPS[step];
+  const logDir = process.env.PC_STEP_LOG_DIR;
+  if (!logDir) refuse('PC_STEP_LOG_DIR is unset: the log directory has no default');
+  if (!log) refuse(`step ${step} needs its log`);
+  const rpcs = { [SEPOLIA]: process.env[`PC_RPC_${SEPOLIA}`], [ARBITRUM]: process.env[`PC_RPC_${ARBITRUM}`] };
+  if (!rpcs[s.chain]) refuse(`PC_RPC_${s.chain} is unset`);
+  const pin = readPin();
+  if (!pin) refuse(`no pin file ${rel(PIN)}: run "pin --execute" first`);
+  const tracker = readJson(TRACKER, 'the tracker');
+  const broadcast = readJson(o.broadcast ?? join(ROOT, 'broadcast', s.script, String(s.chain), `${s.fn}-latest.json`), 'forge\'s broadcast file');
+  const r = await apply({ step, pin, tracker, log, logDir, broadcast, rpc: rpcs });
+  const { side } = PINNED[s.chain], key = PINNED[s.chain].names[s.name], g = r.tracker.generations.at(-1);
+  console.log(`pin successor ${s.chain} ${s.name}: null -> ${r.pin.successor[s.chain][s.name]}`);
+  console.log(`tracker ${side}.contracts.${key}: ${tracker[side].contracts[key]} -> ${r.tracker[side].contracts[key]}`);
+  console.log(`generations[]: ${g.step}, ${g.txs.length} transaction(s) confirmed: ${g.txs.map((t) => `${t.tx} (nonce ${t.nonce})`).join(', ')}`);
+  if (!o.execute) { console.log('--execute absent: nothing written'); return 0; }
+  replace([[TRACKER, json(r.tracker)], [PIN, json(r.pin)]]);
+  console.log(`${rel(TRACKER)} and ${rel(PIN)} written`);
+  return 0;
+}
+
+const entry = (() => {
+  try { return realpathSync(process.argv[1] ?? '') === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; }
+})();
+if (entry) {
+  main(process.argv.slice(2)).then((code) => process.exit(code), (e) => {
+    console.error(`update-tracker-set: refused: ${e instanceof Refusal ? e.message : String(e?.message ?? e).split('\n')[0]}`);
+    process.exit(2);
+  });
+}

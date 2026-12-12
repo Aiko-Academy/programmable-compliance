@@ -13,9 +13,14 @@
 //      lecture seule : ce qui n'a rien emis ne se presente pas comme une transaction ;
 //   7. un `counterparty_check` dont une partie n'a pas son LEI presente et attendu, son role, son heure de verification,
 //      ou dont la transaction `relied_upon` n'est pas une jambe de la passe sur la meme chaine.
+//   8. Nothing lost. For the two trackers and the pin file (FILES_KEPT), an address (0x and 40 hex digits) or a hash
+//      (0x and 64 hex digits) of `git show HEAD:<path>` that the working copy no longer holds, compared
+//      case-insensitively; a file of HEAD absent from the working copy; a predecessor of the pin that changed. A value
+//      may move under another key. A file absent at HEAD loses nothing. No git HEAD at the root is a refusal.
 //
 // Usage : node scripts/ci/check-traceur.mjs [racine]   (racine = depot d'exposition, par defaut le dossier courant)
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -120,6 +125,56 @@ export function adressesInconnues(textes, traceurs) {
   return inconnues;
 }
 
+// Rule 8: the files whose addresses and hashes are never lost, relative to the root.
+export const FILES_KEPT = ['deployments/fx-corridor.json', 'test-layerzero/deployments-leg/fx-corridor.json', 'test-layerzero/deployments-leg/reprise-neutral-tag.json'];
+const PIN_FILE = FILES_KEPT[2];
+const VALUE = /0x(?:[0-9a-fA-F]{64}|[0-9a-fA-F]{40})(?![0-9a-fA-F])/g;
+
+/** Rule 8: the addresses and hashes of `before` (text) that `after` (text) no longer holds, in lower case. */
+export function lostValues(before, after) {
+  const kept = new Set((after.match(VALUE) || []).map((v) => v.toLowerCase()));
+  return [...new Set((before.match(VALUE) || []).map((v) => v.toLowerCase()))].filter((v) => !kept.has(v));
+}
+
+/** Rule 8: the predecessors of the pin `before` (JSON) that `after` (JSON) changed or removed; a change of case is none. */
+export function changedPredecessors(before, after) {
+  const changed = [];
+  for (const [chain, names] of Object.entries(before?.predecessor ?? {})) {
+    for (const [name, v] of Object.entries(names ?? {})) {
+      const w = after?.predecessor?.[chain]?.[name];
+      if (typeof w !== 'string' || w.toLowerCase() !== String(v).toLowerCase()) changed.push(`predecessor ${chain} ${name} was ${v}, now ${w ?? 'absent'}`);
+    }
+  }
+  return changed;
+}
+
+/** Rule 8 on the root's working copy against its git HEAD: the refusals, and the number of files compared. */
+function nothingLost(racine) {
+  const env = { ...process.env };
+  for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY', 'GIT_PREFIX']) delete env[k];
+  const git = (...a) => spawnSync('git', ['-C', racine, ...a], { encoding: 'utf8', env, maxBuffer: 256 * 1024 * 1024 });
+  if (git('rev-parse', '--verify', '--quiet', 'HEAD^{commit}').status !== 0) return { refus: [`rule 8, nothing lost: ${racine} has no git HEAD to compare with`], compared: 0 };
+  const refus = [];
+  let compared = 0;
+  for (const f of FILES_KEPT) {
+    const listed = git('ls-tree', '--name-only', 'HEAD', '--', f);
+    if (listed.status !== 0) { refus.push(`rule 8, nothing lost: ${f}: git ls-tree HEAD failed`); continue; }
+    if (listed.stdout.trim() === '') continue; // absent at HEAD: nothing to lose yet
+    const head = git('show', `HEAD:./${f}`);
+    if (head.status !== 0) { refus.push(`rule 8, nothing lost: ${f}: git show HEAD failed`); continue; }
+    if (!existsSync(join(racine, f))) { refus.push(`rule 8, nothing lost: ${f} is in HEAD and absent from the working copy`); continue; }
+    const work = readFileSync(join(racine, f), 'utf8');
+    compared++;
+    for (const v of lostValues(head.stdout, work)) refus.push(`rule 8, nothing lost: ${f}: ${v} is in HEAD and absent from the working copy`);
+    if (f === PIN_FILE) {
+      let before, after;
+      try { before = JSON.parse(head.stdout); after = JSON.parse(work); } catch { refus.push(`rule 8, nothing lost: ${f} is not JSON`); continue; }
+      for (const m of changedPredecessors(before, after)) refus.push(`rule 8, nothing lost: ${f}: ${m}; a predecessor never changes`);
+    }
+  }
+  return { refus, compared };
+}
+
 function main() {
   const racine = process.argv[2] || process.cwd();
   const traceur = JSON.parse(readFileSync(join(racine, 'deployments', 'fx-corridor.json'), 'utf8'));
@@ -129,6 +184,9 @@ function main() {
   const textes = {};
   for (const f of ['RUNBOOK.md', 'README.md']) if (existsSync(join(racine, f))) textes[f] = readFileSync(join(racine, f), 'utf8');
   refus.push(...adressesInconnues(textes, traceurs).map((m) => `adresse hors traceur, ${m}`));
+  const regle8 = nothingLost(racine);
+  refus.push(...regle8.refus);
+  console.log(`rule 8, nothing lost: ${regle8.compared} of ${FILES_KEPT.length} files compared with HEAD (a file absent at HEAD has nothing to lose)`);
   for (const m of refus) console.error('  REFUS: ' + m);
   const n = Object.values(traceur.demonstration_passes || {}).filter((p) => p && p.legs).length;
   const sansTx = (traceur.demonstration_passes || {})[REFUS_SANS_TX];

@@ -1,0 +1,1080 @@
+// Witness of examples/corridor-fx/update-tracker-set.mjs (the predecessor pin, the tracker writer, nothing lost) and of
+// `corridor-env.mjs --reprise`. The chain is a stub JSON-RPC server made by the test (no network); the trackers are
+// copies; a command line runs in a temporary copy of this tree, never on the tracked files.
+// Run: node --test examples/corridor-fx/update-tracker-set.test.mjs
+//
+// The pin file test-layerzero/deployments-leg/reprise-neutral-tag.json, as these tests read it:
+//   { "generation": "neutral-tag", "pinned_at": "<ISO 8601 UTC>", "source_commit": null or "<40 hex>",
+//     "predecessor": { "11155111": { "<NAME>": "0x...", ... }, "421614": { ... } },   the ten replaced and the reused
+//     "successor":   { "11155111": { "<NAME>": null, ... },   "421614": { ... } } }   the ten replaced only
+// A NAME is the one corridor-env.mjs already exports where it has one (WRAP_SRC, SRC_ADAPTER_FX, ZK_POLICY_SRC, ...),
+// WRAP_SGD for the delivery wrapper (the plan's NEW_WRAP_SGD), and a _SRC or _DST suffix where one name would serve
+// both chains, so that `corridor-env.mjs --reprise` can export MODEL_<NAME> and NEW_<NAME> without a collision.
+//
+// apply({ step, pin, tracker, log, logDir, broadcast, rpc }) returns { pin, tracker } and writes nothing:
+//   step       'pin', or a reprise step id ('src-wrap', 'dest-vlei-deploy', ...)
+//   pin        the pin file's JSON, or null when the file is absent
+//   tracker    the private tracker's JSON
+//   log        the path of the step's log; logDir the accepted log directory (what PC_STEP_LOG_DIR names)
+//   broadcast  forge's broadcast file, parsed (leads only)
+//   rpc        { 11155111: url, 421614: url } (the same URLs are also in PC_RPC_<chain>)
+// A refusal is an Error whose message is the reason; the command line prints `update-tracker-set: refused: <reason>`
+// and exits 2.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { createServer } from 'node:http';
+import {
+  mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, chmodSync, symlinkSync, cpSync, copyFileSync,
+  existsSync, readdirSync, lstatSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { randomBytes } from 'node:crypto';
+import { getAddress, getCreateAddress, id, JsonRpcProvider } from 'ethers';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const RACINE = join(HERE, '..', '..');
+const TRACKER_REL = join('test-layerzero', 'deployments-leg', 'fx-corridor.json');
+// The tracker these tests start from: a frozen copy of the private tracker as it stood when the predecessors were pinned,
+// before the reprise recorded any successor. The live tracker moves with every reprise step and its data commit, so the
+// tests never read it: apply() gets this copy, and every command-line tree carries it at the tracker's path.
+const TRACKER_FIXTURE = join(HERE, 'tests', 'fixtures', 'predecessor-tracker.json');
+const PIN_REL = join('test-layerzero', 'deployments-leg', 'reprise-neutral-tag.json');
+const SEPOLIA = 11155111;
+const ARBITRUM = 421614;
+
+// Known values, copied from the private tracker as of the predecessor pin (the plan's model addresses: 0x738D, 0x6ad8, 0xf170, 0xE833,
+// 0xd8b0, 0x8571, 0xbC20, 0x3614, policies 0xE01A and 0xF06E).
+const REPLACED = {
+  [SEPOLIA]: {
+    WRAP_SRC: '0x738DE4A03a18891e07Ff001323cA4d150d4B2C84',
+    SRC_ADAPTER_FX: '0x6ad8F75cfef4BA21499106acE487c3273902eD91',
+    RETURN_RECEIVER: '0xf17029e6129C3dAc1DE2663f3e8761ef45FE6Cc4',
+    BENEFICIARY_GATE: '0xE833f363AbB0f601eA3d0Fcbb871C1cC589f236B',
+    VLEI_POLICY_SRC: '0x76D62740b6109b7F45249053aa70d51eF83D5280',
+  },
+  [ARBITRUM]: {
+    WRAP_SGD: '0xd8b0f8795141a0B2736BeF452726A39d55638f40',
+    WRAP_EUR: '0x85711D76479fcB145Fa98de4322CA361b129BAe0',
+    RECV_ADAPTER_EUR: '0xbC2060BE78E637E16cD09a856dF2eE2534A59a80',
+    COMPOSER_ARBITRUM_FX: '0x36145Dd3E3b8f5dFa4b4044B1d80Ee5c5b9f356a',
+    VLEI_POLICY_DST: '0x4172b03746B6C480278AD0394B2a9790181C8b78',
+  },
+};
+const REUSED = {
+  [SEPOLIA]: {
+    MANAGER_SRC: '0x9b4Abe496A3F387d2D7723915844C9bEF96C7a26',
+    ZK_POLICY_SRC: '0xE01A715f3C9bF529f50d93561ec9Ac369fe53376',
+    EURX_SEPOLIA: '0x9731d7b334612e71cf79d3bd37b5e94499cba818',
+    SEAL_SRC: '0x8b924387CB4425B5Bf171AC3235EBfFB670B9Db0',
+    IDS_SRC: '0x279f48B33cAe3C886A795275AEbfb270CEf7320c',
+    "CREDS_SRC": "0xF6D517Bf9FeaddCA12D2eE3cE77619938C184688",
+  },
+  [ARBITRUM]: {
+    MANAGER_DST: '0x21AD6DC26A2F727A7b329cEB1279Ffe64e2AC269',
+    ZK_POLICY_DST: '0xF06E68B2ba0596b6b5aceaf14A73e2df46D51057',
+    EURX_ARBITRUM: '0x939731bADd5c55070f563CD0a5293e835586C91F',
+    SGDX_ARBITRUM: '0x48660bd73791264d1ced1b3451e313a85d58c15b',
+    SEAL_DST: '0x50656CE806dC4cC840cF1f849063a02427526FB1',
+    IDS_DST: '0x8D244A136C84B1BDeeA15dAF5E05df8034AFb1eb',
+    "CREDS_DST": "0xa7AC0D11A3cefB1e1AA85622b39a517ACaC6E84b",
+  },
+};
+
+// ---------------------------------------------------------------------------------------------------------------- helpers
+
+const lc = (v) => String(v).toLowerCase();
+const eqAddr = (a, b, msg) => assert.equal(lc(a), lc(b), msg);
+const addr = () => getAddress('0x' + randomBytes(20).toString('hex'));
+const hash = () => '0x' + randomBytes(32).toString('hex');
+const commit = () => randomBytes(20).toString('hex');
+const hex = (n) => '0x' + n.toString(16);
+const sel = (sig) => id(sig).slice(0, 10);
+const RUNTIME = '0x6080604052348015600e575f5ffd5b50600436106100365760003560e01c8063';
+const readTracker = () => JSON.parse(readFileSync(TRACKER_FIXTURE, 'utf8'));
+
+const VALUES = /0x[0-9a-fA-F]{64}(?![0-9a-fA-F])|0x[0-9a-fA-F]{40}(?![0-9a-fA-F])/g;
+/** Every address and hash of `before` is still somewhere in `after` (the "nothing lost" invariant, case-insensitive). */
+function assertNothingLost(before, after, what) {
+  const text = lc(JSON.stringify(after));
+  const lost = [...new Set((JSON.stringify(before).match(VALUES) || []).map(lc))].filter((v) => !text.includes(v));
+  assert.deepEqual(lost, [], `${what}: every address and hash of the input is still in the output`);
+}
+
+function fromTheClock(value, t0, t1, what) {
+  assert.equal(typeof value, 'string', `${what} is a string`);
+  assert.match(value, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/, `${what} is ISO 8601 UTC`);
+  const t = Date.parse(value);
+  assert.ok(t >= t0 - 1000 && t <= t1 + 1000, `${what} (${value}) is the time of the call, not a typed date`);
+}
+
+function pinFixture() {
+  const p = { generation: 'neutral-tag', pinned_at: '2026-12-11T17:00:00.000Z', source_commit: null, predecessor: {}, successor: {} };
+  for (const c of [SEPOLIA, ARBITRUM]) {
+    p.predecessor[c] = { ...REPLACED[c], ...REUSED[c] };
+    p.successor[c] = Object.fromEntries(Object.keys(REPLACED[c]).map((n) => [n, null]));
+  }
+  return p;
+}
+
+// The module is loaded once. Today importing it runs its command line, which throws: the tests then fail on the
+// missing export, never on the import itself.
+const loading = import('./update-tracker-set.mjs').then((m) => ({ m }), (e) => ({ e }));
+async function api() {
+  const { m, e } = await loading;
+  assert.equal(typeof m?.apply, 'function',
+    'update-tracker-set.mjs exports apply() beside its command line, and importing it runs nothing'
+    + (e ? ` (importing it threw: ${String(e.message).split('\n')[0]})` : ''));
+  return m.apply;
+}
+
+/** A refusal: an Error naming its reason, never a crash of the code (TypeError and the like) or a failed assertion. */
+function assertRefused(r, re, what) {
+  assert.ok(r.error, `${what}: refused (it was accepted)`);
+  assert.ok(r.error instanceof Error, `${what}: the refusal is an Error`);
+  const crash = [TypeError, ReferenceError, SyntaxError, RangeError].some((C) => r.error instanceof C) || r.error.code === 'ERR_ASSERTION';
+  assert.ok(!crash, `${what}: a refusal, not a crash: ${r.error.message}`);
+  if (re) for (const x of [].concat(re)) assert.match(r.error.message, x, `${what}: the reason`);
+  if ('unchanged' in r) assert.ok(r.unchanged, `${what}: nothing written (the inputs are as they were)`);
+}
+
+async function tryApply(input) {
+  const apply = await api();
+  const frozen = JSON.stringify({ pin: input.pin, tracker: input.tracker });
+  try {
+    return { result: await apply(input), unchanged: JSON.stringify({ pin: input.pin, tracker: input.tracker }) === frozen };
+  } catch (error) {
+    return { error, unchanged: JSON.stringify({ pin: input.pin, tracker: input.tracker }) === frozen };
+  }
+}
+
+// A stub JSON-RPC node: code, address getters by selector, transactions and receipts by hash. eth_call on an address
+// without code answers 0x, as a node does; an unknown selector reverts.
+function rpcStub(chainId, state = {}) {
+  const server = createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c) => { raw += c; });
+    req.on('end', () => {
+      let body;
+      try { body = JSON.parse(raw); } catch { res.statusCode = 400; res.end(); return; }
+      const one = (m) => {
+        const ok = (result) => ({ jsonrpc: '2.0', id: m.id, result });
+        const p = m.params || [];
+        switch (m.method) {
+          case 'eth_chainId': return ok(hex(chainId));
+          case 'net_version': return ok(String(chainId));
+          case 'eth_blockNumber': return ok(hex(state.block ?? 1000));
+          case 'eth_getCode': return ok(state.code?.[lc(p[0])] ?? '0x');
+          case 'eth_getTransactionCount': return ok(hex(state.nonce ?? 0));
+          case 'eth_getTransactionByHash': return ok(state.txs?.[lc(p[0])] ?? null);
+          case 'eth_getTransactionReceipt': return ok(state.receipts?.[lc(p[0])] ?? null);
+          case 'eth_call': {
+            const to = lc(p[0]?.to);
+            if (!state.code?.[to]) return ok('0x');
+            const r = state.calls?.[to]?.[lc(p[0]?.data ?? p[0]?.input ?? '').slice(0, 10)];
+            if (r === undefined) return { jsonrpc: '2.0', id: m.id, error: { code: 3, message: 'execution reverted', data: '0x' } };
+            return ok('0x' + lc(r).slice(2).padStart(64, '0'));
+          }
+          default: return { jsonrpc: '2.0', id: m.id, error: { code: -32601, message: `method not found: ${m.method}` } };
+        }
+      };
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify(Array.isArray(body) ? body.map(one) : one(body)));
+    });
+  });
+  return new Promise((ok) => server.listen(0, '127.0.0.1', () => ok({ server, url: `http://127.0.0.1:${server.address().port}/` })));
+}
+
+/** Stops a stub, closing the connections a client kept alive, so a test never waits on a keep-alive timer. */
+function stop(s) {
+  s.server.closeAllConnections?.();
+  return new Promise((ok) => s.server.close(ok));
+}
+
+function txOf({ hash: h, from, nonce, chainId, block }) {
+  return {
+    blockHash: '0x' + 'ab'.repeat(32), blockNumber: hex(block), from: lc(from), gas: '0x3d0900', gasPrice: '0x3b9aca00',
+    hash: h, input: '0x60806040523480156100105760', nonce: hex(nonce), to: null, transactionIndex: '0x0', value: '0x0',
+    type: '0x0', chainId: hex(chainId), v: hex(chainId * 2 + 35), r: '0x' + '11'.repeat(32), s: '0x' + '22'.repeat(32),
+  };
+}
+function receiptOf({ hash: h, from, contractAddress, block }) {
+  return {
+    blockHash: '0x' + 'ab'.repeat(32), blockNumber: hex(block), contractAddress: lc(contractAddress), cumulativeGasUsed: '0x3d0900',
+    effectiveGasPrice: '0x3b9aca00', from: lc(from), gasUsed: '0x3d0900', logs: [], logsBloom: '0x' + '00'.repeat(256),
+    status: '0x1', to: null, transactionHash: h, transactionIndex: '0x0', type: '0x0',
+  };
+}
+
+// The steps these tests drive: the chain, the POSE name, where the successor lands, the model and its identifying getter.
+// `control`: the getters that must answer the signer (owner() unless named; the composer and the mirror gate have no
+// owner()). `after`: the successors earlier steps recorded that an identifying getter must answer, as
+// [chain, NAME, tracker side, tracker key, getter, the step that recorded it].
+const KINDS = {
+  'src-wrap': {
+    chain: SEPOLIA, pose: 'WRAP_SRC', name: 'WRAP_SRC', side: 'source', key: 'wEURX_PolicyWrapper', contractName: 'PolicyWrapperOZ4',
+    model: REPLACED[SEPOLIA].WRAP_SRC, getter: ['underlying()', REUSED[SEPOLIA].EURX_SEPOLIA],
+  },
+  'dest-vlei-deploy': {
+    chain: ARBITRUM, pose: 'VLEI_POLICY', name: 'VLEI_POLICY_DST', side: 'destination', key: 'VleiAttestationPolicy',
+    contractName: 'VleiAttestationPolicy', model: REPLACED[ARBITRUM].VLEI_POLICY_DST, getter: ['policyManager()', REUSED[ARBITRUM].MANAGER_DST],
+  },
+  'dest-wrap-sgd': {
+    chain: ARBITRUM, pose: 'WRAP_SGD', name: 'WRAP_SGD', side: 'destination', key: 'wSGDX_delivery_PolicyWrapper', contractName: 'PolicyWrapperOZ4',
+    model: REPLACED[ARBITRUM].WRAP_SGD, getter: ['underlying()', REUSED[ARBITRUM].SGDX_ARBITRUM],
+  },
+  'dest-composer': {
+    chain: ARBITRUM, pose: 'COMPOSER_ARBITRUM_FX', name: 'COMPOSER_ARBITRUM_FX', side: 'destination', key: 'COMPOSER_ARBITRUM_FX',
+    contractName: 'ArrivalComposerFX', model: REPLACED[ARBITRUM].COMPOSER_ARBITRUM_FX, control: ['operator()', 'complianceAdmin()'],
+    after: [
+      [ARBITRUM, 'RECV_ADAPTER_EUR', 'destination', 'RECV_ADAPTER_EUR', 'adapter()', 'dest-adapter'],
+      [SEPOLIA, 'RETURN_RECEIVER', 'source', 'RETURN_RECEIVER', 'returnReceiver()', 'src-receiver'],
+    ],
+  },
+  'src-mirror-gate': {
+    chain: SEPOLIA, pose: 'BENEFICIARY_GATE', name: 'BENEFICIARY_GATE', side: 'source', key: 'BeneficiaryMirrorGate',
+    contractName: 'BeneficiaryMirrorGate', model: REPLACED[SEPOLIA].BENEFICIARY_GATE, control: ['relayer()'],
+    after: [[ARBITRUM, 'WRAP_SGD', 'destination', 'wSGDX_delivery_PolicyWrapper', 'arrivalWrapper()', 'dest-wrap-sgd']],
+  },
+};
+
+/** One broadcast of one CREATE by the signer S at nonce N, as the chain, forge's broadcast file and the log show it. */
+function world(step) {
+  const k = KINDS[step];
+  const S = addr(), N = 412, H = hash(), C = commit(), block = k.chain === SEPOLIA ? 9_800_000 : 230_000_000;
+  const NEW = getCreateAddress({ from: S, nonce: N });
+  const after = (k.after || []).map(([chain, name, side, key, getter, by]) => ({ chain, name, side, key, getter, by, value: addr() }));
+  const control = Object.fromEntries((k.control || ['owner()']).map((g) => [sel(g), S]));
+  const named = (pick) => ({ ...control, ...(k.getter ? { [sel(k.getter[0])]: k.getter[1] } : {}), ...Object.fromEntries(after.map((a) => [sel(a.getter), pick(a)])) });
+  const chain = {
+    block: block + 2,
+    nonce: N + 1,
+    code: { [lc(NEW)]: RUNTIME, [lc(k.model)]: RUNTIME, ...(k.getter ? { [lc(k.getter[1])]: RUNTIME } : {}) },
+    calls: {
+      // the new contract answers the successors recorded before it; the model, the contracts it was built with
+      [lc(NEW)]: named((a) => a.value),
+      [lc(k.model)]: named((a) => REPLACED[a.chain][a.name]),
+    },
+    txs: { [lc(H)]: txOf({ hash: H, from: S, nonce: N, chainId: k.chain, block: block + 1 }) },
+    receipts: { [lc(H)]: receiptOf({ hash: H, from: S, contractAddress: NEW, block: block + 1 }) },
+  };
+  const broadcast = {
+    transactions: [{
+      hash: H, transactionType: 'CREATE', contractName: k.contractName, contractAddress: NEW, function: null, arguments: null,
+      transaction: { from: lc(S), gas: '0x3d0900', value: '0x0', input: '0x60806040523480156100105760', nonce: hex(N), chainId: hex(k.chain) },
+      additionalContracts: [], isFixedGasLimit: false,
+    }],
+    receipts: [receiptOf({ hash: H, from: S, contractAddress: NEW, block: block + 1 })],
+    libraries: [], pending: [], returns: {}, timestamp: 1765472400, chain: k.chain, commit: C.slice(0, 7),
+  };
+  return { step, k, S, N, H, C, NEW, block, chain, broadcast, after };
+}
+
+function logText(w, { step = w.step, poseLines = [`POSE ${w.k.pose}=${w.NEW}`], nonceAfter = w.N + 1, source = w.C, chain = w.k.chain,
+  mode = 'broadcast', exit = 0 } = {}) {
+  return [
+    `RUN-STEP step=${step} chain=${chain} mode=${mode} head=${w.C} source=${source} signer=${w.S} nonce=${w.N} block=${w.block}`,
+    'Compiling 1 files with Solc 0.8.24',
+    'No files changed, compilation skipped',
+    'Script ran successfully.',
+    '',
+    '== Logs ==',
+    ...poseLines.map((l) => `  ${l}`),
+    '',
+    '## Setting up 1 EVM.',
+    `Chain ${w.k.chain}`,
+    'Estimated amount required: 0.000842 ETH',
+    '',
+    `[Success] Hash: ${w.H}`,
+    `Contract Address: ${w.NEW}`,
+    `Block: ${w.block + 1}`,
+    '',
+    'ONCHAIN EXECUTION COMPLETE & SUCCESSFUL.',
+    `RUN-STEP exit=${exit} nonce_after=${nonceAfter} block_after=${w.block + 2}`,
+    '',
+  ].join('\n');
+}
+
+const logName = (step, chain, mode = 'broadcast') => `20261211T170000Z-${step}-${chain}-${mode}.log`;
+function privateDir(mode = 0o700) {
+  const d = mkdtempSync(join(tmpdir(), 'r2b1-logs-'));
+  chmodSync(d, mode); // explicit, whatever the umask
+  return d;
+}
+function writeLog(dir, name, text, mode = 0o600) {
+  const p = join(dir, name);
+  writeFileSync(p, text, { mode: 0o600, flag: 'wx' });
+  chmodSync(p, mode);
+  return p;
+}
+
+/** The pin and the tracker as they stand when the step runs: sealed, and for the vLEI step the delivery wrapper already
+ *  recorded (step 3 of the runbook comes before step 24). */
+function stateFor(w) {
+  const pin = pinFixture();
+  pin.source_commit = w.C;
+  const tracker = readTracker();
+  if (w.step === 'dest-vlei-deploy') {
+    const W2 = addr();
+    pin.successor[ARBITRUM].WRAP_SGD = W2;
+    tracker.generations.push({ generation: 'neutral-tag', step: 'dest-wrap-sgd', date: '2026-12-11T17:00:00.000Z', source_commit: w.C,
+      replaced: { 'destination.wSGDX_delivery_PolicyWrapper': tracker.destination.contracts.wSGDX_delivery_PolicyWrapper }, txs: [hash()] });
+    tracker.destination.contracts.wSGDX_delivery_PolicyWrapper = W2;
+    w.chain.code[lc(W2)] = RUNTIME;
+    w.chain.calls[lc(W2)] = { [sel('owner()')]: w.S, [sel('policyManager()')]: REUSED[ARBITRUM].MANAGER_DST, [sel('underlying()')]: REUSED[ARBITRUM].SGDX_ARBITRUM };
+  }
+  for (const a of w.after) {
+    pin.successor[a.chain][a.name] = a.value;
+    tracker.generations.push({ generation: 'neutral-tag', step: a.by, date: '2026-12-11T17:00:00.000Z', source_commit: w.C,
+      replaced: { [`${a.side}.${a.key}`]: tracker[a.side].contracts[a.key] }, txs: [hash()] });
+    tracker[a.side].contracts[a.key] = a.value;
+  }
+  return { pin, tracker };
+}
+
+/** Runs apply() for the world `w` with one change at most: in the log, its file, its folder, or the state. */
+async function attempt(w, o = {}) {
+  await api();
+  const { pin, tracker } = o.state || stateFor(w);
+  // o.served: the chain id an endpoint answers, when it is not the chain it is named for
+  const s1 = await rpcStub(o.served?.[SEPOLIA] ?? SEPOLIA, w.k.chain === SEPOLIA ? w.chain : {});
+  const s2 = await rpcStub(o.served?.[ARBITRUM] ?? ARBITRUM, w.k.chain === ARBITRUM ? w.chain : {});
+  const dirs = [];
+  const saved = { a: process.env[`PC_RPC_${SEPOLIA}`], b: process.env[`PC_RPC_${ARBITRUM}`], c: process.env.PC_STEP_LOG_DIR };
+  try {
+    const logDir = privateDir(o.dirMode ?? 0o700);
+    dirs.push(logDir);
+    const text = logText(w, o.log || {});
+    const name = logName(o.log?.step || w.step, w.k.chain, o.log?.mode);
+    let log;
+    if (o.outside) {
+      const elsewhere = privateDir();
+      dirs.push(elsewhere);
+      log = writeLog(elsewhere, name, text);
+    } else if (o.link) {
+      const real = writeLog(logDir, 'real.log', text);
+      log = join(logDir, name);
+      symlinkSync(real, log);
+    } else log = writeLog(logDir, name, text, o.logMode ?? 0o600);
+    if (o.dirMode) chmodSync(logDir, o.dirMode);
+    process.env[`PC_RPC_${SEPOLIA}`] = s1.url;
+    process.env[`PC_RPC_${ARBITRUM}`] = s2.url;
+    process.env.PC_STEP_LOG_DIR = logDir;
+    return await tryApply({ step: o.step || w.step, pin, tracker, log, logDir, broadcast: w.broadcast, rpc: { [SEPOLIA]: s1.url, [ARBITRUM]: s2.url } });
+  } finally {
+    for (const [k, v] of [[`PC_RPC_${SEPOLIA}`, saved.a], [`PC_RPC_${ARBITRUM}`, saved.b], ['PC_STEP_LOG_DIR', saved.c]]) {
+      if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    }
+    await Promise.all([s1, s2].map(stop));
+    for (const d of dirs) { chmodSync(d, 0o700); rmSync(d, { recursive: true, force: true }); }
+  }
+}
+
+// ------------------------------------------------------------------------------------------------------ the fixture first
+
+test('control: the stub chain answers ethers as a node would (code, owner(), the transaction and its receipt)', async () => {
+  const w = world('src-wrap');
+  const s = await rpcStub(SEPOLIA, w.chain);
+  const provider = new JsonRpcProvider(s.url, SEPOLIA, { staticNetwork: true });
+  try {
+    assert.equal(await provider.getCode(w.NEW), RUNTIME);
+    assert.equal(await provider.getCode(addr()), '0x');
+    const owner = await provider.call({ to: w.NEW, data: sel('owner()') });
+    eqAddr('0x' + owner.slice(-40), w.S);
+    const tx = await provider.getTransaction(w.H);
+    eqAddr(tx.from, w.S);
+    assert.equal(tx.nonce, w.N);
+    const receipt = await provider.getTransactionReceipt(w.H);
+    eqAddr(receipt.contractAddress, w.NEW);
+    assert.equal(await provider.getTransaction(hash()), null);
+  } finally {
+    provider.destroy();
+    await stop(s);
+  }
+});
+
+// ----------------------------------------------------------------------------------------------------------------- pin
+
+test('pin: generation neutral-tag, pinned_at from the clock, source_commit null, the predecessors from the tracker, every successor null', async () => {
+  const apply = await api();
+  const tracker = readTracker();
+  const frozen = JSON.stringify(tracker);
+  const t0 = Date.now();
+  const r = await apply({ step: 'pin', tracker, pin: null });
+  const t1 = Date.now();
+  assert.equal(JSON.stringify(tracker), frozen, 'the tracker is a copy, left as it was');
+  const p = r.pin;
+  assert.equal(p.generation, 'neutral-tag');
+  fromTheClock(p.pinned_at, t0, t1, 'pinned_at');
+  assert.equal(p.source_commit, null);
+  const CHAINS = [String(SEPOLIA), String(ARBITRUM)].sort();
+  assert.deepEqual(Object.keys(p.predecessor).sort(), CHAINS, 'predecessor holds the two corridor chains');
+  assert.deepEqual(Object.keys(p.successor).sort(), CHAINS, 'successor holds the two corridor chains');
+  const names = [];
+  for (const c of [SEPOLIA, ARBITRUM]) {
+    for (const [n, a] of Object.entries({ ...REPLACED[c], ...REUSED[c] })) eqAddr(p.predecessor[c][n], a, `predecessor ${c} ${n}`);
+    for (const [n, a] of Object.entries(p.predecessor[c])) {
+      assert.match(n, /^[A-Z][A-Z0-9_]*$/, `${n}: a name corridor-env can export as MODEL_${n}`);
+      assert.match(String(a), /^0x[0-9a-fA-F]{40}$/, `predecessor ${c} ${n} is an address`);
+      names.push(n);
+    }
+    assert.deepEqual(Object.keys(p.successor[c]).sort(), Object.keys(REPLACED[c]).sort(), `the successors on ${c} are the replaced contracts`);
+    for (const [n, v] of Object.entries(p.successor[c])) assert.equal(v, null, `successor ${c} ${n} is null`);
+  }
+  assert.equal(new Set(names).size, names.length, 'no name is pinned on both chains (MODEL_<NAME> would collide)');
+});
+
+test('pin: the predecessors are taken from the tracker it is given, not typed in the code', async () => {
+  const apply = await api();
+  const tracker = readTracker();
+  const seal = addr(), wrap = addr();
+  tracker.source.contracts.TestSeal = seal;
+  tracker.destination.contracts.wSGDX_delivery_PolicyWrapper = wrap;
+  const { pin: p } = await apply({ step: 'pin', tracker, pin: null });
+  eqAddr(p.predecessor[SEPOLIA].SEAL_SRC, seal, 'a reused contract follows the tracker');
+  eqAddr(p.predecessor[ARBITRUM].WRAP_SGD, wrap, 'a replaced contract follows the tracker');
+  assert.ok(!lc(JSON.stringify(p)).includes(lc(REUSED[SEPOLIA].SEAL_SRC)), 'the value the tracker no longer holds is not pinned');
+});
+
+test('pin: a tracker missing one of the ten, or holding text where an address belongs, is refused and the entry named', async () => {
+  let tracker = readTracker();
+  delete tracker.destination.contracts.COMPOSER_ARBITRUM_FX;
+  assertRefused(await tryApply({ step: 'pin', tracker, pin: null }), /COMPOSER_ARBITRUM_FX/, 'composer absent');
+  tracker = readTracker();
+  tracker.source.contracts.RETURN_RECEIVER = 'to be read on chain';
+  assertRefused(await tryApply({ step: 'pin', tracker, pin: null }), /RETURN_RECEIVER/, 'receiver not an address');
+});
+
+test('pin twice is refused (apply): a pin that exists is never rewritten', async () => {
+  const r = await tryApply({ step: 'pin', tracker: readTracker(), pin: pinFixture() });
+  assertRefused(r, /exist|already/i, 'second pin');
+});
+
+// ------------------------------------------------------------------------------------------------- the accepted steps
+
+test('the accepted case writes the successor into the pin and the tracker, and a tagged generation entry', async () => {
+  const w = world('src-wrap');
+  const state = stateFor(w);
+  const t0 = Date.now();
+  const r = await attempt(w, { state });
+  const t1 = Date.now();
+  assert.equal(r.error, undefined, `accepted (refused: ${r.error?.message})`);
+  assert.ok(r.unchanged, 'the arguments are copies: apply() returns new objects and leaves them as they were');
+  const { pin: p, tracker: t } = r.result;
+  eqAddr(p.successor[SEPOLIA].WRAP_SRC, w.NEW, 'the successor in the pin');
+  eqAddr(t.source.contracts.wEURX_PolicyWrapper, w.NEW, 'the successor in the tracker contracts');
+
+  const pinExpected = structuredClone(state.pin);
+  pinExpected.successor[SEPOLIA].WRAP_SRC = p.successor[SEPOLIA].WRAP_SRC;
+  assert.deepEqual(p, pinExpected, 'in the pin only that successor moves; a predecessor never changes');
+
+  const n = state.tracker.generations.length;
+  assert.equal(t.generations.length, n + 1, 'one generation entry is pushed');
+  assert.deepEqual(t.generations.slice(0, n), state.tracker.generations, 'the earlier entries are as they were');
+  const g = t.generations[n];
+  assert.equal(g.generation, 'neutral-tag');
+  assert.equal(g.step, 'src-wrap');
+  assert.equal(g.source_commit, w.C);
+  fromTheClock(g.date, t0, t1, 'the entry date');
+  assert.ok(Array.isArray(g.txs) && lc(JSON.stringify(g.txs)).includes(lc(w.H)), 'txs carry the hash confirmed on chain');
+  assert.ok(lc(JSON.stringify(g)).includes(lc(REPLACED[SEPOLIA].WRAP_SRC)), 'the replaced value is kept in the entry');
+
+  const trackerExpected = structuredClone(state.tracker);
+  trackerExpected.source.contracts.wEURX_PolicyWrapper = t.source.contracts.wEURX_PolicyWrapper;
+  trackerExpected.generations = t.generations;
+  assert.deepEqual(t, trackerExpected, 'nothing else in the tracker moves');
+  assertNothingLost(state.tracker, t, 'tracker');
+  assertNothingLost(state.pin, p, 'pin');
+});
+
+test('the vLEI step accepts the PoseVlei line (POSE VleiAttestationPolicy=) and the reprise line (POSE VLEI_POLICY=)', async () => {
+  for (const form of ['VleiAttestationPolicy', 'VLEI_POLICY']) {
+    const w = world('dest-vlei-deploy');
+    const state = stateFor(w);
+    const r = await attempt(w, { state, log: { poseLines: [`POSE ${form}=${w.NEW}`] } });
+    assert.equal(r.error, undefined, `POSE ${form}= accepted (refused: ${r.error?.message})`);
+    const { pin: p, tracker: t } = r.result;
+    eqAddr(p.successor[ARBITRUM].VLEI_POLICY_DST, w.NEW, `${form}: the successor in the pin`);
+    eqAddr(t.destination.contracts.VleiAttestationPolicy, w.NEW, `${form}: the successor in the tracker`);
+    const g = t.generations.at(-1);
+    assert.equal(g.step, 'dest-vlei-deploy');
+    assert.ok(lc(JSON.stringify(g)).includes(lc(REPLACED[ARBITRUM].VLEI_POLICY_DST)), `${form}: the replaced value is kept`);
+    assertNothingLost(state.tracker, t, `${form} tracker`);
+  }
+});
+
+// ------------------------------------------------------------------------------------------------------ the log (rule F)
+
+test('a log from another step is refused', async () => {
+  const w = world('src-wrap');
+  assertRefused(await attempt(w, { log: { step: 'src-adapter' } }), /step/i, 'header of src-adapter');
+});
+
+test('a name printed twice with two addresses is refused', async () => {
+  const w = world('src-wrap');
+  const r = await attempt(w, { log: { poseLines: [`POSE WRAP_SRC=${w.NEW}`, `POSE WRAP_SRC=${addr()}`] } });
+  assertRefused(r, [/WRAP_SRC/, /twice|two|more than once|duplicate/i], 'WRAP_SRC twice');
+});
+
+test('a log that is not mode 600 is refused', async () => {
+  assertRefused(await attempt(world('src-wrap'), { logMode: 0o644 }), /600/, 'log mode 644');
+});
+
+test('a log that is a link is refused, even to a good log in the same folder', async () => {
+  assertRefused(await attempt(world('src-wrap'), { link: true }), /link/i, 'log is a link');
+});
+
+test('a log that lies outside the log directory is refused', async () => {
+  assertRefused(await attempt(world('src-wrap'), { outside: true }), /outside/i, 'log outside PC_STEP_LOG_DIR');
+});
+
+test('a log directory that is not mode 700 is refused', async () => {
+  assertRefused(await attempt(world('src-wrap'), { dirMode: 0o755 }), /700/, 'log directory mode 755');
+});
+
+test('a log that ran from another source than the pin\'s source_commit is refused, the commit named, nothing written', async () => {
+  // The pin is sealed at w.C; the log's header says the scripts ran from another commit (unreviewed source).
+  const w = world('dest-wrap-sgd');
+  const other = commit();
+  const r = await attempt(w, { log: { source: other } });
+  assertRefused(r, /source/i, 'log source differs from source_commit');
+  assert.ok(r.error.message.includes(other.slice(0, 7)), 'the refusal names the commit the log ran from');
+});
+
+test('a log whose header names another chain than the step\'s is refused, nothing written', async () => {
+  const w = world('src-wrap');
+  assertRefused(await attempt(w, { log: { chain: ARBITRUM } }), [/chain/i, new RegExp(String(ARBITRUM))], 'header chain 421614 for a Sepolia step');
+});
+
+test('a simulation log is refused, nothing written: a tracker is written from a broadcast only', async () => {
+  // run-step's first command (the simulation) prints the same POSE line; only its broadcast may move the tracker.
+  const w = world('src-wrap');
+  assertRefused(await attempt(w, { log: { mode: 'sim' } }), /\bsim\b/, 'mode=sim');
+});
+
+test('a log whose step exited non-zero is refused, the exit code named, nothing written', async () => {
+  const w = world('src-wrap');
+  assertRefused(await attempt(w, { log: { exit: 1 } }), [/exit/i, /\b1\b/], 'footer exit=1');
+});
+
+// ---------------------------------------------------------------------------------------- the address, read on chain
+
+test('no code at the address is refused', async () => {
+  const w = world('src-wrap');
+  delete w.chain.code[lc(w.NEW)];
+  assertRefused(await attempt(w), /no code/i, 'no code');
+});
+
+test('an owner() other than the log header signer is refused', async () => {
+  const w = world('src-wrap');
+  w.chain.calls[lc(w.NEW)][sel('owner()')] = addr();
+  assertRefused(await attempt(w), /owner/i, 'owner differs');
+});
+
+test('a wrapper whose identifying getter (underlying()) is not the model one is refused', async () => {
+  const w = world('src-wrap');
+  w.chain.calls[lc(w.NEW)][sel('underlying()')] = addr();
+  assertRefused(await attempt(w), /underlying/i, 'underlying differs');
+});
+
+test('a POSE address the signer did not CREATE at a nonce of the log\'s range is refused, the address named, nothing written', async () => {
+  // Everything else holds at the printed address (code, owner() the signer, underlying() the model's): only its origin is wrong.
+  const cases = [
+    ['a CREATE of the signer at the nonce before the range (the previous step\'s contract)', (w) => getCreateAddress({ from: w.S, nonce: w.N - 1 })],
+    ['a CREATE of another account at the range\'s nonce', (w) => getCreateAddress({ from: addr(), nonce: w.N })],
+  ];
+  for (const [what, printed] of cases) {
+    const w = world('src-wrap');
+    const x = printed(w);
+    w.chain.code[lc(x)] = RUNTIME;
+    w.chain.calls[lc(x)] = { ...w.chain.calls[lc(w.NEW)] };
+    delete w.chain.code[lc(w.NEW)];
+    delete w.chain.calls[lc(w.NEW)];
+    const r = await attempt(w, { log: { poseLines: [`POSE WRAP_SRC=${x}`] } });
+    assertRefused(r, /creat/i, what);
+    assert.ok(lc(r.error.message).includes(lc(x)), `${what}: the refusal names the address`);
+  }
+});
+
+test('the composer and the mirror gate are accepted when operator(), complianceAdmin() and relayer() answer the signer (neither has owner())', async () => {
+  for (const step of ['dest-composer', 'src-mirror-gate']) {
+    const w = world(step);
+    assert.equal(w.chain.calls[lc(w.NEW)][sel('owner()')], undefined, `${step}: the stub has no owner(), as the contract`);
+    const state = stateFor(w);
+    const r = await attempt(w, { state });
+    assert.equal(r.error, undefined, `${step} accepted (refused: ${r.error?.message})`);
+    eqAddr(r.result.pin.successor[w.k.chain][w.k.name], w.NEW, `${step}: the successor in the pin`);
+    eqAddr(r.result.tracker[w.k.side].contracts[w.k.key], w.NEW, `${step}: the successor in the tracker`);
+    const g = r.result.tracker.generations.at(-1);
+    assert.equal(g.step, step);
+    assert.ok(lc(JSON.stringify(g)).includes(lc(w.k.model)), `${step}: the replaced value is kept`);
+    assertNothingLost(state.tracker, r.result.tracker, `${step} tracker`);
+  }
+});
+
+test('a composer whose operator() is not the signer is refused, nothing written', async () => {
+  const w = world('dest-composer');
+  w.chain.calls[lc(w.NEW)][sel('operator()')] = addr();
+  assertRefused(await attempt(w), /operator\(\)/, 'operator differs');
+});
+
+test('a composer whose complianceAdmin() is not the signer is refused, nothing written', async () => {
+  const w = world('dest-composer');
+  w.chain.calls[lc(w.NEW)][sel('complianceAdmin()')] = addr();
+  assertRefused(await attempt(w), /complianceAdmin\(\)/, 'complianceAdmin differs');
+});
+
+test('a mirror gate whose relayer() is not the signer is refused, nothing written', async () => {
+  const w = world('src-mirror-gate');
+  w.chain.calls[lc(w.NEW)][sel('relayer()')] = addr();
+  assertRefused(await attempt(w), /relayer\(\)/, 'relayer differs');
+});
+
+test('a composer whose returnReceiver() is not the RETURN_RECEIVER successor already recorded is refused, nothing written', async () => {
+  // Plan section 5: the receiver a composer binds must come from what the chain answers, never from a POSE line.
+  const w = world('dest-composer');
+  w.chain.calls[lc(w.NEW)][sel('returnReceiver()')] = REPLACED[SEPOLIA].RETURN_RECEIVER;
+  assertRefused(await attempt(w), /returnReceiver\(\)/, 'returnReceiver is the old receiver');
+});
+
+test('an RPC that serves another chain than the step\'s is refused, the chain named, nothing written', async () => {
+  // PC_RPC_11155111 pointing at Arbitrum Sepolia; the endpoint otherwise answers every read as the step expects.
+  const w = world('src-wrap');
+  const r = await attempt(w, { served: { [SEPOLIA]: ARBITRUM } });
+  assertRefused(r, [/chain/i, new RegExp(String(ARBITRUM))], 'Sepolia step, endpoint serving 421614');
+});
+
+// ------------------------------------------------------------------------------- the transactions: leads, confirmed
+
+test('a lead whose transaction on chain is from another address is refused, and the transaction named', async () => {
+  const w = world('src-wrap');
+  const other = addr();
+  w.chain.txs[lc(w.H)].from = lc(other);
+  w.chain.receipts[lc(w.H)].from = lc(other);
+  const r = await attempt(w);
+  assertRefused(r, /from|signer/i, 'tx from another address');
+  assert.ok(lc(r.error.message).includes(lc(w.H).slice(0, 10)), 'the refusal names the transaction');
+});
+
+test('a nonce range with a gap is refused (nonce_after one past the last confirmed transaction)', async () => {
+  const w = world('src-wrap');
+  const r = await attempt(w, { log: { nonceAfter: w.N + 2 } });
+  assertRefused(r, [/nonce/i, new RegExp(String(w.N + 1))], 'gap at N+1');
+});
+
+test('a lead the chain does not know is refused, and named', async () => {
+  const w = world('src-wrap');
+  delete w.chain.txs[lc(w.H)];
+  delete w.chain.receipts[lc(w.H)];
+  const r = await attempt(w);
+  assertRefused(r, null, 'unknown hash');
+  assert.ok(lc(r.error.message).includes(lc(w.H).slice(0, 10)), 'the refusal names the transaction');
+});
+
+test('a lead whose transaction is not mined yet is refused, and named, nothing written', async () => {
+  // A step of two transactions: the CREATE at N is mined, the next one (N + 1) still pending when forge wrote its file.
+  const w = world('src-wrap');
+  const H2 = hash();
+  w.chain.txs[lc(H2)] = { ...txOf({ hash: H2, from: w.S, nonce: w.N + 1, chainId: SEPOLIA, block: 0 }), blockHash: null, blockNumber: null, transactionIndex: null };
+  w.broadcast.transactions.push({ ...structuredClone(w.broadcast.transactions[0]), hash: H2, transactionType: 'CALL', contractAddress: w.NEW,
+    function: 'setPolicyManager(address)', transaction: { ...w.broadcast.transactions[0].transaction, nonce: hex(w.N + 1), to: lc(w.NEW) } });
+  w.broadcast.pending = [H2];
+  const r = await attempt(w, { log: { nonceAfter: w.N + 2 } });
+  assertRefused(r, /mined|pending/i, 'pending transaction');
+  assert.ok(lc(r.error.message).includes(lc(H2).slice(0, 10)), 'the refusal names the pending transaction');
+});
+
+test('forge\'s broadcast file for another chain than the step\'s is refused, nothing written', async () => {
+  const w = world('src-wrap');
+  w.broadcast.chain = ARBITRUM;
+  assertRefused(await attempt(w), [/broadcast/i, new RegExp(String(ARBITRUM))], 'broadcast file of 421614 for a Sepolia step');
+});
+
+// ------------------------------------------------------------------------------------------------------- the step id
+
+test('an unknown step id is refused and named', async () => {
+  const w = world('src-wrap');
+  assertRefused(await attempt(w, { step: 'src-unknown', log: { step: 'src-unknown' } }), /src-unknown/, 'unknown step');
+});
+
+test('a step whose successor is already recorded is refused (one CREATE per step, never a second entry)', async () => {
+  const w = world('src-wrap');
+  const state = stateFor(w);
+  state.pin.successor[SEPOLIA].WRAP_SRC = w.NEW;
+  assertRefused(await attempt(w, { state }), /already/i, 'successor already recorded');
+});
+
+test('a tracker whose current value is not the pinned predecessor is refused, the entry named, nothing written; a change of case is no change', async () => {
+  // The tracker moved behind the pin's back (a PoseDurcie step, a hand edit): the replaced value would be the wrong one.
+  const cases = [
+    ['the wrapper entry already holds another address', (t) => { t.source.contracts.wEURX_PolicyWrapper = addr(); }],
+    ['the wrapper entry absent', (t) => { delete t.source.contracts.wEURX_PolicyWrapper; }],
+  ];
+  for (const [what, edit] of cases) {
+    const w = world('src-wrap');
+    const state = stateFor(w);
+    edit(state.tracker);
+    assertRefused(await attempt(w, { state }), [/wEURX_PolicyWrapper/, /predecessor/i], what);
+  }
+  const w = world('src-wrap');
+  const state = stateFor(w);
+  state.tracker.source.contracts.wEURX_PolicyWrapper = lc(REPLACED[SEPOLIA].WRAP_SRC);
+  const r = await attempt(w, { state });
+  assert.equal(r.error, undefined, `the predecessor in lower case is accepted (refused: ${r.error?.message})`);
+  eqAddr(r.result.tracker.source.contracts.wEURX_PolicyWrapper, w.NEW, 'and the successor recorded');
+});
+
+test('a step before the pin exists is refused', async () => {
+  const w = world('src-wrap');
+  const state = stateFor(w);
+  state.pin = null;
+  assertRefused(await attempt(w, { state }), /pin/i, 'no pin file');
+});
+
+test('a POSE name the step does not expect is never written (refused or ignored)', async () => {
+  const w = world('src-wrap');
+  const stray = addr();
+  const r = await attempt(w, { log: { poseLines: [`POSE WRAP_SRC=${w.NEW}`, `POSE SRC_ADAPTER_FX=${stray}`] } });
+  if (r.error) { assertRefused(r, null, 'stray name'); return; }
+  assert.ok(!lc(JSON.stringify(r.result)).includes(lc(stray)), 'the stray address appears nowhere');
+  assert.equal(r.result.pin.successor[SEPOLIA].SRC_ADAPTER_FX, null);
+  eqAddr(r.result.tracker.source.contracts.SRC_ADAPTER_FX, REPLACED[SEPOLIA].SRC_ADAPTER_FX);
+});
+
+// ---------------------------------------------------------------------- the command line, in a copy of this tree
+
+const GIT = ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', '-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid'];
+function git(cwd, ...args) {
+  const r = spawnSync('git', [...GIT, ...args], { cwd, encoding: 'utf8' });
+  assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
+  return r.stdout.trim();
+}
+function chmodDirs(d) {
+  chmodSync(d, 0o755);
+  for (const e of readdirSync(d)) {
+    const p = join(d, e);
+    const s = lstatSync(p);
+    if (s.isDirectory()) chmodDirs(p); else if (s.isFile()) chmodSync(p, 0o644);
+  }
+}
+/** A git copy of the parts of this tree the scripts read (scripts are copied, never linked: a linked script resolves to
+ *  this worktree and would write here), origin set to the public repository, folders 755 whatever the umask. */
+function treeCopy({ pin = false } = {}) {
+  const d = mkdtempSync(join(tmpdir(), 'r2b1-tree-'));
+  const only = (src) => lstatSync(src).isDirectory() || /\.(mjs|json)$/.test(src);
+  cpSync(join(RACINE, 'examples', 'corridor-fx'), join(d, 'examples', 'corridor-fx'), { recursive: true, filter: only });
+  cpSync(join(RACINE, 'scripts'), join(d, 'scripts'), { recursive: true, filter: only });
+  cpSync(join(RACINE, 'deployments'), join(d, 'deployments'), { recursive: true, filter: only });
+  mkdirSync(join(d, 'test-layerzero', 'deployments-leg'), { recursive: true });
+  copyFileSync(TRACKER_FIXTURE, join(d, TRACKER_REL)); // the frozen tracker, never the live one
+  copyFileSync(join(RACINE, 'package.json'), join(d, 'package.json'));
+  writeFileSync(join(d, '.gitignore'), 'node_modules\n');
+  if (pin) writeFileSync(join(d, PIN_REL), JSON.stringify(pin, null, 2) + '\n');
+  chmodDirs(d);
+  symlinkSync(join(RACINE, 'node_modules'), join(d, 'node_modules'));
+  git(d, 'init', '-q', '-b', 'main');
+  git(d, 'remote', 'add', 'origin', 'https://github.com/Aiko-Academy/programmable-compliance.git');
+  git(d, 'add', '.gitignore', 'package.json', 'examples', 'scripts', 'deployments', 'test-layerzero');
+  git(d, 'commit', '-q', '-m', 'fixture');
+  return d;
+}
+function childEnv(extra = {}) {
+  const env = { ...process.env };
+  for (const k of Object.keys(env)) if (/^PC_RPC_|^PC_STEP_LOG_DIR$/.test(k)) delete env[k];
+  return { ...env, ...extra };
+}
+const cli = (tree, args, env) => spawnSync(process.execPath, [join(tree, 'examples', 'corridor-fx', 'update-tracker-set.mjs'), ...args],
+  { cwd: tree, encoding: 'utf8', env: childEnv(env) });
+const REFUSED = /^update-tracker-set: refused: \S/m;
+
+test('command line: pin without --execute writes nothing; with --execute it writes the pin and leaves the tracker', () => {
+  const tree = treeCopy();
+  try {
+    const pinPath = join(tree, PIN_REL), trackerBytes = readFileSync(join(tree, TRACKER_REL));
+    const dry = cli(tree, ['pin']);
+    assert.equal(dry.status, 0, `pin (dry): ${dry.stderr}`);
+    assert.ok(!existsSync(pinPath), 'without --execute, no pin file');
+    const wet = cli(tree, ['pin', '--execute']);
+    assert.equal(wet.status, 0, `pin --execute: ${wet.stderr}`);
+    const p = JSON.parse(readFileSync(pinPath, 'utf8'));
+    assert.equal(p.generation, 'neutral-tag');
+    assert.equal(p.source_commit, null);
+    eqAddr(p.predecessor[ARBITRUM].COMPOSER_ARBITRUM_FX, REPLACED[ARBITRUM].COMPOSER_ARBITRUM_FX);
+    assert.deepEqual(readFileSync(join(tree, TRACKER_REL)), trackerBytes, 'pin leaves the tracker as it was');
+  } finally { rmSync(tree, { recursive: true, force: true }); }
+});
+
+test('command line: pin twice is refused, exit 2, one refusal line, the pin file as it was', () => {
+  const tree = treeCopy();
+  try {
+    const first = cli(tree, ['pin', '--execute']);
+    assert.equal(first.status, 0, `first pin: ${first.stderr}`);
+    const bytes = readFileSync(join(tree, PIN_REL));
+    const second = cli(tree, ['pin', '--execute']);
+    assert.equal(second.status, 2, `second pin exits 2: ${second.stderr}`);
+    assert.match(second.stderr, REFUSED);
+    assert.deepEqual(readFileSync(join(tree, PIN_REL)), bytes, 'nothing written');
+  } finally { rmSync(tree, { recursive: true, force: true }); }
+});
+
+test('command line: an option outside the usage is refused and nothing is written', () => {
+  const tree = treeCopy();
+  try {
+    const r = cli(tree, ['pin', '--exectue']);
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, REFUSED);
+    assert.ok(r.stderr.includes('--exectue'), 'the refusal names the option');
+    assert.ok(!existsSync(join(tree, PIN_REL)));
+  } finally { rmSync(tree, { recursive: true, force: true }); }
+});
+
+test('command line: seal-source --execute records HEAD as source_commit once; a second seal is refused', () => {
+  const tree = treeCopy({ pin: pinFixture() });
+  try {
+    const head = git(tree, 'rev-parse', 'HEAD');
+    const r = cli(tree, ['seal-source', '--execute']);
+    assert.equal(r.status, 0, `seal-source: ${r.stderr}`);
+    const p = JSON.parse(readFileSync(join(tree, PIN_REL), 'utf8'));
+    assert.equal(p.source_commit, head, 'source_commit is the HEAD of the tree');
+    const expected = pinFixture();
+    expected.source_commit = head;
+    assert.deepEqual(p, expected, 'only source_commit moves');
+    const bytes = readFileSync(join(tree, PIN_REL));
+    const again = cli(tree, ['seal-source', '--execute']);
+    assert.equal(again.status, 2, `second seal exits 2: ${again.stderr}`);
+    assert.match(again.stderr, REFUSED);
+    assert.deepEqual(readFileSync(join(tree, PIN_REL)), bytes, 'nothing written');
+  } finally { rmSync(tree, { recursive: true, force: true }); }
+});
+
+test('command line: seal-source without a pin file is refused and creates none', () => {
+  const tree = treeCopy();
+  try {
+    const r = cli(tree, ['seal-source', '--execute']);
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, REFUSED);
+    assert.ok(!existsSync(join(tree, PIN_REL)));
+  } finally { rmSync(tree, { recursive: true, force: true }); }
+});
+
+test('command line: a step log is refused when PC_STEP_LOG_DIR is unset, and nothing is written', async () => {
+  const pin = pinFixture();
+  pin.source_commit = commit();
+  const tree = treeCopy({ pin });
+  const logDir = privateDir();
+  const w = world('src-wrap');
+  const s1 = await rpcStub(SEPOLIA, w.chain), s2 = await rpcStub(ARBITRUM, {});
+  try {
+    const log = writeLog(logDir, logName('src-wrap', SEPOLIA), logText(w));
+    const before = { t: readFileSync(join(tree, TRACKER_REL)), p: readFileSync(join(tree, PIN_REL)) };
+    const r = cli(tree, ['src-wrap', log, '--execute'], { [`PC_RPC_${SEPOLIA}`]: s1.url, [`PC_RPC_${ARBITRUM}`]: s2.url });
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, REFUSED);
+    assert.match(r.stderr, /PC_STEP_LOG_DIR/);
+    assert.deepEqual(readFileSync(join(tree, TRACKER_REL)), before.t, 'tracker unchanged');
+    assert.deepEqual(readFileSync(join(tree, PIN_REL)), before.p, 'pin unchanged');
+  } finally {
+    await Promise.all([s1, s2].map(stop));
+    rmSync(logDir, { recursive: true, force: true });
+    rmSync(tree, { recursive: true, force: true });
+  }
+});
+
+// --broadcast <file> (lead's ruling 1): dest-wrap-sgd and dest-wrap-eur both write
+// broadcast/RepriseDest.s.sol/421614/wrapper-latest.json, so once dest-wrap-eur has run, dest-wrap-sgd's leads are only
+// in forge's timestamped copy wrapper-<timestamp>.json. The option names that file; its leads are confirmed on chain
+// like the default file's.
+
+/** The command line, run without blocking this process, so that the stub chain the child reads keeps answering. */
+function cliRun(tree, args, env) {
+  return new Promise((ok) => {
+    const child = spawn(process.execPath, [join(tree, 'examples', 'corridor-fx', 'update-tracker-set.mjs'), ...args],
+      { cwd: tree, env: childEnv(env), stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '', stderr = '';
+    child.stdout.on('data', (d) => { stdout += d; });
+    child.stderr.on('data', (d) => { stderr += d; });
+    child.on('close', (status) => ok({ status, stdout, stderr }));
+  });
+}
+
+/** The next step's broadcast (dest-wrap-eur, the signer's CREATE at N + 1), added to the chain; returns forge's file of it. */
+function nextWrapper(w) {
+  const N2 = w.N + 1, H2 = hash(), NEW2 = getCreateAddress({ from: w.S, nonce: N2 });
+  w.chain.nonce = N2 + 1;
+  w.chain.block = w.block + 4;
+  w.chain.code[lc(NEW2)] = RUNTIME;
+  w.chain.calls[lc(NEW2)] = { [sel('owner()')]: w.S, [sel('underlying()')]: REUSED[ARBITRUM].EURX_ARBITRUM };
+  w.chain.txs[lc(H2)] = txOf({ hash: H2, from: w.S, nonce: N2, chainId: ARBITRUM, block: w.block + 3 });
+  w.chain.receipts[lc(H2)] = receiptOf({ hash: H2, from: w.S, contractAddress: NEW2, block: w.block + 3 });
+  const file = structuredClone(w.broadcast);
+  file.transactions[0].hash = H2;
+  file.transactions[0].contractAddress = NEW2;
+  file.transactions[0].transaction.nonce = hex(N2);
+  file.receipts = [receiptOf({ hash: H2, from: w.S, contractAddress: NEW2, block: w.block + 3 })];
+  file.timestamp = w.broadcast.timestamp + 600;
+  return { H2, NEW2, file };
+}
+
+/** A tree sealed for dest-wrap-sgd, its log written, forge's two files in place, the stub chain up. */
+async function wrapperSgdRun() {
+  const w = world('dest-wrap-sgd');
+  const next = nextWrapper(w);
+  const { pin } = stateFor(w);
+  const tree = treeCopy({ pin });
+  const logDir = privateDir();
+  const s1 = await rpcStub(SEPOLIA, {}), s2 = await rpcStub(ARBITRUM, w.chain);
+  const folder = join(tree, 'broadcast', 'RepriseDest.s.sol', String(ARBITRUM));
+  mkdirSync(folder, { recursive: true });
+  const own = join(folder, `wrapper-${w.broadcast.timestamp}.json`);
+  const nextOwn = join(folder, `wrapper-${next.file.timestamp}.json`);
+  writeFileSync(own, JSON.stringify(w.broadcast, null, 2) + '\n');
+  writeFileSync(nextOwn, JSON.stringify(next.file, null, 2) + '\n');
+  writeFileSync(join(folder, 'wrapper-latest.json'), JSON.stringify(next.file, null, 2) + '\n');
+  const log = writeLog(logDir, logName(w.step, ARBITRUM), logText(w));
+  const env = { PC_STEP_LOG_DIR: logDir, [`PC_RPC_${SEPOLIA}`]: s1.url, [`PC_RPC_${ARBITRUM}`]: s2.url };
+  const bytes = () => ({ t: readFileSync(join(tree, TRACKER_REL)), p: readFileSync(join(tree, PIN_REL)) });
+  const done = async () => {
+    await Promise.all([s1, s2].map(stop));
+    rmSync(logDir, { recursive: true, force: true });
+    rmSync(tree, { recursive: true, force: true });
+  };
+  return { w, next, tree, log, env, own, nextOwn, bytes, done };
+}
+
+test('command line --broadcast <file>: the named file\'s leads are recorded; without it the default file, holding the next step\'s leads, is refused and nothing is written', async () => {
+  const x = await wrapperSgdRun();
+  try {
+    const before = x.bytes();
+    const plain = await cliRun(x.tree, [x.w.step, x.log, '--execute'], x.env);
+    assert.equal(plain.status, 2, `without --broadcast, exit 2 (stdout: ${plain.stdout.slice(0, 200)}; stderr: ${plain.stderr})`);
+    assert.match(plain.stderr, REFUSED);
+    assert.match(plain.stderr, /nonce/i, 'the refusal says the default file\'s lead lies outside the log\'s nonce range');
+    assert.deepEqual(x.bytes(), before, 'refused: tracker and pin as they were');
+
+    const named = await cliRun(x.tree, [x.w.step, x.log, '--broadcast', x.own, '--execute'], x.env);
+    assert.equal(named.status, 0, `with --broadcast <file>, exit 0 (stderr: ${named.stderr})`);
+    const t = JSON.parse(readFileSync(join(x.tree, TRACKER_REL), 'utf8'));
+    const p = JSON.parse(readFileSync(join(x.tree, PIN_REL), 'utf8'));
+    eqAddr(p.successor[ARBITRUM].WRAP_SGD, x.w.NEW, 'the successor in the pin');
+    eqAddr(t.destination.contracts.wSGDX_delivery_PolicyWrapper, x.w.NEW, 'the successor in the tracker');
+    const g = t.generations.at(-1);
+    assert.equal(g.step, 'dest-wrap-sgd');
+    const txs = lc(JSON.stringify(g.txs));
+    assert.ok(txs.includes(lc(x.w.H)), 'the named file\'s lead, confirmed on chain, is recorded');
+    assert.ok(!txs.includes(lc(x.next.H2)), 'the default file\'s lead is not');
+    assertNothingLost(JSON.parse(before.t.toString('utf8')), t, 'tracker');
+    assertNothingLost(JSON.parse(before.p.toString('utf8')), p, 'pin');
+  } finally { await x.done(); }
+});
+
+test('command line --broadcast <file>: a named file holding another step\'s leads is confirmed on chain and refused, nothing written', async () => {
+  const x = await wrapperSgdRun();
+  try {
+    const before = x.bytes();
+    const r = await cliRun(x.tree, [x.w.step, x.log, '--broadcast', x.nextOwn, '--execute'], x.env);
+    assert.equal(r.status, 2, `exit 2 (stdout: ${r.stdout.slice(0, 200)}; stderr: ${r.stderr})`);
+    assert.match(r.stderr, REFUSED);
+    assert.match(r.stderr, /nonce/i, 'the refusal names the nonce range');
+    assert.deepEqual(x.bytes(), before, 'tracker and pin as they were');
+  } finally { await x.done(); }
+});
+
+test('command line --broadcast: without its file, naming a file that is absent, or on pin, is refused and nothing is written', async () => {
+  const x = await wrapperSgdRun();
+  try {
+    const before = x.bytes();
+    const cases = [
+      ['no file after the option', [x.w.step, x.log, '--execute', '--broadcast']],
+      ['a file that is absent', [x.w.step, x.log, '--broadcast', join(dirname(x.own), 'wrapper-0.json'), '--execute']],
+      ['the option on pin', ['pin', '--broadcast', x.own, '--execute']],
+    ];
+    for (const [what, args] of cases) {
+      const r = await cliRun(x.tree, args, x.env);
+      assert.equal(r.status, 2, `${what}: exit 2 (stderr: ${r.stderr})`);
+      assert.match(r.stderr, REFUSED, what);
+      assert.match(r.stderr, /broadcast/i, `${what}: the refusal is about the option or its file`);
+      assert.deepEqual(x.bytes(), before, `${what}: tracker and pin as they were`);
+    }
+  } finally { await x.done(); }
+});
+
+// ---------------------------------------------------------------------------------------------- corridor-env --reprise
+
+const envCli = (tree, args) => spawnSync(process.execPath, [join(tree, 'examples', 'corridor-fx', 'corridor-env.mjs'), ...args],
+  { cwd: tree, encoding: 'utf8', env: childEnv() });
+const exportsOf = (out) => out.split('\n').filter((l) => l.startsWith('export ')).map((l) => {
+  const [k, ...v] = l.slice('export '.length).split('=');
+  return [k, v.join('=')];
+});
+
+test('corridor-env --reprise refuses when the pin file is absent, and exports nothing', () => {
+  const tree = treeCopy();
+  try {
+    const r = envCli(tree, ['--reprise']);
+    assert.equal(r.status, 2, `exit 2 (stdout: ${r.stdout.slice(0, 120)})`);
+    assert.deepEqual(exportsOf(r.stdout), [], 'no export line');
+    assert.match(r.stderr, /reprise-neutral-tag\.json/, 'the refusal names the pin file');
+  } finally { rmSync(tree, { recursive: true, force: true }); }
+});
+
+test('corridor-env --reprise exports MODEL_<NAME> for every predecessor and NEW_<NAME> for each recorded successor', () => {
+  const pin = pinFixture();
+  const fresh = addr();
+  pin.successor[SEPOLIA].WRAP_SRC = fresh;
+  const tree = treeCopy({ pin });
+  try {
+    const r = envCli(tree, ['--reprise']);
+    assert.equal(r.status, 0, r.stderr);
+    const ex = exportsOf(r.stdout);
+    const names = ex.map(([k]) => k);
+    assert.equal(new Set(names).size, names.length, 'each variable is exported once');
+    const got = Object.fromEntries(ex);
+    for (const c of [SEPOLIA, ARBITRUM]) {
+      for (const [n, a] of Object.entries(pin.predecessor[c])) eqAddr(got[`MODEL_${n}`], a, `MODEL_${n}`);
+      for (const n of Object.keys(pin.successor[c])) {
+        if (n === 'WRAP_SRC' && c === SEPOLIA) continue;
+        assert.ok(!/^0x[0-9a-fA-F]{40}$/.test(got[`NEW_${n}`] || ''), `NEW_${n}: no address while the successor is null`);
+      }
+    }
+    eqAddr(got.NEW_WRAP_SRC, fresh, 'NEW_WRAP_SRC is the recorded successor');
+    const plain = envCli(tree, []);
+    assert.equal(plain.status, 0, plain.stderr);
+    const p = Object.fromEntries(exportsOf(plain.stdout));
+    assert.ok(!Object.keys(p).some((k) => /^(MODEL|NEW)_/.test(k)), 'without --reprise, no MODEL_ or NEW_ variable');
+    eqAddr(p.WRAP_SRC, REPLACED[SEPOLIA].WRAP_SRC, 'without --reprise, the tracker exports are as before');
+  } finally { rmSync(tree, { recursive: true, force: true }); }
+});
+
+test('corridor-env --reprise refuses a name pinned on both chains, and exports nothing', () => {
+  const pin = pinFixture();
+  pin.predecessor[ARBITRUM].MANAGER_SRC = pin.predecessor[ARBITRUM].MANAGER_DST;
+  delete pin.predecessor[ARBITRUM].MANAGER_DST;
+  const tree = treeCopy({ pin });
+  try {
+    const r = envCli(tree, ['--reprise']);
+    assert.equal(r.status, 2, `exit 2 (stdout: ${r.stdout.slice(0, 120)})`);
+    assert.deepEqual(exportsOf(r.stdout), [], 'no export line');
+    assert.match(r.stderr, /MANAGER_SRC/, 'the refusal names the name');
+  } finally { rmSync(tree, { recursive: true, force: true }); }
+});
+
+test('corridor-env --reprise refuses a pinned value that is not an address, names the variable, and exports nothing', () => {
+  // What it prints is eval'd by a shell: a value that is not an address must never reach an export line.
+  const cases = [
+    ['a predecessor written as text', (p) => { p.predecessor[SEPOLIA].SEAL_SRC = 'to be read on chain'; }, 'MODEL_SEAL_SRC'],
+    ['a successor one hex digit short', (p) => { p.successor[ARBITRUM].WRAP_SGD = addr().slice(0, 41); }, 'NEW_WRAP_SGD'],
+  ];
+  for (const [what, edit, variable] of cases) {
+    const pin = pinFixture();
+    edit(pin);
+    const tree = treeCopy({ pin });
+    try {
+      const r = envCli(tree, ['--reprise']);
+      assert.equal(r.status, 2, `${what}: exit 2 (stdout: ${r.stdout.slice(0, 120)})`);
+      assert.deepEqual(exportsOf(r.stdout), [], `${what}: no export line`);
+      assert.match(r.stderr, new RegExp(`\\b${variable}\\b`), `${what}: the refusal names ${variable}`);
+    } finally { rmSync(tree, { recursive: true, force: true }); }
+  }
+});
