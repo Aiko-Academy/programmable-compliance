@@ -11,7 +11,7 @@ Attestation and writes the evidencing records.
 
 | step | command | what exists afterwards |
 |---|---|---|
-| the base | `node scripts/with-key.mjs --env-file <key file> --key <NAME> -- forge script scripts/Deploy.s.sol --rpc-url $RPC --broadcast` | the registries, the verifiers, the Policy Manager, the extractor, the four policies; `deployments/<chainId>.json` |
+| the base | `node scripts/with-key.mjs --key-file <key file> --key <NAME> -- forge script scripts/Deploy.s.sol --rpc-url $RPC --broadcast` | the registries, the verifiers, the Policy Manager, the extractor, the four policies; `deployments/<chainId>.json` |
 | a wrapper | `UNDERLYING=0x… WRAPPER_NAME=… WRAPPER_SYMBOL=… REQUIRED_CHECKS=a,b,c forge script scripts/DeployWrapper.s.sol …` | a Policy Wrapper on your ERC-20, attached to the manager, with the pipeline set on `transfer` and `transferFrom`; `deployments/<chainId>-<symbol>.json` |
 | a party | `forge script scripts/Admit.s.sol --sig "admitParty(address,string,bytes32,bytes32,uint40)" <address> <LEI> <schema SAID> <credential SAID> <expiry> …` | an identity (CCID derived from the LEI) linked to the address, a KYB credential valid until the expiry |
 | your engine | `forge script scripts/Admit.s.sol --sig "registerSigner(bytes32,bytes32,bytes32)" <orgId> <qx> <qy> …` | the P-256 key of your Compliance Rules Engine, active in the ComplianceKeyRegistry |

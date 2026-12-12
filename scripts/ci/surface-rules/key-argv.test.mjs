@@ -23,7 +23,7 @@ test('a private key or a mnemonic on a command line is refused in any tracked te
 test('prose about keys, and the helper that keeps them off the command line, pass', () => {
   for (const [line, rel] of [
     ['Keys are read by name, never printed, never on a command line.', 'README.md'],
-    ['node scripts/with-key.mjs --env-file ~/keys --key DEPLOYER_PRIVATE_KEY -- bash scripts/deploy.sh', 'RUNBOOK.md'],
+    ['node scripts/with-key.mjs --key-file ~/keys --key DEPLOYER_PRIVATE_KEY -- bash scripts/deploy.sh', 'RUNBOOK.md'],
     ['const k = process.env.DEPLOYER_PRIVATE_KEY;', 'examples/corridor-fx/reset.mjs'],
   ]) assert.ok(!refused(line, rel), line);
 });

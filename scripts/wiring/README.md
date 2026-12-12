@@ -42,7 +42,7 @@ from this surface alone: it is shown so that the wiring can be read and reused.
 ```
 forge script WireLZ.s.sol:WireLZ --sig 'check()' --rpc-url <rpc>
 forge script WireLZ.s.sol:WireLZ --sig 'run()' --rpc-url <rpc> --sender <owner>                     # simulation
-node ../with-key.mjs --env-file <key file> --key <NAME> -- \
+node ../with-key.mjs --key-file <key file> --key <NAME> -- \
   forge script WireLZ.s.sol:WireLZ --sig 'run()' --rpc-url <rpc> --broadcast                    # sets
 ```
 

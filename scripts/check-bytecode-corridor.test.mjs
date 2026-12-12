@@ -6,7 +6,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, chmodSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, chmodSync, existsSync, copyFileSync, symlinkSync, realpathSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -249,4 +250,114 @@ test('an RPC value without a scheme is never printed either', async () => {
     assert.equal(r.status, 2);
     assert.ok(!(r.out + r.err).includes(SECRET), 'a scheme-less RPC value was printed');
   } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+// R2b-3 round 2 (F1, F1b): forge loads <root>/.env (its FOUNDRY_ and DAPP_ values reach the configuration, measured on
+// forge 1.8.5) and merges $HOME/.foundry/foundry.toml into every project's configuration: the build refuses both before
+// forge runs, and drops the caller's DAPP_ variables as it drops the FOUNDRY_ ones. The script runs from a copy in a
+// tree of its own (its root is its parent folder), with a pinned dependency of its own so that
+// fetch-corridor-deps --check passes offline, and a stand-in forge first on PATH that records its FOUNDRY_ and DAPP_
+// variables and builds nothing.
+const sha256 = (s) => createHash('sha256').update(s).digest('hex');
+function ownTree() {
+  const d = realpathSync.native(mkdtempSync(join(tmpdir(), 'corridor-tree-')));
+  chmodSync(d, 0o700);
+  mkdirSync(join(d, 'scripts'));
+  for (const f of ['check-bytecode-corridor.mjs', 'fetch-corridor-deps.mjs']) copyFileSync(join(RACINE, 'scripts', f), join(d, 'scripts', f));
+  // the digest follows the formula scripts/corridor-deps.json states: sha256 of the sorted lines "F <path> <sha256>"
+  const content = 'a pinned dependency of the fixture\n';
+  const tree = sha256(`F README.txt ${sha256(content)}`);
+  const pinSha = sha256('fixture tarball');
+  mkdirSync(join(d, 'lib', 'fixture-dep'), { recursive: true });
+  writeFileSync(join(d, 'lib', 'fixture-dep', 'README.txt'), content);
+  writeFileSync(join(d, 'lib', 'fixture-dep', '.pin.json'), JSON.stringify({ name: 'fixture-dep', sha256: pinSha, tree }));
+  writeFileSync(join(d, 'scripts', 'corridor-deps.json'), JSON.stringify({
+    dependencies: [{ name: 'fixture-dep', kind: 'npm', url: 'https://registry.example.invalid/fixture-dep.tgz', sha256: pinSha, tree, dest: 'lib/fixture-dep' }],
+  }));
+  const home = join(d, 'home');
+  mkdirSync(home);
+  const bin = join(d, 'bin');
+  mkdirSync(bin);
+  const log = join(d, 'forge-env.log');
+  writeFileSync(join(bin, 'forge'), `#!/bin/sh\nenv | grep -E '^(FOUNDRY_|DAPP_)' | sort >> "${log}"\necho --- >> "${log}"\nexit 0\n`);
+  chmodSync(join(bin, 'forge'), 0o755);
+  const ref = join(d, 'ref.json');
+  writeFileSync(ref, JSON.stringify({ entries: [{ kind: 'reused', chain: 11155111, name: 'a', address: ADDR(1), artifact: 'A.sol:A' }] }));
+  return {
+    d, home, log,
+    run: (env = {}) => {
+      rmSync(log, { force: true });
+      return spawnSync(process.execPath, [join(d, 'scripts', 'check-bytecode-corridor.mjs'), '--reference', ref, '--out', join(d, 'out')], {
+        cwd: d, encoding: 'utf8',
+        env: { PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`, HOME: home, ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}), ...env },
+      });
+    },
+    forgeRan: () => existsSync(log),
+    cleanup: () => rmSync(d, { recursive: true, force: true }),
+  };
+}
+
+test('the build refuses a .env in its tree, whatever its type, before forge runs (F1)', () => {
+  const t = ownTree();
+  try {
+    const control = t.run();
+    assert.ok(t.forgeRan(), `fixture: without a .env the stand-in forge did not run, so the cases prove nothing: ${control.stdout}${control.stderr}`);
+    const dotEnv = join(t.d, '.env');
+    const target = join(t.d, 'elsewhere.env');
+    writeFileSync(target, 'FOUNDRY_OPTIMIZER_RUNS=7\n');
+    const kinds = [
+      ['a regular .env', () => writeFileSync(dotEnv, 'DAPP_OPTIMIZER_RUNS=9\n')],
+      ['a .env that is a link to a file', () => symlinkSync(target, dotEnv)],
+      ['a .env that is a dangling link', () => symlinkSync(join(t.d, 'no-such-file'), dotEnv)],
+      ['a .env that is a folder', () => mkdirSync(dotEnv)],
+    ];
+    for (const [label, make] of kinds) {
+      make();
+      const r = t.run();
+      assert.ok(!t.forgeRan(), `${label}: forge ran with a .env in its tree`);
+      assert.equal(r.status, 2, `${label}: exit ${r.status}\n${r.stdout}${r.stderr}`);
+      assert.match(r.stderr, /\.env/, `${label}: the refusal does not name .env: ${r.stderr}`);
+      rmSync(dotEnv, { recursive: true, force: true });
+    }
+  } finally { t.cleanup(); }
+});
+
+test('the build refuses a global foundry.toml in HOME, whatever its type, before forge runs (F1b)', () => {
+  const t = ownTree();
+  try {
+    mkdirSync(join(t.home, '.foundry'));
+    const control = t.run();
+    assert.ok(t.forgeRan(), `fixture: without a global foundry.toml the stand-in forge did not run, so the cases prove nothing: ${control.stdout}${control.stderr}`);
+    const toml = join(t.home, '.foundry', 'foundry.toml');
+    const target = join(t.d, 'global.toml');
+    writeFileSync(target, '[profile.lz]\noptimizer_runs = 7\n');
+    const kinds = [
+      ['a regular foundry.toml', () => writeFileSync(toml, '[profile.lz]\noptimizer_runs = 7\n')],
+      ['a foundry.toml that is a link to a file', () => symlinkSync(target, toml)],
+      ['a foundry.toml that is a dangling link', () => symlinkSync(join(t.d, 'no-such.toml'), toml)],
+      ['a foundry.toml that is a folder', () => mkdirSync(toml)],
+    ];
+    for (const [label, make] of kinds) {
+      make();
+      const r = t.run();
+      assert.ok(!t.forgeRan(), `HOME holds ${label}: forge ran`);
+      assert.equal(r.status, 2, `HOME holds ${label}: exit ${r.status}\n${r.stdout}${r.stderr}`);
+      assert.match(r.stderr, /foundry\.toml/, `HOME holds ${label}: the refusal does not name foundry.toml: ${r.stderr}`);
+      rmSync(toml, { recursive: true, force: true });
+    }
+  } finally { t.cleanup(); }
+});
+
+test("the build drops the caller's DAPP_ settings as it drops the FOUNDRY_ ones, and names them (F1)", () => {
+  const t = ownTree();
+  try {
+    const r = t.run({ DAPP_OPTIMIZER_RUNS: '9', DAPP_REMAPPINGS: 'x/=y/', FOUNDRY_OPTIMIZER_RUNS: '1' });
+    assert.ok(t.forgeRan(), `fixture: the stand-in forge did not run: ${r.stdout}${r.stderr}`);
+    const seen = readFileSync(t.log, 'utf8');
+    assert.match(seen, /FOUNDRY_PROFILE=lz/);
+    assert.ok(!/^DAPP_/m.test(seen), `a DAPP_ setting of the caller reached the build: ${seen}`);
+    assert.ok(!/FOUNDRY_OPTIMIZER_RUNS=1\b/.test(seen), 'the caller optimizer setting reached the build');
+    assert.match(r.stdout + r.stderr, /DAPP_OPTIMIZER_RUNS/, 'DAPP_OPTIMIZER_RUNS was dropped without being named');
+    assert.match(r.stdout + r.stderr, /DAPP_REMAPPINGS/, 'DAPP_REMAPPINGS was dropped without being named');
+  } finally { t.cleanup(); }
 });

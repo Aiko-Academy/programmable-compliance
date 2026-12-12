@@ -15,10 +15,11 @@
 //   node scripts/check-bytecode-corridor.mjs [--reference <file>] [--out <dir>] [--no-build]
 //   RPCs: PC_RPC_11155111 and PC_RPC_421614, else a public endpoint. Exit 0 all as expected, 1 a difference, 2 an
 //   error in the reference, the build or an RPC.
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, lstatSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { homedir } from 'node:os';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_RPC = {
@@ -44,18 +45,34 @@ function parseArgs(argv) {
 // The artifacts of one optimizer setting live in their own folder: the profile's, or <out>-runs<n>.
 const outFor = (out, runs) => (runs === undefined ? out : `${out}-runs${runs}`);
 
-// The build reads only the repository's foundry.toml: a FOUNDRY_ variable of the caller (a remapping, an optimizer
-// setting left in the shell) would change what "the source" means without a word, so every one is dropped and named.
+// The build reads only the repository's foundry.toml: a FOUNDRY_ or DAPP_ variable of the caller (a remapping, an
+// optimizer setting left in the shell; forge reads both prefixes) would change what "the source" means without a word,
+// so every one is dropped and named.
 function buildEnv() {
   const env = {}, ignored = [];
   for (const [k, v] of Object.entries(process.env)) {
-    if (k.startsWith('FOUNDRY_')) { if (!(k === 'FOUNDRY_PROFILE' && v === 'lz')) ignored.push(k); } else env[k] = v;
+    if (k.startsWith('FOUNDRY_') || k.startsWith('DAPP_')) { if (!(k === 'FOUNDRY_PROFILE' && v === 'lz')) ignored.push(k); } else env[k] = v;
   }
-  if (ignored.length) console.log(`ignored from the environment (the build takes its settings from the repository's foundry.toml, not from FOUNDRY_ variables): ${ignored.sort().join(', ')}`);
+  if (ignored.length) console.log(`ignored from the environment (the build takes its settings from the repository's foundry.toml, not from FOUNDRY_ or DAPP_ variables): ${ignored.sort().join(', ')}`);
   return { ...env, FOUNDRY_PROFILE: 'lz', PATH: `${process.env.HOME}/.foundry/bin:${process.env.PATH}` };
 }
 
+// Two files forge reads besides the repository's foundry.toml, refused before it runs, whatever their type (lstat: a
+// link, even dangling, or a folder too): <root>/.env, whose FOUNDRY_ and DAPP_ values reach the configuration (measured
+// on forge 1.8.5), and $HOME/.foundry/foundry.toml, which forge merges into every project's configuration.
+function refuseForeignSettings() {
+  const present = (p) => { try { lstatSync(p); return true; } catch (e) { return e.code !== 'ENOENT' && e.code !== 'ENOTDIR'; } };
+  if (present(join(ROOT, '.env'))) {
+    throw new Refusal('the build refuses: a .env lies at the top of the repository, and forge would load its FOUNDRY_ and DAPP_ values; move it out of the tree');
+  }
+  const global = join(homedir(), '.foundry', 'foundry.toml');
+  if (present(global)) {
+    throw new Refusal(`the build refuses: ${global} exists, and forge merges it into every project's configuration; move it away`);
+  }
+}
+
 function build(out, runsSet) {
+  refuseForeignSettings();
   const env = buildEnv();
   try {
     execFileSync('node', [join(ROOT, 'scripts', 'fetch-corridor-deps.mjs'), '--check'], { cwd: ROOT, stdio: 'inherit' });
