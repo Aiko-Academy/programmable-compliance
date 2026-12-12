@@ -777,6 +777,84 @@ contract CopySanctionsWrapperTest is ForkBase {
         _acceptedControl(k);
     }
 
+    // ── R2b-5d: the policy's policyManager() through the tolerant reader; a short answer; singles without 0x ──────
+
+    /// Review M3: the sanctions policy's policyManager() was read by a typed call (measured 2026-12-12: a revert with
+    /// no data, a word wider than an address and a 20-byte answer each made run() revert with no reason). It is read
+    /// like the wrappers' managers: each of the three answers is refused before any write, the reason naming the policy
+    /// and the manager; with the answer restored the copy runs (accepted control).
+    function test_Sepolia_SanctionsPolicyThatAnswersNoManagerAddress_IsRefusedNamingItAndTheManager() public {
+        Case memory k = _sepolia();
+        bytes memory getter = abi.encodeWithSignature("policyManager()");
+        assertEq(_policy(k).policyManager(), k.manager, "fixture: the sanctions policy's manager");
+
+        vm.mockCallRevert(k.policy, getter, "");
+        (bool ok, bytes memory answer) = k.policy.staticcall(getter);
+        assertFalse(ok, "fixture: the policy's policyManager() reverts");
+        _refusedNamingThePolicysManager(k, "a sanctions policy whose policyManager() reverts with no data");
+        vm.clearMockedCalls();
+
+        uint256 wide = (uint256(1) << 160) | uint256(uint160(k.manager));
+        vm.mockCall(k.policy, getter, abi.encode(wide));
+        (ok, answer) = k.policy.staticcall(getter);
+        assertTrue(ok && answer.length == 32 && abi.decode(answer, (uint256)) == wide, "fixture: the wide answer");
+        _refusedNamingThePolicysManager(k, "a sanctions policy whose policyManager() answers a word wider than an address");
+        vm.clearMockedCalls();
+
+        vm.mockCall(k.policy, getter, abi.encodePacked(k.manager));
+        (ok, answer) = k.policy.staticcall(getter);
+        assertTrue(ok && answer.length == 20, "fixture: a 20-byte answer");
+        _refusedNamingThePolicysManager(k, "a sanctions policy whose policyManager() answers 20 bytes");
+        vm.clearMockedCalls();
+
+        _acceptedControl(k);
+    }
+
+    function _refusedNamingThePolicysManager(Case memory k, string memory what) private {
+        string memory reason = _refusedBeforeAnyWrite(_env(k), what);
+        _containsAny(reason, "policy", string.concat(what, ": the refusal names the policy"));
+        _containsAny(reason, "manager", string.concat(what, ": the refusal names the manager"));
+    }
+
+    /// Review M6, passes today: MODEL_WRAP or NEW_WRAP whose policyManager() answers 20 bytes (the manager's address
+    /// unpadded) is refused before any write, the reason naming the variable and the manager; a reader that decoded
+    /// the short answer would revert with no reason.
+    function test_Sepolia_WrapThatAnswersAShortManagerWord_IsRefusedNamingItAndTheManager() public {
+        Case memory k = _sepolia();
+        bytes memory getter = abi.encodeWithSignature("policyManager()");
+        for (uint256 i; i < 2; ++i) {
+            address wrap = i == 0 ? k.model : k.newWrap;
+            string memory variable = i == 0 ? "MODEL_WRAP" : "NEW_WRAP";
+            vm.mockCall(wrap, getter, abi.encodePacked(k.manager));
+            (bool ok, bytes memory answer) = wrap.staticcall(getter);
+            assertTrue(ok && answer.length == 20, string.concat("fixture: ", variable, " answers 20 bytes"));
+            string memory what = string.concat("a ", variable, " whose policyManager() answers 20 bytes");
+            string memory reason = _refusedBeforeAnyWrite(_env(k), what);
+            _containsAny(reason, variable, string.concat(what, ": the refusal names ", variable));
+            _containsAny(reason, "manager", string.concat(what, ": the refusal names the manager"));
+            vm.clearMockedCalls();
+        }
+        _acceptedControl(k);
+    }
+
+    /// R2b-5d item 3: a single address is parsed in plain Solidity, as the CONDUITS parts are, so 40 hex digits without
+    /// 0x are refused (vm.envAddress accepted them, measured 2026-12-12). SIGNER, MODEL_WRAP and NEW_WRAP, each written
+    /// without 0x in turn, are refused before any write, naming the variable; written with 0x the copy runs.
+    function test_Sepolia_SingleAddressWrittenWithout0x_IsRefusedNamingIt_TheSameWith0xIsAccepted() public {
+        Case memory k = _sepolia();
+        string[3] memory names = ["SIGNER", "MODEL_WRAP", "NEW_WRAP"];
+        for (uint256 i; i < names.length; ++i) {
+            Env memory e = _env(k);
+            if (i == 0) e.signer = _hex(S);
+            else if (i == 1) e.model = _hex(k.model);
+            else e.newWrap = _hex(k.newWrap);
+            string memory what = string.concat(names[i], " written as 40 hex digits without 0x");
+            string memory reason = _refusedBeforeAnyWrite(e, what);
+            _containsAny(reason, names[i], string.concat(what, ": the refusal names ", names[i]));
+        }
+        _acceptedControl(k);
+    }
+
     // ── the cases ────────────────────────────────────────────────────────────────────────────────────
 
     function _sepolia() private returns (Case memory k) {

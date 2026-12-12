@@ -27,6 +27,8 @@ import {BeneficiaryMirrorGate} from "./BeneficiaryMirrorGate.sol";
 ///
 ///         KEYS: `<orgId>:<key>` pairs joined by commas (orgId 0x and 64 hex digits, key an address), at least one.
 ///         THRESHOLDS: `<orgId>:<n>` pairs joined by commas (n a decimal number), set and possibly empty.
+///         Both are cut and parsed in plain Solidity; a malformed pair is refused naming the variable and the pair's
+///         position, never its text.
 ///         NEW_WRAP_SGD and NEW_COMPOSER are Arbitrum Sepolia addresses: this script never asks for their code.
 ///
 ///         wrapper(), gate() and admit() are RedeployBase's. The rules of every step are written there.
@@ -432,25 +434,26 @@ contract RedeploySource is RedeployBase {
         return false;
     }
 
+    /// KEYS cut and parsed in plain Solidity: forge prints the argument of vm.split in a failed run's trace. A malformed
+    /// pair is refused naming its position, never its text.
     function _parseKeys(string memory text) private view returns (Key[] memory keys) {
-        string[] memory pairs = vm.split(text, ",");
+        bytes[] memory pairs = _cut(bytes(text), ",");
         keys = new Key[](pairs.length);
         for (uint256 i; i < pairs.length; ++i) {
-            string[] memory parts = vm.split(pairs[i], ":");
+            bytes[] memory parts = _cut(pairs[i], ":");
             bool ok = parts.length == 2;
             uint256 org;
             uint256 key;
-            if (ok) (ok, org) = _hex(parts[0], 64);
-            if (ok) (ok, key) = _hex(parts[1], 40);
+            if (ok) (ok, org) = _hexDigits(parts[0], 64);
+            if (ok) (ok, key) = _hexDigits(parts[1], 40);
             if (!ok) {
                 revert(
                     _why(
                         string.concat(
                             "KEYS pair ",
                             vm.toString(i),
-                            " \"",
-                            pairs[i],
-                            "\" is not <orgId>:<key> (0x and 64 hex digits, then 0x and 40 hex digits)"
+                            " is not <orgId>:<key> (0x and 64 hex digits, then 0x and 40 hex digits; its text is not",
+                            " printed)"
                         )
                     )
                 );
@@ -459,26 +462,25 @@ contract RedeploySource is RedeployBase {
         }
     }
 
+    /// THRESHOLDS cut and parsed in plain Solidity, as KEYS is.
     function _parseThresholds(string memory text) private view returns (Threshold[] memory thresholds) {
         if (bytes(text).length == 0) return thresholds;
-        string[] memory pairs = vm.split(text, ",");
+        bytes[] memory pairs = _cut(bytes(text), ",");
         thresholds = new Threshold[](pairs.length);
         for (uint256 i; i < pairs.length; ++i) {
-            string[] memory parts = vm.split(pairs[i], ":");
+            bytes[] memory parts = _cut(pairs[i], ":");
             bool ok = parts.length == 2;
             uint256 org;
             uint256 n;
-            if (ok) (ok, org) = _hex(parts[0], 64);
-            if (ok) (ok, n) = _decimal(parts[1]);
+            if (ok) (ok, org) = _hexDigits(parts[0], 64);
+            if (ok) (ok, n) = _decimalDigits(parts[1]);
             if (!ok) {
                 revert(
                     _why(
                         string.concat(
                             "THRESHOLDS pair ",
                             vm.toString(i),
-                            " \"",
-                            pairs[i],
-                            "\" is not <orgId>:<n> (0x and 64 hex digits, then a decimal number)"
+                            " is not <orgId>:<n> (0x and 64 hex digits, then a decimal number; its text is not printed)"
                         )
                     )
                 );
@@ -487,42 +489,10 @@ contract RedeploySource is RedeployBase {
         }
     }
 
-    /// `s` read as 0x and exactly `digits` hex digits (either case).
-    function _hex(string memory s, uint256 digits) private pure returns (bool ok, uint256 v) {
-        bytes memory b = bytes(s);
-        if (b.length != digits + 2 || b[0] != "0" || b[1] != "x") return (false, 0);
-        for (uint256 i = 2; i < b.length; ++i) {
-            uint8 c = uint8(b[i]);
-            uint8 d;
-            if (c >= 48 && c <= 57) d = c - 48;
-            else if (c >= 97 && c <= 102) d = c - 87;
-            else if (c >= 65 && c <= 70) d = c - 55;
-            else return (false, 0);
-            v = (v << 4) | d;
-        }
-        ok = true;
-    }
-
-    /// `s` read as a decimal number: digits only, at least one, no overflow.
-    function _decimal(string memory s) private pure returns (bool ok, uint256 v) {
-        bytes memory b = bytes(s);
-        if (b.length == 0) return (false, 0);
-        for (uint256 i; i < b.length; ++i) {
-            uint8 c = uint8(b[i]);
-            if (c < 48 || c > 57) return (false, 0);
-            uint256 d = c - 48;
-            if (v > (type(uint256).max - d) / 10) return (false, 0);
-            v = v * 10 + d;
-        }
-        ok = true;
-    }
-
-    /// A required text variable: set, possibly empty (the caller decides what an empty value means).
+    /// A required text variable: set, possibly empty (the caller decides what an empty value means). vm.envExists
+    /// comes first: a value that is not valid UTF-8 reads as unset, never quoted by forge's error.
     function _envText(string memory name) private view returns (string memory text) {
-        try vm.envString(name) returns (string memory value) {
-            text = value;
-        } catch {
-            revert(_why(string.concat(name, " is required: a list of pairs, with no default")));
-        }
+        if (!vm.envExists(name)) revert(_why(string.concat(name, " is required: a list of pairs, with no default")));
+        text = vm.envString(name);
     }
 }

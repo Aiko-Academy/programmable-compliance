@@ -17,6 +17,18 @@
 //    missing code, and a port nothing listens on is refused as unreachable, neither as a rate limit.
 // 3. The doc comments of ForkBase.sol and ReplaceIdentity.s.sol hold no "envOr", a literal scan of both files.
 //
+// R2b-5d adds, measured on forge 1.8.5 before that unit (2026-12-12):
+// 4. The authority of an https value is parsed as the http one is: a host of letters, digits, dots and hyphens, or a
+//    bracketed literal; an optional port of 1 to 5 digits up to 65535; no "@", no space, no "$"; a loopback http port
+//    bounded the same. Each such value passed the form check before and was asked eth_chainId (forge printed none of
+//    them: the marker was counted 0 times); it is now refused by its form before any request, its marker still
+//    printed 0 times. forge replaces "${NAME}" in an http value with another variable's value before the request
+//    (measured: the stub's request path held it): a value with "$" is refused, and the stub is asked nothing.
+// 5. A failed eth_getCode that is not a rate limit (HTTP 500, a JSON-RPC error, a dropped connection) was named "pruned
+//    state, no code" (measured); it is named a failed read of eth_getCode, never a pruned state or a missing code.
+// 6. A value that is not valid UTF-8 (the marker and a byte 0xff, written by /bin/sh's printf: node hands a child only
+//    valid UTF-8) is refused as a required variable, its marker printed 0 times (passed before: vm.envExists first).
+//
 // forge runs one test of test-layerzero/fork/ReplaceIdentity.t.sol whose setUp forks Ethereum Sepolia first, from
 // PC_RPC_11155111: the refusal is setUp's failure line. No network: every value names 127.0.0.1, 0.0.0.0, localhost
 // or [::1], on a port nothing listens on, or the stub, which listens on 127.0.0.1 only, on a port found free, and is
@@ -45,6 +57,9 @@ const MARKER = keccak256(toUtf8Bytes('r2b5c fork base witness: a made-up marker,
 const MARKER_DIGITS = MARKER.slice(2).toLowerCase();
 const PART = 8;
 const MARKER_PARTS = Array.from({ length: MARKER_DIGITS.length - PART + 1 }, (_, i) => MARKER_DIGITS.slice(i, i + PART));
+// The value of another variable a "${NAME}" placeholder would pull into the request: 0x and 64 hex digits, made up.
+const OTHER = keccak256(toUtf8Bytes('r2b5d fork base witness: the value of another variable, never a key'));
+const OTHER_DIGITS = OTHER.slice(2).toLowerCase();
 
 /** A tool on PATH, or in Foundry's own folder; null when absent. */
 function tool(name) {
@@ -87,14 +102,24 @@ function run(cmd, args, { cwd, env, timeout = 300000 }) {
   });
 }
 
-/** One forge run of the fork test, PC_RPC_11155111 at `value`; the other chain's variable at a port nothing uses. */
-function forgeWith(forge, value, closedPort, verbose) {
+/**
+ * One forge run of the fork test, PC_RPC_11155111 at `value`; the other chain's variable at a port nothing uses.
+ * `extra`: more variables for forge's environment. `byteFF`: /bin/sh appends one byte 0xff to the value.
+ */
+function forgeWith(forge, value, closedPort, verbose, { extra = {}, byteFF = false } = {}) {
   const env = { ...process.env };
-  for (const k of Object.keys(env)) if (/^(PC_|ETH_|FOUNDRY_|DAPP_)/.test(k)) delete env[k];
-  Object.assign(env, { FOUNDRY_PROFILE: 'lz', [VARIABLE]: value, PC_RPC_421614: `http://127.0.0.1:${closedPort}/` });
+  for (const k of Object.keys(env)) if (/^(PC_|ETH_|FOUNDRY_|DAPP_|R2B5D_)/.test(k)) delete env[k];
+  Object.assign(env, { FOUNDRY_PROFILE: 'lz', [VARIABLE]: value, PC_RPC_421614: `http://127.0.0.1:${closedPort}/` }, extra);
   const args = ['test', '--threads', '1', '--match-path', TEST_FILE, '--match-test', TEST_NAME];
   if (verbose) args.push('-vvvv');
+  if (byteFF) return run('/bin/sh', ['-c', appendByteFF(VARIABLE), 'sh', forge, ...args], { cwd: ROOT, env });
   return run(forge, args, { cwd: ROOT, env });
+}
+
+/** The /bin/sh script that appends one byte 0xff to the variable `name`, then runs its arguments. */
+function appendByteFF(name) {
+  assert.match(name, /^[A-Z][A-Z0-9_]*$/, `fixture: ${name} is a variable name`);
+  return `${name}="$${name}$(printf '\\377')"; export ${name}; exec "$@"`;
 }
 
 /** setUp's refusal: the reason of forge's "[FAIL: <reason>] setUp()" line, "" when there is none. */
@@ -123,15 +148,20 @@ const block = (number) => ({
 });
 
 /**
- * A JSON-RPC stub on 127.0.0.1. `answer(method, params)` returns a result to send, `{ error }` for a JSON-RPC error, or
- * null for an HTTP 429 whose body names no rate limit. Every method asked is logged with the status it got.
+ * A JSON-RPC stub on 127.0.0.1. `answer(method, params)` returns a result to send, `{ error }` for a JSON-RPC error,
+ * null for an HTTP 429 whose body names no rate limit, `HTTP_500` for an HTTP 500, or `DROP` to close the connection
+ * without an answer. Every method asked is logged with the status it got; every request path is kept in `paths`.
  */
+const HTTP_500 = Symbol('HTTP 500');
+const DROP = Symbol('a dropped connection');
 async function startStub(answer) {
   const port = await freePort();
   assert.ok(await portIsFree(port), `fixture: port ${port} on 127.0.0.1 is free before the stub starts`);
   const log = [];
+  const paths = [];
   const server = createHttpServer((req, res) => {
     let body = '';
+    paths.push(req.url);
     req.on('data', (c) => { body += c; });
     req.on('end', () => {
       let call;
@@ -146,6 +176,17 @@ async function startStub(answer) {
           res.end('{"error":"the stub throttles this call"}');
           return;
         }
+        if (a === HTTP_500) {
+          log.push(`500 ${c.method}`);
+          res.writeHead(500, { 'content-type': 'text/plain' });
+          res.end('the stub fails this call');
+          return;
+        }
+        if (a === DROP) {
+          log.push(`drop ${c.method}`);
+          req.socket.destroy();
+          return;
+        }
         log.push(`200 ${c.method}`);
         replies.push(a && a.error ? { jsonrpc: '2.0', id: c.id, error: a.error } : { jsonrpc: '2.0', id: c.id, result: a });
       }
@@ -155,7 +196,7 @@ async function startStub(answer) {
   });
   await new Promise((ok, ko) => { server.once('error', ko); server.listen(port, '127.0.0.1', ok); });
   const stop = () => new Promise((ok) => { server.closeAllConnections?.(); server.close(() => ok()); });
-  return { url: `http://127.0.0.1:${port}/`, port, log, stop };
+  return { url: `http://127.0.0.1:${port}/`, port, log, paths, stop };
 }
 
 const NOT_ANVIL = { error: { code: -32601, message: 'the method does not exist' } };
@@ -170,6 +211,14 @@ const STUBS = {
   // control: everything answered, and the pinned manager has no code
   noCode: (m, p) => (m === 'eth_chainId' ? SEPOLIA_HEX : m === 'anvil_nodeInfo' ? NOT_ANVIL
     : m === 'eth_getBlockByNumber' ? block(p[0]) : m === 'eth_getCode' ? '0x' : null),
+  // eth_chainId and the fork answered; eth_getCode fails with HTTP 500, a JSON-RPC error, or a dropped connection
+  getCode500: (m, p) => (m === 'eth_chainId' ? SEPOLIA_HEX : m === 'anvil_nodeInfo' ? NOT_ANVIL
+    : m === 'eth_getBlockByNumber' ? block(p[0]) : m === 'eth_getCode' ? HTTP_500 : null),
+  getCodeError: (m, p) => (m === 'eth_chainId' ? SEPOLIA_HEX : m === 'anvil_nodeInfo' ? NOT_ANVIL
+    : m === 'eth_getBlockByNumber' ? block(p[0])
+      : m === 'eth_getCode' ? { error: { code: -32000, message: 'the stub fails this call' } } : null),
+  getCodeDropped: (m, p) => (m === 'eth_chainId' ? SEPOLIA_HEX : m === 'anvil_nodeInfo' ? NOT_ANVIL
+    : m === 'eth_getBlockByNumber' ? block(p[0]) : m === 'eth_getCode' ? DROP : null),
 };
 
 // ── 1. the form of the value ──────────────────────────────────────────────────────────────────────────────────────
@@ -186,6 +235,16 @@ test('ForkBase refuses by its form, naming the variable, a value that is neither
     ['a bare value, not a URL', MARKER],
     ['a leading space', ` https://127.0.0.1:${closed}/?k=${MARKER}`],
     ['plain http to a host that is not a loopback name', `http://0.0.0.0:${closed}/?k=${MARKER}`],
+    // R2b-5d item 4: an https authority that is not a host and a port, a port above 65535, a "$" placeholder
+    ['an https port above 65535', `https://127.0.0.1:99999/?k=${MARKER}`],
+    ['an https port of six digits', `https://127.0.0.1:123456/?k=${MARKER}`],
+    ['letters where the https port goes (a colon typed for a slash)', `https://127.0.0.1:v2/${MARKER}`],
+    ['an https user and password before an at sign', `https://user:${MARKER}@127.0.0.1:${closed}/`],
+    ['an https user and password, an at sign, and no host', `https://user:${MARKER}@`],
+    ['a space inside the https authority', `https://127.0.0.1 ${MARKER}:${closed}/`],
+    ['a "$" placeholder in an https path', `https://127.0.0.1:${closed}/\${R2B5D_NEVER_SET}?k=${MARKER}`],
+    ['a loopback http port above 65535', `http://127.0.0.1:99999/?k=${MARKER}`],
+    ['review M5: a bracketed loopback host followed by an at sign', `http://[::1]@0.0.0.0:${closed}/?k=${MARKER}`],
   ];
   for (const [what, value] of refusedByForm) {
     await t.test(`${what}: refused by its form, the marker printed 0 times`, async () => {
@@ -226,6 +285,56 @@ test('ForkBase refuses by its form, naming the variable, a value that is neither
     assert.ok(reason.includes(VARIABLE), `the refusal names ${VARIABLE}: ${shown(reason)}`);
     assert.ok(reason.includes('eth_chainId'), `the https value got as far as eth_chainId: ${shown(reason)}`);
     assert.equal(count(r.out).hex, 0, 'forge prints the query of an https value 0 times');
+  });
+
+  // R2b-5d item 4, accepted: a port up to 65535, a bracketed literal, a named host with a path. Nothing listens there.
+  assert.ok(await portIsFree(65535), 'fixture: nothing listens on port 65535 of 127.0.0.1');
+  const acceptedHttps = [
+    ['an https value on port 65535', `https://127.0.0.1:65535/?k=${MARKER}`],
+    ['an https value to a bracketed literal', `https://[::1]:${closed}/?k=${MARKER}`],
+    ['an https value to a named host, with a path', `https://localhost:${closed}/v2/${MARKER}`],
+  ];
+  for (const [what, value] of acceptedHttps) {
+    await t.test(`${what} is accepted and asked eth_chainId: the marker printed 0 times`, async () => {
+      const r = await forgeWith(forge, value, closed, true);
+      const reason = setUpRefusal(r.out);
+      assert.ok(reason.includes(VARIABLE), `the refusal names ${VARIABLE}: ${shown(reason)}`);
+      assert.ok(reason.includes('eth_chainId'), `${what} got as far as eth_chainId: ${shown(reason)}`);
+      assert.equal(count(r.out).hex, 0, `forge prints the marker of ${what} 0 times`);
+    });
+  }
+
+  // R2b-5d item 4 (security Q4): forge replaces "${NAME}" in an http value with the value of the variable NAME before
+  // it sends the request (measured: the stub's request path held it). A value holding "$" is refused by its form.
+  const greedy = await startStub(STUBS.noCode);
+  try {
+    await t.test('a loopback http value with a "${NAME}" placeholder is refused by its form: the stub is asked nothing, the other variable is never sent', async () => {
+      const r = await forgeWith(forge, `${greedy.url}\${R2B5D_OTHER}?k=${MARKER}`, closed, true, { extra: { R2B5D_OTHER: OTHER } });
+      const sent = greedy.paths.filter((p) => p.toLowerCase().includes(OTHER_DIGITS)).length;
+      assert.deepEqual(greedy.log, [],
+        `the stub is asked nothing; it was asked: ${greedy.log.join(', ')}; ${sent} request path(s) held the other variable's value`);
+      const reason = setUpRefusal(r.out);
+      assert.ok(reason.includes(VARIABLE), `the refusal names ${VARIABLE}: ${shown(reason)}`);
+      const lower = reason.toLowerCase();
+      assert.ok(!lower.includes('did not answer') && !lower.includes('unreachable'),
+        `refused by its form before any request, not as an RPC that did not answer: ${shown(reason)}`);
+      assert.equal(count(r.out).hex, 0, 'forge prints the marker 0 times');
+      assert.equal(r.out.toLowerCase().split(OTHER_DIGITS).length - 1, 0, "forge prints the other variable's value 0 times");
+    });
+  } finally {
+    await greedy.stop();
+  }
+  assert.ok(await portIsFree(greedy.port), `the stub is stopped: port ${greedy.port} is free again`);
+
+  // R2b-5d item 2, passes today: a value that is not valid UTF-8 is never handed to a cheatcode that quotes it.
+  await t.test('a value that is not valid UTF-8 (the marker and a byte 0xff) is refused as required, naming the variable: the marker printed 0 times', async () => {
+    const r = await forgeWith(forge, `https://127.0.0.1:${closed}/?k=${MARKER}`, closed, true, { byteFF: true });
+    const reason = setUpRefusal(r.out);
+    assert.ok(reason.includes(VARIABLE), `the refusal names ${VARIABLE}: ${shown(reason)}`);
+    assert.ok(reason.toLowerCase().includes('required'), `the value is treated as unset: ${shown(reason)}`);
+    const n = count(r.out);
+    assert.equal(n.hex, 0, `forge prints the value ${n.hex} time(s)`);
+    assert.equal(n.parts, 0, `forge prints a part of the value (${n.parts} of its runs of ${PART} hex digits)`);
   });
 });
 
@@ -287,6 +396,44 @@ test('a rate limit (HTTP 429) is named as a rate limit on each RPC call of ForkB
     assert.ok(reason.includes('eth_chainid'), `the refusal is about eth_chainId: ${reason}`);
     assert.ok(!reason.includes('rate limit') && !reason.includes('429'), `an RPC that is not there is not a rate limit: ${reason}`);
   });
+});
+
+// ── 5. a failed eth_getCode that is not a rate limit (R2b-5d, review M4) ─────────────────────────────────────────
+
+test('a failed eth_getCode that is not a rate limit (HTTP 500, a JSON-RPC error, a dropped connection) is named a failed read of eth_getCode, never a pruned state or a missing code', async (t) => {
+  const forge = tool('forge');
+  assert.ok(forge, 'forge is required by this test (not on PATH nor in ~/.foundry/bin)');
+  const closed = await freePort();
+  assert.ok(await portIsFree(closed), `fixture: nothing listens on port ${closed}`);
+
+  const failures = [
+    ['HTTP 500', STUBS.getCode500, '500 eth_getCode'],
+    ['a JSON-RPC error', STUBS.getCodeError, '200 eth_getCode'],
+    ['a dropped connection', STUBS.getCodeDropped, 'drop eth_getCode'],
+  ];
+  for (const [what, answer, logged] of failures) {
+    await t.test(`${what} on eth_getCode: named a failed read of eth_getCode, naming the variable`, async () => {
+      const stub = await startStub(answer);
+      let r;
+      try {
+        r = await forgeWith(forge, stub.url, closed, false);
+      } finally {
+        await stub.stop();
+      }
+      assert.ok(await portIsFree(stub.port), `the stub is stopped: port ${stub.port} is free again`);
+      const counts = [...new Set(stub.log)].map((l) => `${l} x${stub.log.filter((x) => x === l).length}`).join(', ');
+      assert.ok(stub.log.includes('200 eth_getBlockByNumber') && stub.log.includes(logged),
+        `fixture: the fork was set up and eth_getCode failed with ${what} (${counts})`);
+      const reason = setUpRefusal(r.out);
+      assert.ok(reason, `setUp is refused: ${r.out.slice(-1500)}`);
+      assert.ok(reason.includes(VARIABLE), `the refusal names ${VARIABLE}: ${reason}`);
+      assert.ok(reason.includes('eth_getCode'), `${what} on eth_getCode is named a failed read of eth_getCode: ${reason}`);
+      const lower = reason.toLowerCase();
+      for (const wrong of ['pruned', 'no code', 'rate limit']) {
+        assert.ok(!lower.includes(wrong), `${what} on eth_getCode is not reported as "${wrong}": ${reason}`);
+      }
+    });
+  }
 });
 
 // ── 3. the word envOr in the two sources ──────────────────────────────────────────────────────────────────────────

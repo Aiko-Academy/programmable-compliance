@@ -297,7 +297,13 @@ contract ForkAtRefusalsAndPartyFilesTest is ReplaceIdentityShared {
 
     function setUp() public override {}
 
+    /// External, so that a revert of forkAt can be caught; it answers this test contract only, checked before
+    /// PC_RPC_<chainId> is read, as ForkBase's forkAtFrom does (R2b-5d, review M7): a contract the fork holds could
+    /// otherwise call it back and make the test open a fork.
     function callForkAt(uint256 chainId, uint256 blockNumber) external returns (uint256) {
+        if (msg.sender != address(this)) {
+            revert("callForkAt answers the test contract itself only: another caller is refused");
+        }
         return forkAt(chainId, blockNumber);
     }
 
@@ -524,6 +530,86 @@ contract ForkAtRefusalsAndPartyFilesTest is ReplaceIdentityShared {
         }
     }
 
+    // --- R2b-5d item 4: the https authority parsed as the http one is; a port bounded; no "@", space or "$" -----
+    // Measured on forge 1.8.5 before this unit (2026-12-12): each https value below passes today's form check, which
+    // takes "https://" and anything after it, and is refused only once asked, as an RPC that did not answer
+    // eth_chainId; a loopback http value with a port above 65535 too. forge replaces "${NAME}" inside an http value
+    // with the value of another variable before it sends the request (measured with a local stub: the path it
+    // received held the other variable's value). The authority of an https value is held to the rule of the http one:
+    // a host of letters, digits, dots and hyphens, or a bracketed literal; an optional port of 1 to 5 digits up to
+    // 65535; no "@", no space, no "$". Each value is refused by its form before any request, naming the variable.
+    // What forge prints of each is witnessed by test-layerzero/fork/fork-base-rpc.forge.test.mjs.
+
+    /// An https value whose authority is not a host and an optional port is refused by its form, before any request.
+    function test_ForkAtFrom_RefusesByItsForm_AnHttpsValueWhoseAuthorityIsNotAHostAndAPort() public {
+        string[15] memory values = [
+            "https://127.0.0.1:65536/", // a port above 65535
+            "https://127.0.0.1:99999/", // a port above 65535
+            "https://127.0.0.1:123456/", // a port of six digits
+            "https://127.0.0.1:/", // a colon and no port
+            "https://127.0.0.1:v2/r2b5d", // a colon typed for a slash: letters where the port goes
+            "https://user:r2b5d@127.0.0.1:1/", // a user and a password before an at sign
+            "https://user@", // a user, an at sign, and no host
+            "https://127.0.0.1 r2b5d:1/", // a space inside the authority
+            "https:///", // no host
+            "https://", // nothing after the scheme
+            "https://[::1/", // a bracket never closed
+            "https://[::1]@0.0.0.0:1/", // a bracketed host followed by an at sign
+            "https://a_b.r2b5d.invalid:1/", // an underscore in the host
+            "https://127.0.0.1:1/${R2B5D_NEVER_SET}", // a "$" placeholder in the path
+            "https://${R2B5D_NEVER_SET}:1/" // a "$" placeholder as the host
+        ];
+        for (uint256 i; i < values.length; ++i) {
+            _refusedByItsForm(string.concat("R2B5D_RPC_HTTPS_", vm.toString(i)), values[i]);
+        }
+    }
+
+    /// A loopback http value is held to the same port bound (1 to 5 digits, up to 65535) and to the same "$" rule.
+    function test_ForkAtFrom_RefusesByItsForm_ALoopbackHttpValueWithAPortAbove65535OrADollarSign() public {
+        string[4] memory values = [
+            "http://127.0.0.1:65536/",
+            "http://localhost:99999/",
+            "http://[::1]:123456/",
+            "http://127.0.0.1:1/${R2B5D_NEVER_SET}"
+        ];
+        for (uint256 i; i < values.length; ++i) {
+            _refusedByItsForm(string.concat("R2B5D_RPC_LOOPBACK_", vm.toString(i)), values[i]);
+        }
+    }
+
+    /// Review M5, passes today: a bracketed loopback host followed by an at sign, by a port and an at sign, or by a
+    /// longer name, names another host and is refused by its form. A check that stops at "[::1]" would accept them.
+    function test_ForkAtFrom_RefusesByItsForm_ABracketedLoopbackHostFollowedByMore() public {
+        string[3] memory values =
+            ["http://[::1]@0.0.0.0:1/", "http://[::1]:1@0.0.0.0:1/", "http://[::1].r2b5d.invalid:1/"];
+        for (uint256 i; i < values.length; ++i) {
+            _refusedByItsForm(string.concat("R2B5D_RPC_BRACKET_", vm.toString(i)), values[i]);
+        }
+    }
+
+    /// Accepted control, passes today: https values with a host and a port up to 65535, a bracketed literal, a path
+    /// and a query, and a loopback http value on port 65535, each pass the form and reach the RPC (nothing listens on
+    /// those ports: each is refused as an RPC that did not answer eth_chainId, never by its form).
+    function test_ForkAtFrom_AcceptsHttpsWithAHostAPortUpTo65535APathAndAQuery_TheRpcIsAsked() public {
+        string[6] memory values = [
+            "https://127.0.0.1:65535/",
+            "https://[::1]:1/",
+            "https://localhost:1/v2/r2b5d?k=v",
+            "https://localhost:1",
+            "https://127.0.0.1:1?k=v",
+            "http://127.0.0.1:65535/"
+        ];
+        for (uint256 i; i < values.length; ++i) {
+            string memory variable = string.concat("R2B5D_RPC_ACCEPTED_", vm.toString(i));
+            vm.setEnv(variable, values[i]);
+            string memory reason = _forkAtFromRevert(ARBITRUM_SEPOLIA, ARBITRUM_SEPOLIA_FORK_BLOCK, variable);
+            _contains(reason, variable, string.concat(values[i], ": the refusal names the variable"));
+            _contains(
+                reason, "eth_chainId", string.concat(values[i], ": accepted by its form, the RPC is asked eth_chainId")
+            );
+        }
+    }
+
     function _refusedByItsForm(string memory variable, string memory value) private {
         vm.setEnv(variable, value);
         string memory reason = _forkAtFromRevert(ARBITRUM_SEPOLIA, ARBITRUM_SEPOLIA_FORK_BLOCK, variable);
@@ -570,6 +656,28 @@ contract ForkAtRefusalsAndPartyFilesTest is ReplaceIdentityShared {
             _has(reason, "required"),
             string.concat("another caller is refused before the variable is read, not for the unset variable: ", reason)
         );
+    }
+
+    /// R2b-5d (review M7): this file's external callForkAt answers the test contract itself only, as forkAtFrom does:
+    /// another caller is refused, with a reason, before PC_RPC_<chainId> is read; the test contract's own call still
+    /// reads it (accepted control: an unset variable is refused as required).
+    function test_CallForkAt_RefusesAnotherCaller_BeforeReadingTheVariable() public {
+        string memory variable = string.concat("PC_RPC_", vm.toString(UNSET_VARIABLE_CHAIN));
+        assertFalse(vm.envExists(variable), string.concat("precondition: ", variable, " is unset"));
+        vm.prank(makeAddr("r2b5d a contract on a fork that calls callForkAt back"));
+        try this.callForkAt(UNSET_VARIABLE_CHAIN, 1) returns (uint256) {
+            revert("callForkAt called by another address than the test contract forked");
+        } catch (bytes memory data) {
+            assertGt(data.length, 0, "the refusal of another caller carries a reason");
+            string memory reason = _reason(data);
+            assertFalse(
+                _has(vm.toLowercase(reason), "required"),
+                string.concat("another caller is refused before the variable is read, not for the unset variable: ", reason)
+            );
+        }
+        string memory own = _forkAtRevert(UNSET_VARIABLE_CHAIN, 1);
+        _contains(own, variable, "accepted control: the test contract's own call reads the variable");
+        _contains(vm.toLowercase(own), "required", "accepted control: the unset variable is refused as required");
     }
 
     // --- the files the script reads, and the storage layout the copy reads ----------------------------------

@@ -14,7 +14,11 @@ import {AtelierPolicyManager, AtelierRequiredChecksPolicy, AtelierEnvelopeBindin
 ///         test-layerzero/run-step.mjs is the only way a step reaches forge. It hands every value through the
 ///         environment: SIGNER (the derived address of the key it holds), the predecessors read from the pin (MODEL_*),
 ///         the successors already recorded (NEW_*), and literal values (COUNT). Every other value is read on the model,
-///         through its getters; nothing has a default.
+///         through its getters; nothing has a default. Each variable is read only after vm.envExists (a value that is
+///         not valid UTF-8 reads as unset, never quoted by forge's error), as text, then parsed in plain Solidity: an
+///         address 0x and 40 hex digits, COUNT decimal digits. A refusal names the variable, never its value: forge
+///         prints the argument of any non-env cheatcode in a failed run's trace, and its env parse errors quote a value
+///         with an escaped character.
 ///
 ///         The rules every step follows:
 ///         - it runs on its script's chain only, and SIGNER must be the on-chain owner of what it writes and of the
@@ -528,13 +532,15 @@ abstract contract RedeployBase is Script {
         return string.concat(_scriptName(), ".", _fn, "(): ", reason);
     }
 
-    /// A required address variable: set, parsable, not zero.
+    /// A required address variable: set, 0x and 40 hex digits, not zero.
     function _envAddress(string memory name) internal view returns (address a) {
-        try vm.envAddress(name) returns (address value) {
-            a = value;
-        } catch {
-            revert(_why(string.concat(name, " is required: an address, with no default")));
+        bytes memory text = bytes(_envValue(name));
+        if (text.length == 0) revert(_why(string.concat(name, " is required: an address, with no default")));
+        (bool ok, uint256 v) = _hexDigits(text, 40);
+        if (!ok) {
+            revert(_why(string.concat(name, " is not an address (0x and 40 hex digits; its value is not printed)")));
         }
+        a = address(uint160(v));
         if (a == address(0)) revert(_why(string.concat(name, " is the zero address")));
     }
 
@@ -546,12 +552,14 @@ abstract contract RedeployBase is Script {
         }
     }
 
-    /// A required whole number, at least 1.
+    /// A required whole number, decimal digits, at least 1.
     function _envCount(string memory name) internal view returns (uint256 n) {
-        try vm.envUint(name) returns (uint256 value) {
-            n = value;
-        } catch {
-            revert(_why(string.concat(name, " is required: a whole number, with no default")));
+        bytes memory text = bytes(_envValue(name));
+        if (text.length == 0) revert(_why(string.concat(name, " is required: a whole number, with no default")));
+        bool ok;
+        (ok, n) = _decimalDigits(text);
+        if (!ok) {
+            revert(_why(string.concat(name, " is not a whole number (decimal digits; its value is not printed)")));
         }
         if (n == 0) revert(_why(string.concat(name, " is 0")));
     }
@@ -559,11 +567,8 @@ abstract contract RedeployBase is Script {
     /// POSE_NAME: the successor name the step records, upper case letters, digits and _, starting with a letter (the
     /// only form update-tracker-set reads).
     function _envPoseName() internal view returns (string memory name) {
-        try vm.envString("POSE_NAME") returns (string memory value) {
-            name = value;
-        } catch {
-            revert(_why("POSE_NAME is required: the successor name, with no default"));
-        }
+        if (!vm.envExists("POSE_NAME")) revert(_why("POSE_NAME is required: the successor name, with no default"));
+        name = vm.envString("POSE_NAME");
         bytes memory b = bytes(name);
         if (b.length == 0) revert(_why("POSE_NAME is empty"));
         for (uint256 i; i < b.length; ++i) {
@@ -572,6 +577,60 @@ abstract contract RedeployBase is Script {
             if (!(letter || (i > 0 && (c == "_" || (c >= "0" && c <= "9"))))) {
                 revert(_why("POSE_NAME: upper case letters, digits and _, starting with a letter"));
             }
+        }
+    }
+
+    /// The text of variable `name`, "" when unset. vm.envExists comes first: it reads a value that is not valid UTF-8
+    /// as unset, where vm.envString's error would quote it.
+    function _envValue(string memory name) internal view returns (string memory text) {
+        if (vm.envExists(name)) text = vm.envString(name);
+    }
+
+    /// `b` read as 0x and exactly `digits` hex digits (either case), in plain Solidity.
+    function _hexDigits(bytes memory b, uint256 digits) internal pure returns (bool ok, uint256 v) {
+        if (b.length != digits + 2 || b[0] != "0" || b[1] != "x") return (false, 0);
+        for (uint256 i = 2; i < b.length; ++i) {
+            uint8 c = uint8(b[i]);
+            uint8 d;
+            if (c >= 48 && c <= 57) d = c - 48;
+            else if (c >= 97 && c <= 102) d = c - 87;
+            else if (c >= 65 && c <= 70) d = c - 55;
+            else return (false, 0);
+            v = (v << 4) | d;
+        }
+        ok = true;
+    }
+
+    /// `b` read as a decimal number, in plain Solidity: digits only, at least one, no overflow.
+    function _decimalDigits(bytes memory b) internal pure returns (bool ok, uint256 v) {
+        if (b.length == 0) return (false, 0);
+        for (uint256 i; i < b.length; ++i) {
+            uint8 c = uint8(b[i]);
+            if (c < 48 || c > 57) return (false, 0);
+            uint256 d = c - 48;
+            if (v > (type(uint256).max - d) / 10) return (false, 0);
+            v = v * 10 + d;
+        }
+        ok = true;
+    }
+
+    /// `text` cut at each `separator`, in plain Solidity: one part more than it holds separators, empty parts kept.
+    function _cut(bytes memory text, bytes1 separator) internal pure returns (bytes[] memory parts) {
+        uint256 count = 1;
+        for (uint256 i; i < text.length; ++i) {
+            if (text[i] == separator) ++count;
+        }
+        parts = new bytes[](count);
+        uint256 start;
+        uint256 k;
+        for (uint256 i; i <= text.length; ++i) {
+            if (i < text.length && text[i] != separator) continue;
+            bytes memory part = new bytes(i - start);
+            for (uint256 j; j < part.length; ++j) {
+                part[j] = text[start + j];
+            }
+            parts[k++] = part;
+            start = i + 1;
         }
     }
 

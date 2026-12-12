@@ -42,7 +42,9 @@ interface ICopySanctionsPolicy {
 ///         the zero-knowledge sanctions policy of the model wrapper copied onto the new wrapper. The policy is
 ///         reused, not deployed: the script creates nothing.
 ///
-///         Environment, each value required, never a default:
+///         Environment, each value required, never a default, each read only after vm.envExists (a value that is not
+///         valid UTF-8 reads as unset) and parsed in plain Solidity, every address 0x and 40 hex digits; a refusal names
+///         the variable, never its value:
 ///         - SIGNER: the address that signs; it must be the owner of the policy and of the manager;
 ///         - MODEL_WRAP: the old wrapper;
 ///         - NEW_WRAP: the new wrapper, attached to the model's manager;
@@ -54,7 +56,8 @@ interface ICopySanctionsPolicy {
 ///         - NEW_WRAP must be the model's twin: underlying(), name(), symbol() and decimals() answer the model's bytes,
 ///           and its owner() is SIGNER. Another wrapper on the same manager (the live reception wrapper is one) would
 ///           otherwise receive the reused policy for good. The policyManager() of MODEL_WRAP and of NEW_WRAP is read
-///           by a static call: no answer, or a word wider than an address, is refused naming the variable;
+///           by a static call: no answer, or a word wider than an address, is refused naming the variable; the
+///           policy's is read the same way, and refused naming the policy;
 ///         - the policy is the element of the model's transfer list that answers listsOf(); its owner must be SIGNER,
 ///           like the manager's, and its manager the wrappers' manager;
 ///         - setConfig in the model's mode, only while the policy is not enabled for NEW_WRAP (setConfig clears the
@@ -180,7 +183,17 @@ contract CopySanctionsWrapper is Script {
         }
         p.policy = ICopySanctionsPolicy(found);
 
-        address policyManager = p.policy.policyManager();
+        (bool answered, address policyManager) = _addressAnswer(found, "policyManager()");
+        if (!answered) {
+            revert(
+                string.concat(
+                    NAME,
+                    "the sanctions policy ",
+                    vm.toString(found),
+                    " answers no manager address through policyManager()"
+                )
+            );
+        }
         if (policyManager != address(p.manager)) {
             revert(
                 string.concat(
@@ -388,23 +401,28 @@ contract CopySanctionsWrapper is Script {
 
     // ── the environment ──────────────────────────────────────────────────────────────────────────────
 
+    /// A required address variable, not zero. Read after vm.envExists (a value that is not valid UTF-8 reads as unset,
+    /// never quoted by forge's error) and parsed in plain Solidity, 0x and 40 hex digits: vm.envAddress's parse error
+    /// quotes a value with an escaped character (a trailing carriage return), and it took 40 hex digits without 0x. A
+    /// refusal names the variable, never its value.
     function _envAddress(string memory name) private view returns (address value) {
-        try vm.envAddress(name) returns (address v) {
-            value = v;
-        } catch {
-            revert(string.concat(NAME, name, " is required: an address, with no default"));
+        bytes memory text;
+        if (vm.envExists(name)) text = bytes(vm.envString(name));
+        if (text.length == 0) revert(string.concat(NAME, name, " is required: an address, with no default"));
+        bool ok;
+        (ok, value) = _hexAddress(text);
+        if (!ok) {
+            revert(string.concat(NAME, name, " is not an address (0x and 40 hex digits; its value is not printed)"));
         }
         if (value == address(0)) revert(string.concat(NAME, name, " is the zero address"));
     }
 
-    /// CONDUITS: `<old>:<new>` pairs joined by commas, at least one; no address mapped to itself, none repeated. Split
-    /// and parsed in plain Solidity: forge prints the argument of vm.split and vm.parseAddress in a failed run's trace,
-    /// and its parse error quotes it.
+    /// CONDUITS: `<old>:<new>` pairs joined by commas, at least one; no address mapped to itself, none repeated. Read
+    /// after vm.envExists, split and parsed in plain Solidity: forge prints the argument of vm.split and vm.parseAddress
+    /// in a failed run's trace, and its parse error quotes it.
     function _envConduits() private view returns (address[] memory olds, address[] memory news) {
         string memory text;
-        try vm.envString("CONDUITS") returns (string memory v) {
-            text = v;
-        } catch {}
+        if (vm.envExists("CONDUITS")) text = vm.envString("CONDUITS");
         if (bytes(text).length == 0) {
             revert(
                 string.concat(
@@ -446,17 +464,8 @@ contract CopySanctionsWrapper is Script {
         pure
         returns (address value)
     {
-        bool ok = text.length == 42 && text[0] == "0" && text[1] == "x";
-        uint160 v;
-        for (uint256 i = 2; ok && i < 42; ++i) {
-            uint8 c = uint8(text[i]);
-            uint8 digit;
-            if (c >= 0x30 && c <= 0x39) digit = c - 0x30; // 0-9
-            else if (c >= 0x61 && c <= 0x66) digit = c - 0x57; // a-f
-            else if (c >= 0x41 && c <= 0x46) digit = c - 0x37; // A-F
-            else ok = false;
-            v = (v << 4) | digit;
-        }
+        bool ok;
+        (ok, value) = _hexAddress(text);
         if (!ok) {
             revert(
                 string.concat(
@@ -469,7 +478,22 @@ contract CopySanctionsWrapper is Script {
                 )
             );
         }
-        value = address(v);
+    }
+
+    /// The address `text` spells, 0x and 40 hex digits (either case), read in plain Solidity; `ok` false otherwise.
+    function _hexAddress(bytes memory text) private pure returns (bool ok, address value) {
+        ok = text.length == 42 && text[0] == "0" && text[1] == "x";
+        uint160 v;
+        for (uint256 i = 2; ok && i < 42; ++i) {
+            uint8 c = uint8(text[i]);
+            uint8 digit;
+            if (c >= 0x30 && c <= 0x39) digit = c - 0x30; // 0-9
+            else if (c >= 0x61 && c <= 0x66) digit = c - 0x57; // a-f
+            else if (c >= 0x41 && c <= 0x46) digit = c - 0x37; // A-F
+            else ok = false;
+            v = (v << 4) | digit;
+        }
+        if (ok) value = address(v);
     }
 
     /// `text` cut at each `separator`, in plain Solidity: one part more than it holds separators.

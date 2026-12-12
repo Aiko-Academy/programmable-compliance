@@ -9,9 +9,10 @@ import {AtelierPolicyManager} from "../AtelierPolicies.sol";
 ///
 ///         Each chain's RPC comes from PC_RPC_<chainId> (or, through forkAtFrom, from a variable named by the caller),
 ///         required, with no default, read with vm.envExists and vm.envString. Its form is checked in plain Solidity
-///         before any cheatcode sees it: "https://", or plain "http://" to the host 127.0.0.1, localhost or [::1]. It
-///         must serve the state of the pinned block, so an archive RPC: the default public RPCs prune it. A missing or
-///         empty variable, a value of another form, a rate-limited RPC, or a state the RPC does not serve, reverts with
+///         before any cheatcode sees it: "https://" to a host and an optional port, or plain "http://" to the host
+///         127.0.0.1, localhost or [::1] and an optional port; no "$" anywhere (see _acceptedForm). It must serve the
+///         state of the pinned block, so an archive RPC: the default public RPCs prune it. A missing or empty variable,
+///         a value of another form, a rate-limited RPC, a failed read, or a state the RPC does not serve, reverts with
 ///         a sentence that says so. Its own messages name the variable, never its value.
 ///
 ///         On an Arbitrum fork forge reports the L1 block as block.number: nothing here relies on block.number.
@@ -75,7 +76,9 @@ abstract contract ForkBase is Test {
                 string.concat(
                     variable,
                     ": refused by its form before any request: it must start with https://, or be plain http:// to the",
-                    " host 127.0.0.1, localhost or [::1], in lower case (its value is not printed)"
+                    " host 127.0.0.1, localhost or [::1], in lower case, then a host of letters, digits, dots and",
+                    " hyphens or a bracketed literal, an optional port up to 65535, and no \"@\", space or \"$\" (its",
+                    " value is not printed)"
                 )
             );
         }
@@ -115,6 +118,18 @@ abstract contract ForkBase is Test {
             code = got;
         } catch (bytes memory failure) {
             if (_rateLimited(failure)) revert(_rateLimitMessage(variable, "eth_getCode", chain));
+            revert(
+                string.concat(
+                    variable,
+                    ": the RPC failed the read of eth_getCode at the pinned manager ",
+                    vm.toString(manager),
+                    " on chain ",
+                    chain,
+                    " at block ",
+                    vm.toString(blockNumber),
+                    " (an error or a dropped connection; its URL is not printed)"
+                )
+            );
         }
         if (code.length == 0) {
             revert(
@@ -191,41 +206,62 @@ abstract contract ForkBase is Test {
     }
 
     /// Whether `url` has a form this file hands to a cheatcode, read in plain Solidity and case-sensitive: "https://"
-    /// and anything after it, or "http://" whose host is 127.0.0.1, localhost or [::1], with an optional port, the
-    /// authority ending the value or followed by "/", "?" or "#". The host is parsed, not matched as a prefix: a
-    /// loopback name given as the user part, before an at sign, or a longer name ("http://localhost.example") names
-    /// another host, and is refused. forge redacts the URL argument of vm.rpc and vm.createFork only when it starts
-    /// with "http" or "ws" in lower case, and its "invalid rpc url" error prints the whole value.
+    /// or "http://", then an authority that ends the value or is followed by "/", "?" or "#". The authority is a host
+    /// and an optional port, parsed the same way for both schemes: the host is letters, digits, dots and hyphens, or a
+    /// bracketed literal of hex digits, colons and dots; the port is ":" and 1 to 5 digits, up to 65535. For "http://"
+    /// the host must be 127.0.0.1, localhost or [::1]. The host is parsed, not matched as a prefix: a user part before
+    /// an at sign, a space, or a longer name ("http://localhost.example") is refused. A "$" anywhere is refused: forge
+    /// replaces "${NAME}" in the value with the value of another variable before it sends the request. forge redacts
+    /// the URL argument of vm.rpc and vm.createFork only when it starts with "http" or "ws" in lower case, and its
+    /// "invalid rpc url" error prints the whole value.
     function _acceptedForm(bytes memory url) private pure returns (bool) {
-        if (_startsWith(url, "https://")) return true;
-        if (!_startsWith(url, "http://")) return false;
-        uint256 start = 7; // after "http://"
+        for (uint256 i; i < url.length; ++i) {
+            if (url[i] == "$") return false;
+        }
+        bool https = _startsWith(url, "https://");
+        if (!https && !_startsWith(url, "http://")) return false;
+        uint256 start = https ? 8 : 7; // after the scheme
         uint256 end = start; // the end of the authority
         while (end < url.length && url[end] != "/" && url[end] != "?" && url[end] != "#") {
             ++end;
         }
         uint256 hostEnd = start;
         if (hostEnd < end && url[hostEnd] == "[") {
+            ++hostEnd;
             while (hostEnd < end && url[hostEnd] != "]") {
+                bytes1 c = url[hostEnd];
+                if (!(_isHexDigit(c) || c == ":" || c == ".")) return false;
                 ++hostEnd;
             }
-            if (hostEnd < end) ++hostEnd; // the closing bracket belongs to the host
+            if (hostEnd == end || hostEnd == start + 1) return false; // never closed, or empty
+            ++hostEnd; // the closing bracket belongs to the host
         } else {
             while (hostEnd < end && url[hostEnd] != ":") {
+                bytes1 c = url[hostEnd];
+                bool letterOrDigit = (c >= "0" && c <= "9") || (c >= "a" && c <= "z") || (c >= "A" && c <= "Z");
+                if (!(letterOrDigit || c == "." || c == "-")) return false;
                 ++hostEnd;
             }
+            if (hostEnd == start) return false; // no host
         }
         if (
-            !_isHost(url, start, hostEnd, "127.0.0.1") && !_isHost(url, start, hostEnd, "localhost")
+            !https && !_isHost(url, start, hostEnd, "127.0.0.1") && !_isHost(url, start, hostEnd, "localhost")
                 && !_isHost(url, start, hostEnd, "[::1]")
         ) return false;
         if (hostEnd == end) return true;
-        // a port: ":" and at least one digit, up to the end of the authority
-        if (url[hostEnd] != ":" || hostEnd + 1 == end) return false;
+        // a port: ":" and 1 to 5 digits, up to 65535, up to the end of the authority
+        if (url[hostEnd] != ":" || hostEnd + 1 == end || end - hostEnd - 1 > 5) return false;
+        uint256 port;
         for (uint256 i = hostEnd + 1; i < end; ++i) {
             if (url[i] < "0" || url[i] > "9") return false;
+            port = port * 10 + (uint8(url[i]) - 48);
         }
-        return true;
+        return port <= 65535;
+    }
+
+    /// Whether `c` is a digit or a letter a to f, in either case.
+    function _isHexDigit(bytes1 c) private pure returns (bool) {
+        return (c >= "0" && c <= "9") || (c >= "a" && c <= "f") || (c >= "A" && c <= "F");
     }
 
     /// Whether `url` starts with `prefix`, byte for byte.

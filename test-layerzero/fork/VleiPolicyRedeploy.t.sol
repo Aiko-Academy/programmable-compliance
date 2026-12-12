@@ -1658,6 +1658,28 @@ contract VleiPolicyRedeployTest is ForkBase {
         _configureAccepted(l, w, p);
     }
 
+    /// R2b-5d item 3: a single address is parsed in plain Solidity, as the parts of VERIFIERS and CONDUITS are, so 40 hex
+    /// digits without 0x are refused (vm.envAddress accepted them, measured 2026-12-12). SIGNER, MODEL_WRAP,
+    /// MODEL_POLICY and NEW_WRAP for deployPolicy(), then NEW_POLICY for configurePolicy(), each written without 0x in
+    /// turn, are refused before any write, naming the variable; written with 0x, configurePolicy() is accepted.
+    function test_Sepolia_DeployAndConfigure_RefuseASingleAddressWrittenWithout0x_NamingIt() public {
+        Leg memory l = _sepolia();
+        (address w, address p) = _readyToConfigure(l);
+        string[4] memory names = ["SIGNER", "MODEL_WRAP", "MODEL_POLICY", "NEW_WRAP"];
+        address[4] memory values = [S, l.modelWrap, l.modelPolicy, w];
+        for (uint256 i; i < names.length; ++i) {
+            _env(names[i], _digits(values[i]));
+            _refused(
+                "deployPolicy()", _words(names[i]), string.concat("deployPolicy with ", names[i], " written without 0x")
+            );
+            _env(names[i], vm.toString(values[i]));
+        }
+        _env("NEW_POLICY", _digits(p));
+        _refused("configurePolicy()", _words("NEW_POLICY"), "configurePolicy with NEW_POLICY written without 0x");
+        _env("NEW_POLICY", vm.toString(p));
+        _configureAccepted(l, w, p);
+    }
+
     /// The 40 hex digits of `a`, in lower case, without 0x.
     function _digits(address a) internal pure returns (string memory) {
         return vm.replace(vm.toLowercase(vm.toString(a)), "0x", "");

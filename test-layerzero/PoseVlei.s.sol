@@ -42,9 +42,11 @@ import {VleiAttestationPolicy} from "./VleiAttestationPolicy.sol";
 ///         The model wrapper and the old policy are only read: the old policy belongs to another account. Every value
 ///         comes from a getter or from the root file. The policyManager() of MODEL_WRAP, NEW_WRAP and MODEL_POLICY is
 ///         read by its signature with a static call: no answer, or a word wider than an address, is refused naming the
-///         variable. Each refusal reverts before any write and names what it refused, never the text of a variable: a
-///         single address is read by vm.envAddress, and VERIFIERS and CONDUITS are split and each part checked (0x and
-///         40 hex digits) in plain Solidity, before any cheatcode sees it.
+///         variable. Each refusal reverts before any write and names what it refused, never the text of a variable:
+///         every variable, `poser()`'s and `retirer()`'s included, is read only after vm.envExists (a value that is not
+///         valid UTF-8 reads as unset), as text, and parsed in plain Solidity before any other cheatcode sees it (an
+///         address 0x and 40 hex digits, a fingerprint 0x and 64, a number decimal digits or 0x and up to 64 hex
+///         digits); VERIFIERS and CONDUITS are split and each part checked the same way.
 ///
 ///         Env of both: SIGNER (the owner of the manager, the address that signs), MODEL_WRAP (the predecessor wrapper),
 ///         MODEL_POLICY (the predecessor vLEI policy, last in MODEL_WRAP's lists), NEW_WRAP (the successor wrapper:
@@ -86,17 +88,18 @@ contract PoseVlei is Script {
     }
 
     function poser() external {
-        AtelierPolicyManager mgr = AtelierPolicyManager(vm.envAddress("MANAGER"));
-        address wrap = vm.envAddress("WRAP");
-        uint8 side = uint8(vm.envUint("SIDE"));
-        uint8 roleMask = uint8(vm.envUint("ROLE_MASK"));
-        uint32 maxAge = uint32(vm.envUint("MAX_AGE"));
-        bytes32 root = vm.envBytes32("ROOT_AID");
-        bytes32 termsHash = vm.envBytes32("TERMS_HASH");
-        uint8 allocation = uint8(vm.envUint("ALLOCATION"));
-        bytes32 disputeRef = vm.envBytes32("DISPUTE_REF");
-        address verifier = vm.envAddress("VLEI_VERIFIER");
-        address conduit = vm.envOr("CONDUIT", address(0));
+        AtelierPolicyManager mgr = AtelierPolicyManager(_address("MANAGER"));
+        address wrap = _address("WRAP");
+        uint8 side = uint8(_number("SIDE"));
+        uint8 roleMask = uint8(_number("ROLE_MASK"));
+        uint32 maxAge = uint32(_number("MAX_AGE"));
+        bytes32 root = _fingerprint("ROOT_AID");
+        bytes32 termsHash = _fingerprint("TERMS_HASH");
+        uint8 allocation = uint8(_number("ALLOCATION"));
+        bytes32 disputeRef = _fingerprint("DISPUTE_REF");
+        address verifier = _address("VLEI_VERIFIER");
+        address conduit; // optional: unset or empty, no conduit
+        if (bytes(_text("CONDUIT")).length != 0) conduit = _address("CONDUIT");
 
         bytes32[] memory leg = new bytes32[](3);
         leg[0] = keccak256("from");
@@ -118,9 +121,9 @@ contract PoseVlei is Script {
 
     /// @notice Takes the policy out of the wrapper's list (both selectors). Env: MANAGER, WRAP, POLICY.
     function retirer() external {
-        AtelierPolicyManager mgr = AtelierPolicyManager(vm.envAddress("MANAGER"));
-        address wrap = vm.envAddress("WRAP");
-        address pol = vm.envAddress("POLICY");
+        AtelierPolicyManager mgr = AtelierPolicyManager(_address("MANAGER"));
+        address wrap = _address("WRAP");
+        address pol = _address("POLICY");
         bytes4[2] memory sels = [SEL_TRANSFER, SEL_TRANSFER_FROM];
         vm.startBroadcast();
         for (uint256 i; i < 2; ++i) {
@@ -359,7 +362,7 @@ contract PoseVlei is Script {
         view
         returns (address[] memory missing)
     {
-        string memory raw = vm.envString("VERIFIERS");
+        string memory raw = _text("VERIFIERS");
         if (bytes(raw).length == 0) {
             revert("PoseVlei: VERIFIERS is empty: a vLEI policy with no verifier refuses every transfer");
         }
@@ -390,6 +393,9 @@ contract PoseVlei is Script {
         view
         returns (address[] memory missing)
     {
+        if (!vm.envExists("CONDUITS")) {
+            revert("PoseVlei: CONDUITS is required: old:new address pairs joined by commas, possibly empty");
+        }
         string memory raw = vm.envString("CONDUITS");
         if (bytes(raw).length == 0) return new address[](0);
         bytes[] memory pairs = _split(bytes(raw), ",");
@@ -497,18 +503,68 @@ contract PoseVlei is Script {
         append = !done;
     }
 
-    /// The address in variable `name`, required: unset (vm.envExists) or empty, it is refused naming it. It is parsed by
-    /// vm.envAddress, never by a cheatcode given its text: forge masks what its env cheatcodes return and their parse
-    /// errors, and prints the argument of any other cheatcode in a failed run's trace.
-    function _address(string memory name) internal view returns (address) {
-        string memory raw;
+    /// The text of variable `name`, "" when unset. vm.envExists comes first: it reads a value that is not valid UTF-8
+    /// as unset, where vm.envString's error would quote it.
+    function _text(string memory name) internal view returns (string memory raw) {
         if (vm.envExists(name)) raw = vm.envString(name);
-        if (bytes(raw).length == 0) revert(string.concat("PoseVlei: ", name, " is required"));
-        try vm.envAddress(name) returns (address a) {
-            return a;
-        } catch {
-            revert(string.concat("PoseVlei: ", name, " is not an address"));
+    }
+
+    /// The text of variable `name`, required: unset or empty, it is refused naming it.
+    function _required(string memory name) internal view returns (bytes memory raw) {
+        raw = bytes(_text(name));
+        if (raw.length == 0) revert(string.concat("PoseVlei: ", name, " is required"));
+    }
+
+    /// The address in variable `name`, required, 0x and 40 hex digits read in plain Solidity: forge prints the argument
+    /// of any non-env cheatcode in a failed run's trace, and its env parse errors quote a value with an escaped
+    /// character (a trailing carriage return); vm.envAddress also took 40 hex digits without 0x. A refusal names the
+    /// variable only.
+    function _address(string memory name) internal view returns (address) {
+        (bool ok, uint256 v) = _hexValue(_required(name), 40, 40);
+        if (!ok) revert(string.concat("PoseVlei: ", name, " is not an address (0x and 40 hex digits)"));
+        return address(uint160(v));
+    }
+
+    /// The fingerprint in variable `name`, required, 0x and 64 hex digits read in plain Solidity.
+    function _fingerprint(string memory name) internal view returns (bytes32) {
+        (bool ok, uint256 v) = _hexValue(_required(name), 64, 64);
+        if (!ok) revert(string.concat("PoseVlei: ", name, " is not a fingerprint (0x and 64 hex digits)"));
+        return bytes32(v);
+    }
+
+    /// The whole number in variable `name`, required: decimal digits, or 0x and 1 to 64 hex digits, read in plain
+    /// Solidity.
+    function _number(string memory name) internal view returns (uint256 v) {
+        bytes memory raw = _required(name);
+        bool ok;
+        if (raw.length > 1 && raw[0] == "0" && raw[1] == "x") {
+            (ok, v) = _hexValue(raw, 1, 64);
+        } else {
+            ok = true;
+            for (uint256 i; ok && i < raw.length; ++i) {
+                uint8 c = uint8(raw[i]);
+                ok = c >= 0x30 && c <= 0x39 && v <= (type(uint256).max - (c - 0x30)) / 10;
+                if (ok) v = v * 10 + (c - 0x30);
+            }
         }
+        if (!ok) {
+            revert(string.concat("PoseVlei: ", name, " is not a whole number (decimal digits, or 0x and hex digits)"));
+        }
+    }
+
+    /// `raw` read as 0x and `min` to `max` hex digits (either case), in plain Solidity.
+    function _hexValue(bytes memory raw, uint256 min, uint256 max) internal pure returns (bool ok, uint256 v) {
+        ok = raw.length >= min + 2 && raw.length <= max + 2 && raw[0] == "0" && raw[1] == "x";
+        for (uint256 i = 2; ok && i < raw.length; ++i) {
+            uint8 c = uint8(raw[i]);
+            uint8 digit;
+            if (c >= 0x30 && c <= 0x39) digit = c - 0x30; // 0-9
+            else if (c >= 0x61 && c <= 0x66) digit = c - 0x57; // a-f
+            else if (c >= 0x41 && c <= 0x46) digit = c - 0x37; // A-F
+            else ok = false;
+            v = (v << 4) | digit;
+        }
+        if (!ok) v = 0;
     }
 
     /// The address in variable `name`, required, with code on this chain.

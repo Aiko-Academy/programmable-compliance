@@ -264,6 +264,23 @@ contract PredecessorFactsTest is ForkBase {
         _contains(vm.toLowercase(reason), "required", "the refusal says the variable is required");
     }
 
+    /// R2b-5d (review M7): this file's external callForkAt answers the test contract itself only, as ForkBase's
+    /// forkAtFrom does: another caller is refused, with a reason, before PC_RPC_999999999 is read.
+    function test_CallForkAt_RefusesAnotherCaller_BeforeReadingTheVariable() public {
+        assertEq(bytes(vm.envOr("PC_RPC_999999999", string(""))).length, 0, "precondition: PC_RPC_999999999 is unset");
+        vm.prank(makeAddr("r2b5d a contract on a fork that calls callForkAt back"));
+        try this.callForkAt(UNSET_CHAIN, 1) returns (uint256) {
+            revert("callForkAt called by another address than the test contract forked");
+        } catch (bytes memory data) {
+            assertGt(data.length, 0, "the refusal of another caller carries a reason");
+            string memory reason = _reason(data);
+            assertFalse(
+                vm.contains(vm.toLowercase(reason), "required"),
+                string.concat("another caller is refused before the variable is read, not for the unset variable: ", reason)
+            );
+        }
+    }
+
     function test_ForkAt_PrunedSepoliaState_RevertsNamingTheChain() public {
         string memory reason = _forkAtRevert(SEPOLIA, 1);
         _contains(reason, "11155111", "the refusal names the chain");
@@ -315,7 +332,12 @@ contract PredecessorFactsTest is ForkBase {
 
     // ── external entry points, so that a revert can be caught ────────────────────────────────────────
 
+    /// It answers this test contract only, checked before PC_RPC_<chainId> is read, as ForkBase's forkAtFrom does
+    /// (R2b-5d, review M7): a contract the fork holds could otherwise call it back and make the test open a fork.
     function callForkAt(uint256 chainId, uint256 blockNumber) external returns (uint256) {
+        if (msg.sender != address(this)) {
+            revert("callForkAt answers the test contract itself only: another caller is refused");
+        }
         return forkAt(chainId, blockNumber);
     }
 

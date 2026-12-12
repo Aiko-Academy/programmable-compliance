@@ -31,10 +31,11 @@ interface IRegistryOwner {
 ///         cannot undo: the earlier registration transactions keep the old values in their calldata, in the chain's
 ///         history.
 ///
-///         Env, all required, no default, each checked with vm.envExists then read with vm.envAddress: SIGNER (the owner
-///         of both registries, the previous deployer), ACCOUNT (the tracker's party address), IDENTITY_REGISTRY and
-///         KYB_REGISTRY (the pin's IDS_SRC and CREDS_SRC on Sepolia, IDS_DST and CREDS_DST on Arbitrum Sepolia). An
-///         unset or empty variable, or one that is not an address, is refused, naming it and never quoting its value.
+///         Env, all required, no default, each checked with vm.envExists, read with vm.envString and parsed in plain
+///         Solidity (0x and 40 hex digits): SIGNER (the owner of both registries, the previous deployer), ACCOUNT (the
+///         tracker's party address), IDENTITY_REGISTRY and KYB_REGISTRY (the pin's IDS_SRC and CREDS_SRC on Sepolia,
+///         IDS_DST and CREDS_DST on Arbitrum Sepolia). An unset or empty variable, or one that is not an address, is
+///         refused, naming it and never quoting its value.
 ///         Reached through test-layerzero/run-step.mjs.
 contract ReplaceIdentity is Script {
     /// The KYB credential type.
@@ -204,18 +205,32 @@ contract ReplaceIdentity is Script {
         );
     }
 
-    /// A required address from the environment, no default: unset (vm.envExists) or empty, it is refused naming it.
-    /// It is parsed by vm.envAddress, never by a cheatcode given its text: forge masks what its env cheatcodes return
-    /// and their parse errors, and prints the argument of any other cheatcode in a failed run's trace.
+    /// A required address from the environment, no default: unset (vm.envExists, which also reads a value that is not
+    /// valid UTF-8 as unset) or empty, it is refused naming it. Its text is parsed in plain Solidity, 0x and 40 hex
+    /// digits: forge prints the argument of any non-env cheatcode in a failed run's trace, and vm.envAddress's parse
+    /// error quotes a value with an escaped character (a trailing carriage return) and takes 40 hex digits without 0x.
     function _envAddress(string memory name) private view returns (address) {
-        string memory value;
-        if (vm.envExists(name)) value = vm.envString(name);
-        require(bytes(value).length != 0, string.concat("ReplaceIdentity: ", name, " is required, no default"));
-        try vm.envAddress(name) returns (address parsed) {
-            return parsed;
-        } catch {
-            revert(string.concat("ReplaceIdentity: ", name, " is not an address"));
+        bytes memory value;
+        if (vm.envExists(name)) value = bytes(vm.envString(name));
+        require(value.length != 0, string.concat("ReplaceIdentity: ", name, " is required, no default"));
+        bool ok = value.length == 42 && value[0] == "0" && value[1] == "x";
+        uint160 v;
+        for (uint256 i = 2; ok && i < 42; ++i) {
+            uint8 c = uint8(value[i]);
+            uint8 digit;
+            if (c >= 0x30 && c <= 0x39) digit = c - 0x30; // 0-9
+            else if (c >= 0x61 && c <= 0x66) digit = c - 0x57; // a-f
+            else if (c >= 0x41 && c <= 0x46) digit = c - 0x37; // A-F
+            else ok = false;
+            v = (v << 4) | digit;
         }
+        require(
+            ok,
+            string.concat(
+                "ReplaceIdentity: ", name, " is not an address (0x and 40 hex digits; its value is not printed)"
+            )
+        );
+        return address(v);
     }
 
     /// The slot of word 0 of AtelierCreds._credentials[ccid][KYB] (its only state variable, slot 0).

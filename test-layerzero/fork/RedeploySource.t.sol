@@ -1571,6 +1571,188 @@ contract RedeploySourceTest is ForkBase {
         assertEq(BeneficiaryMirrorGate(g.gate).thresholdOf(org2), 1, "the second organisation's threshold");
     }
 
+    // ═══ R2b-5d item 1: KEYS and THRESHOLDS split and parsed in plain Solidity ═══════════════════════
+    // Measured on forge 1.8.5 before this unit (2026-12-12): mirrorKeys() handed KEYS and THRESHOLDS to vm.split, whose
+    // argument forge prints in a failed run's trace, and its refusal quoted the malformed pair: a 64-hex value typed in
+    // a pair was printed 6 times by `forge script ... -vvvv`, in the Error line at default verbosity too (security L4,
+    // review M2). The refusal of a malformed pair names the variable and the pair's position, never its text. What
+    // forge prints is witnessed by test-layerzero/script-values.forge.test.mjs.
+
+    /// A malformed pair carrying a 64-hex value (made up here, never a key) where the key or the number goes, at a
+    /// position other than 0: refused before any write, the reason naming KEYS or THRESHOLDS and the position ("pair
+    /// <i>" or "position <i>", counted from 0), holding neither the pair's text nor any run of eight hex digits of the
+    /// value.
+    function test_MirrorKeys_AMalformedPair_IsRefusedNamingTheVariableAndItsPosition_NeverItsText() public {
+        selectSepolia();
+        address script = _script();
+        Gen memory g = _newGeneration();
+        string memory good = _pair(MODEL_ORG, MODEL_MIRRORED_SIGNER);
+        string memory typed = vm.toString(keccak256("r2b5d a 64-hex value typed where a key goes, never a key"));
+        string memory withOrg = string.concat(vm.toString(MODEL_ORG), ":", typed);
+
+        _envMirrorKeys(S, BENEFICIARY_GATE, g.gate, string.concat(good, ",", good, ",", withOrg), "");
+        _refusedWithoutItsText(
+            _run(script, IRedeploySource.mirrorKeys.selector),
+            "KEYS",
+            2,
+            withOrg,
+            typed,
+            "mirrorKeys() with a 64-hex value in the key slot of KEYS pair 2"
+        );
+
+        _envMirrorKeys(S, BENEFICIARY_GATE, g.gate, string.concat(good, ",", typed), "");
+        _refusedWithoutItsText(
+            _run(script, IRedeploySource.mirrorKeys.selector),
+            "KEYS",
+            1,
+            typed,
+            typed,
+            "mirrorKeys() with KEYS pair 1 a 64-hex value alone"
+        );
+
+        _envMirrorKeys(S, BENEFICIARY_GATE, g.gate, good, string.concat(_threshold(MODEL_ORG, 0), ",", withOrg));
+        _refusedWithoutItsText(
+            _run(script, IRedeploySource.mirrorKeys.selector),
+            "THRESHOLDS",
+            1,
+            withOrg,
+            typed,
+            "mirrorKeys() with a 64-hex value where the number of THRESHOLDS pair 1 goes"
+        );
+
+        assertFalse(BeneficiaryMirrorGate(g.gate).keyActive(MODEL_ORG, MODEL_MIRRORED_SIGNER), "nothing sent");
+    }
+
+    /// Passes today, pins the split of the new parser to vm.split's: an empty pair (a leading or a doubled comma), a
+    /// space before the organisation and an upper-case 0X are refused naming the variable; an empty part where a
+    /// THRESHOLDS number goes, and a negative one, too. Accepted control: the organisation's hex digits in upper case
+    /// after a lower-case 0x are read as the same pair, and the key is sent.
+    function test_MirrorKeys_EmptyOrSpacedPartsAreRefused_UpperCaseDigitsAreAccepted() public {
+        selectSepolia();
+        address script = _script();
+        Gen memory g = _newGeneration();
+        string memory good = _pair(MODEL_ORG, MODEL_MIRRORED_SIGNER);
+        string memory orgDigits = vm.replace(vm.toString(MODEL_ORG), "0x", "");
+        string[4] memory keys = [
+            string.concat(",", good),
+            string.concat(good, ",,", good),
+            string.concat(" ", good),
+            string.concat("0X", orgDigits, ":", vm.toString(MODEL_MIRRORED_SIGNER))
+        ];
+        for (uint256 i; i < keys.length; ++i) {
+            _envMirrorKeys(S, BENEFICIARY_GATE, g.gate, keys[i], "");
+            _refusedNaming(
+                _run(script, IRedeploySource.mirrorKeys.selector),
+                "KEYS",
+                string.concat("mirrorKeys() with KEYS \"", keys[i], "\"")
+            );
+        }
+        string[3] memory thresholds = [
+            string.concat(",", _threshold(MODEL_ORG, 0)),
+            string.concat(vm.toString(MODEL_ORG), ":"),
+            string.concat(vm.toString(MODEL_ORG), ":-1")
+        ];
+        for (uint256 i; i < thresholds.length; ++i) {
+            _envMirrorKeys(S, BENEFICIARY_GATE, g.gate, good, thresholds[i]);
+            _refusedNaming(
+                _run(script, IRedeploySource.mirrorKeys.selector),
+                "THRESHOLDS",
+                string.concat("mirrorKeys() with THRESHOLDS \"", thresholds[i], "\"")
+            );
+        }
+        assertFalse(BeneficiaryMirrorGate(g.gate).keyActive(MODEL_ORG, MODEL_MIRRORED_SIGNER), "nothing sent");
+
+        string memory upper =
+            string.concat("0x", vm.toUppercase(orgDigits), ":", vm.toLowercase(vm.toString(MODEL_MIRRORED_SIGNER)));
+        _envMirrorKeys(S, BENEFICIARY_GATE, g.gate, upper, "");
+        Run memory r = _run(script, IRedeploySource.mirrorKeys.selector);
+        _succeeded(r, "mirrorKeys() with the organisation's digits in upper case");
+        assertEq(r.calls, 1, "accepted control: one transaction, the one key");
+        assertTrue(
+            BeneficiaryMirrorGate(g.gate).keyActive(MODEL_ORG, MODEL_MIRRORED_SIGNER),
+            "accepted control: the new gate holds the model's key"
+        );
+    }
+
+    /// The compiled script calls neither vm.split nor vm.parseAddress: its creation code (RedeployBase's included)
+    /// holds neither selector. Control: the same reading finds vm.split in this test contract, which calls it.
+    function test_MirrorKeys_TheCompiledSourceScriptCallsNeitherVmSplitNorVmParseAddress() public view {
+        bytes4[] memory sels = new bytes4[](2);
+        sels[0] = bytes4(keccak256("split(string,string)"));
+        sels[1] = bytes4(keccak256("parseAddress(string)"));
+        bytes4[] memory split = new bytes4[](1);
+        split[0] = sels[0];
+        (bool found, bytes4 which) =
+            _holdsAny(_creationCode("RedeploySource.t.sol:RedeploySourceTest", "this test contract"), split);
+        assertTrue(found, "control: the reading finds vm.split in this test contract, which calls it");
+        bytes memory code = _creationCode(SCRIPT, "test-layerzero/RedeploySource.s.sol with contract RedeploySource");
+        (found, which) = _holdsAny(code, sels);
+        assertFalse(
+            found,
+            string.concat(SCRIPT, " calls vm.split or vm.parseAddress (selector ", vm.toString(bytes32(which)), ")")
+        );
+    }
+
+    /// R2b-5d, the lead's ruling 3: RedeployBase reads the address variables of every RedeploySource and RedeployDest
+    /// step after vm.envExists and parses them in plain Solidity, so 40 hex digits without 0x are refused naming the
+    /// variable (vm.envAddress accepted them, measured 2026-12-12). SIGNER, MODEL_BENEFICIARY_GATE and
+    /// NEW_BENEFICIARY_GATE of mirrorKeys(), each written without 0x in turn, are refused before any write; written
+    /// with 0x, the key is sent (accepted control). What forge prints of these variables is witnessed by
+    /// test-layerzero/script-values.forge.test.mjs, RedeployDest's through reserve() on a local chain.
+    function test_MirrorKeys_AnAddressWrittenWithout0x_IsRefusedNamingIt_TheSameWith0xIsAccepted() public {
+        selectSepolia();
+        address script = _script();
+        Gen memory g = _newGeneration();
+        string memory keys = _pair(MODEL_ORG, MODEL_MIRRORED_SIGNER);
+        string[3] memory names = ["SIGNER", "MODEL_BENEFICIARY_GATE", "NEW_BENEFICIARY_GATE"];
+        address[3] memory values = [S, BENEFICIARY_GATE, g.gate];
+        for (uint256 i; i < names.length; ++i) {
+            _envMirrorKeys(S, BENEFICIARY_GATE, g.gate, keys, "");
+            vm.setEnv(names[i], vm.replace(vm.toLowercase(vm.toString(values[i])), "0x", ""));
+            _refusedNaming(
+                _run(script, IRedeploySource.mirrorKeys.selector),
+                names[i],
+                string.concat("mirrorKeys() with ", names[i], " written as 40 hex digits without 0x")
+            );
+        }
+        assertFalse(BeneficiaryMirrorGate(g.gate).keyActive(MODEL_ORG, MODEL_MIRRORED_SIGNER), "nothing sent");
+        _envMirrorKeys(S, BENEFICIARY_GATE, g.gate, keys, "");
+        Run memory r = _run(script, IRedeploySource.mirrorKeys.selector);
+        _succeeded(r, "mirrorKeys() with every address written with 0x");
+        assertEq(r.calls, 1, "accepted control: one transaction, the one key");
+    }
+
+    /// Refused before any write, naming `variable` and `position`, the reason holding neither `pairText` nor any run of
+    /// eight hex digits of `value` (0x and 64 hex digits).
+    function _refusedWithoutItsText(
+        Run memory r,
+        string memory variable,
+        uint256 position,
+        string memory pairText,
+        string memory value,
+        string memory what
+    ) internal pure {
+        _refusedNaming(r, variable, what);
+        string memory p = vm.toString(position);
+        assertTrue(
+            vm.contains(r.reason, string.concat("pair ", p)) || vm.contains(r.reason, string.concat("position ", p)),
+            string.concat(what, ": the refusal names the position (pair ", p, " or position ", p, "): ", r.reason)
+        );
+        assertFalse(vm.contains(r.reason, pairText), string.concat(what, ": the refusal quotes the pair: ", r.reason));
+        string memory lower = vm.toLowercase(r.reason);
+        bytes memory digits = bytes(vm.toLowercase(value));
+        for (uint256 i = 2; i + 8 <= digits.length; ++i) {
+            bytes memory run = new bytes(8);
+            for (uint256 j; j < 8; ++j) {
+                run[j] = digits[i + j];
+            }
+            assertFalse(
+                vm.contains(lower, string(run)),
+                string.concat(what, ": the refusal holds a run of eight hex digits of the value: ", r.reason)
+            );
+        }
+    }
+
     // ═══ beneficiaryGate(): src-gate-on-adapter ══════════════════════════════════════════════════════
 
     function test_BeneficiaryGate_OneCallSetsTheGateOnTheNewAdapter_ThenReplayMakesNoCall() public {
