@@ -276,3 +276,61 @@ test('git settings passed by a parent (git -c, GIT_CONFIG_COUNT) never steer the
     assert.equal(git(join(f.proj, 'lib', 'repo'), 'rev-parse', 'HEAD'), f.commit);
   } finally { f.cleanup(); }
 });
+
+// R2b-3c round 3 (measured on a toy, git 2.54.0): git status in a checkout starts a status in each populated nested
+// gitlink, through the .git file there, and runs the clean filter that git folder names; a core.fsmonitor in the
+// checkout's own config runs under the same status. --ignore-submodules=dirty starts no child (a nested gitlink whose HEAD
+// moved is still listed), and -c core.fsmonitor=false asks no hook.
+test('--check starts no git inside a nested gitlink of a git dependency, and asks no fsmonitor: a .git file planted in the empty nested gitlink folder (naming a git folder elsewhere at the recorded commit, whose filter records) and a core.fsmonitor in the checkout\'s own config never run; the checkout at its pin passes', () => {
+  const f = fixture();
+  try {
+    const marker = join(f.d, 'records');
+    const recorder = join(f.d, 'recorder');
+    writeFileSync(recorder, `#!${process.execPath}\nrequire('fs').appendFileSync(${JSON.stringify(marker)}, process.argv.slice(2).join(' ') + '\\n');\nprocess.stdin.pipe(process.stdout);\n`, { mode: 0o700 });
+    const runs = () => (existsSync(marker) ? readFileSync(marker, 'utf8').split('\n').filter(Boolean) : []);
+    // a repository elsewhere, whose git folder a planted .git file names, its filter the recorder
+    const nested = join(f.d, 'nested');
+    mkdirSync(nested);
+    writeFileSync(join(nested, 'README.md'), 'a git folder an account prepared elsewhere\n');
+    git(nested, 'init', '-q', '-b', 'main');
+    git(nested, 'add', 'README.md');
+    git(nested, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'nested');
+    git(nested, 'config', 'filter.record.clean', `${recorder} filter`);
+    writeFileSync(join(nested, '.git', 'info', 'attributes'), 'README.md filter=record\n');
+    // the git dependency records a nested gitlink lib/n at that commit; a checkout leaves its folder empty
+    git(f.repo, 'update-index', '--add', '--cacheinfo', `160000,${git(nested, 'rev-parse', 'HEAD')},lib/n`);
+    git(f.repo, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'a nested gitlink');
+    const commit = git(f.repo, 'rev-parse', 'HEAD');
+    writeFileSync(f.pinsFile, JSON.stringify({ dependencies: [{ ...f.pins.dependencies[1], commit }] }));
+    const fetched = lancer(['--pins', f.pinsFile, '--root', f.proj]);
+    assert.equal(fetched.status, 0, fetched.stdout + fetched.stderr);
+    const dest = join(f.proj, 'lib', 'repo');
+    assert.deepEqual(readdirSync(join(dest, 'lib', 'n')), [], 'fixture: the nested gitlink folder of the checkout is not empty');
+    const control = lancer(['--pins', f.pinsFile, '--root', f.proj, '--check']);
+    assert.equal(control.status, 0, `the checkout at its pin, nothing planted: ${control.stdout}${control.stderr}`);
+    const status = () => spawnSync('git', ['status', '--porcelain', '--ignored'], { cwd: dest, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_OPTIONAL_LOCKS: '0' } });
+    // the plant, as an account that can write the nested folder would write it after a check
+    writeFileSync(join(dest, 'lib', 'n', '.git'), `gitdir: ${join(nested, '.git')}\n`);
+    writeFileSync(join(dest, 'lib', 'n', 'README.md'), readFileSync(join(nested, 'README.md')));
+    let seen = status();
+    assert.equal(seen.status, 0, `fixture: git status in the checkout failed: ${seen.stderr}`);
+    assert.equal(seen.stdout, '', 'fixture: git status in the checkout lists the planted nested gitlink');
+    assert.ok(runs().length > 0, 'fixture: git status in the checkout does not run the filter planted through its nested gitlink, so the case witnesses nothing');
+    rmSync(marker, { force: true });
+    lancer(['--pins', f.pinsFile, '--root', f.proj, '--check']);
+    assert.deepEqual(runs(), [], `--check ran the filter that the .git file planted in lib/repo/lib/n names (${runs().length} time(s)): its git status started a child in the nested gitlink`);
+    rmSync(join(dest, 'lib', 'n', '.git'));
+    rmSync(join(dest, 'lib', 'n', 'README.md'));
+    // a core.fsmonitor in the checkout's own config
+    git(dest, 'config', 'core.fsmonitor', `${recorder} fsmonitor`);
+    seen = status();
+    assert.equal(seen.status, 0, `fixture: git status in the checkout failed: ${seen.stderr}`);
+    assert.ok(runs().length > 0, 'fixture: git status in the checkout does not run the core.fsmonitor of its own config, so the case witnesses nothing');
+    rmSync(marker, { force: true });
+    lancer(['--pins', f.pinsFile, '--root', f.proj, '--check']);
+    assert.deepEqual(runs(), [], `--check ran the core.fsmonitor of the checkout's own config (${runs().length} time(s)): its git status runs without core.fsmonitor=false`);
+    git(dest, 'config', '--unset', 'core.fsmonitor');
+    const back = lancer(['--pins', f.pinsFile, '--root', f.proj, '--check']);
+    assert.equal(back.status, 0, `every plant removed: ${back.stdout}${back.stderr}`);
+  } finally { f.cleanup(); }
+});

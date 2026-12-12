@@ -114,7 +114,9 @@ function stateOf(root, dep) {
   if (!existsSync(join(dest, '.git'))) return { state: 'other', why: `${dep.dest} exists and is not a git checkout` };
   const head = git(dest, ['rev-parse', 'HEAD']);
   if (!head.ok || head.out !== dep.commit) return { state: 'other', why: `${dep.dest} is at ${head.out || 'no commit'}, pin is ${dep.commit}` };
-  const dirty = git(dest, ['status', '--porcelain', '--ignored']);
+  // no fsmonitor hook asked, and no git started in a nested gitlink (a .git file written in its folder would name a git
+  // folder whose filters git would run); a nested gitlink whose HEAD moved is still listed
+  const dirty = git(dest, ['-c', 'core.fsmonitor=false', 'status', '--porcelain', '--ignored', '--ignore-submodules=dirty']);
   if (!dirty.ok || dirty.out) return { state: 'other', why: `${dep.dest} has local changes` };
   return { state: 'pinned' };
 }

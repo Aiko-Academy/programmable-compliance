@@ -15,18 +15,32 @@
 //      folder of another mode than 700 or inside the tree; a .env at the top of the tree or a
 //      $HOME/.foundry/foundry.toml, whatever their type (forge reads both into its configuration); no forge on PATH, or
 //      one that is not a regular file of root or this user writable by no one else; a runner not at the top of its git
-//      tree; another origin; a tracked file flagged assume-unchanged or skip-worktree; a remappings.txt at the top of
-//      the tree that git does not track, whatever its type (forge reads it beside foundry.toml);
+//      tree; a git folder that git reads (the tree's, its common one, each submodule's and each git dependency's, found
+//      as git finds them and walked under rule F before git runs there) whose path is not safe, that holds a link, or a
+//      folder or file of another user or writable by group or others (modules/ included, other worktrees' folders under
+//      worktrees/ not walked), or that holds an objects/info/alternates file; a scripts/corridor-deps.json that cannot be
+//      read as its list of dependencies; another origin; a tracked file flagged assume-unchanged or skip-worktree; a
+//      remappings.txt at the top of the tree that git does not track, whatever its type (forge reads it beside
+//      foundry.toml);
 //      a file other than the two trackers, the pin file and corridor-reference.json changed against HEAD (submodules
-//      included) or against the pin's source_commit (git without fsmonitor, without the caller's ignore or attributes
-//      file), or a source_commit that is not an ancestor of HEAD; in test-layerzero/, scripts/ and examples/corridor-fx/,
-//      an untracked file whatever rule ignores it; anywhere in the tree, a tracked file other than those four whose
-//      bytes differ from the index (an edit a clean filter hides); a submodule that is not checked out, that is not at
-//      the commit the tree records for it, that has an entry of its own index flagged, or whose folder is not that
-//      commit and nothing else, read from the disk (a file whose bytes differ, an entry the commit does not hold
-//      whatever rule ignores it, a nested gitlink's folder that is not empty); an entry directly under lib/ that git
-//      does not track and scripts/corridor-deps.json does not name as a dependency's destination (forge maps every
-//      folder of lib/); then the folder of the ethers package run-step loads, or of one of its dependencies, whose path
+//      included) or against the pin's source_commit (git without fsmonitor, without replace refs, without the caller's
+//      ignore or attributes file), or a source_commit that is not an ancestor of HEAD; in test-layerzero/, scripts/ and
+//      examples/corridor-fx/, an untracked file whatever rule ignores it; anywhere in the tree, a tracked file other
+//      than those four whose bytes differ from the index (an edit a clean filter hides), or whose index entry differs
+//      from HEAD's by mode, id or path (a cache-tree hides a staged change from git status), HEAD's files read by
+//      run-step from its commit and trees, each hashed against its id; a submodule, or a git dependency of
+//      scripts/corridor-deps.json, that is not checked out, that is not at the commit the tree records (the pins file
+//      pins) for it, that has an entry of its own index flagged, whose commit or trees do not hash to their ids, whose
+//      folder's path is not safe or that holds a folder of another user or writable by group or others (a nested
+//      gitlink's included), or whose folder is not that commit and nothing else, read from the disk (a file whose bytes
+//      differ, an entry the commit does not hold whatever rule ignores it, a nested gitlink's folder that is not empty):
+//      each submodule checked before git status, which starts no git in it (--ignore-submodules=dirty), nor does
+//      fetch-corridor-deps --check's in a git dependency; a lib/ that cannot be listed, or an entry directly under it
+//      that git does not track and scripts/corridor-deps.json does not name as a dependency's destination (forge maps
+//      every folder of lib/); git and fetch-corridor-deps --check run with PATH, HOME, GIT_NO_LAZY_FETCH=1,
+//      GIT_CONFIG_GLOBAL=/dev/null, GIT_CONFIG_NOSYSTEM=1 and GIT_OPTIONAL_LOCKS=0 only, whatever filter or command a git
+//      folder names;
+//      then the folder of the ethers package run-step loads, or of one of its dependencies, whose path
 //      is not safe, or a folder, file or link inside them that fails the rule (ethers is loaded only after that walk,
 //      and after the checks above of the tree against HEAD, its index and its submodules, by scripts/with-key.mjs
 //      loadEthers, ws's optional modules off); one of those four recorded files absent, a link, not a regular file of
@@ -97,13 +111,23 @@ const STEPS = new Map([
 
 // The variables of the caller that reach forge and with-key; TMPDIR is set to its physical path, the rest by the step.
 const PASSED = ['PATH', 'HOME'];
-// git runs in this tree, never where the caller's environment points (the list of scripts/fetch-corridor-deps.mjs)
-const GIT_LOCATION = /^GIT_(DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|COMMON_DIR|NAMESPACE|PREFIX|CEILING_DIRECTORIES|CONFIG_PARAMETERS|CONFIG_COUNT|CONFIG_KEY_\d+|CONFIG_VALUE_\d+)$/;
-const GIT_ENV = Object.fromEntries(Object.entries(process.env).filter(([k]) => !GIT_LOCATION.test(k)));
-// no lock taken, and no fsmonitor hook asked: git status reads the files themselves; no ignore file or attributes file
-// of the caller's configuration (an ignore list hides an untracked file, a clean filter an edit)
-const GIT_FLAGS = ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.excludesFile=/dev/null',
-  '-c', 'core.attributesFile=/dev/null'];
+// git, and scripts/fetch-corridor-deps.mjs --check, which runs git, get an allowlist too: the caller's PATH and HOME,
+// GIT_NO_LAZY_FETCH=1 (a repository whose config names a promisor remote would otherwise run the upload-pack command
+// it names to fetch a missing object), GIT_CONFIG_GLOBAL=/dev/null and GIT_CONFIG_NOSYSTEM=1 (git reads no
+// $HOME/.gitconfig, $HOME/.config/git/config or system file, which run-step never walks: a filter or core.fsmonitor
+// named there would run), and GIT_OPTIONAL_LOCKS=0 (a git status in a git dependency, as fetch-corridor-deps --check
+// runs it, would otherwise rewrite that index, and run its post-index-change hook, under the caller's umask). No other
+// variable of the caller (ENV_FILE, the PC_RPC_ values, a key under a key's name, GIT_DIR and its kin) reaches git, or a
+// filter, hook or command that a git folder names.
+const GIT_ENV = { ...Object.fromEntries(PASSED.filter((k) => process.env[k] !== undefined).map((k) => [k, process.env[k]])),
+  GIT_NO_LAZY_FETCH: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_OPTIONAL_LOCKS: '0' };
+// no replace ref followed (refs/replace/ shows git another commit or tree under an id), no lock taken, and no fsmonitor
+// hook asked: git status reads the files themselves; no ignore file or attributes file of the caller's configuration
+// (an ignore list hides an untracked file, a clean filter an edit)
+const GIT_FLAGS = ['--no-replace-objects', '--no-optional-locks', '-c', 'core.fsmonitor=false',
+  '-c', 'core.excludesFile=/dev/null', '-c', 'core.attributesFile=/dev/null'];
+// the pins file: the dependencies fetched into lib/, an npm tarball or a git checkout at its commit
+const PINS = 'scripts/corridor-deps.json';
 const UTC = /^\d{4}-\d{2}-\d{2}T\d{6}\.\d{3}Z$/;
 const LINKS_MAX = 8;
 const uid = typeof process.getuid === 'function' ? process.getuid() : null;
@@ -246,31 +270,194 @@ function blobOnDisk(abs, like) {
   return createHash(like.length === 64 ? 'sha256' : 'sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
 }
 
-/** A submodule (a gitlink `sub` of the tree's index, recorded at `commit`): forge compiles through it, and git status
- *  looks into it through its own .git, index, configuration and ignore rules, which can hide an edit or a file. Its
- *  folder is the top of a git work tree of its own (checked out, its git folder naming no other work tree), at the
- *  recorded commit, no entry of its index flagged; and the folder holds that commit and nothing else, read from the
- *  disk and never through the submodule's index, filters or ignore rules: each file of the commit with its bytes, a
- *  nested gitlink as an empty folder (it is not checked out), its own .git, no other entry. */
-function checkSubmodule(sub, commit) {
-  const dir = join(TREE, sub);
+/** The objects `ids` of the repository at `cwd` as its store holds them (git cat-file --batch: no replace ref, no lazy
+ *  fetch, and no hashing by git): a Map from id to { type, content }, an id the store lacks left out. null when git
+ *  fails or prints what cannot be read. */
+function gitObjects(cwd, ids) {
+  const r = spawnSync('git', [...GIT_FLAGS, 'cat-file', '--batch'],
+    { cwd, env: GIT_ENV, input: `${ids.join('\n')}\n`, maxBuffer: 256 * 1024 * 1024 });
+  if (r.status !== 0 || !r.stdout) return null;
+  const out = r.stdout;
+  const objects = new Map();
+  for (let o = 0; o < out.length;) {
+    const nl = out.indexOf(10, o);
+    if (nl < 0) return null;
+    const [id, type, size, ...rest] = out.toString('latin1', o, nl).split(' ');
+    o = nl + 1;
+    if (size === undefined) continue; // "<id> missing" (or ambiguous): not in the store
+    if (rest.length || !/^\d+$/.test(size) || o + Number(size) > out.length) return null;
+    objects.set(id, { type, content: out.subarray(o, o + Number(size)) });
+    o += Number(size) + 1;
+  }
+  return objects;
+}
+
+/** The files of `commit` in the repository at `cwd`, read by run-step from the store and never through git's reading of
+ *  them: the commit and every tree under it are hashed (type, size, content) against their id, so an object that does
+ *  not hash to it (a forged loose object, a substituted pack entry) is refused, and the trees are then read here.
+ *  Returns a Map from each path to { mode, id }, mode 100644, 100755, 120000 or 160000 (a gitlink, not read through), as
+ *  `git ls-tree -r --full-tree` lists them. `where` opens a refusal ('' at the top, '<path>: ' in a checkout of lib/),
+ *  `what` names the commit. */
+function filesOf(cwd, commit, where, what) {
+  const hashed = (type, content) => createHash(commit.length === 64 ? 'sha256' : 'sha1')
+    .update(`${type} ${content.length}\0`).update(content).digest('hex');
+  const read = (ids) => {
+    const objects = gitObjects(cwd, [...new Set(ids)]);
+    if (objects === null) refuse('tree', `${where}git cat-file failed on the objects of ${what}`);
+    return objects;
+  };
+  const c = read([commit]).get(commit);
+  if (!c) refuse('tree', `${where}${what} (${commit.slice(0, 12)}) is missing from its object store`);
+  if (c.type !== 'commit' || hashed('commit', c.content) !== commit) {
+    refuse('tree', `${where}${what} (${commit.slice(0, 12)}) does not hash to its id: a forged or substituted object`);
+  }
+  const root = /^tree ([0-9a-f]+)\n/.exec(c.content.toString('latin1'))?.[1];
+  if (root?.length !== commit.length) refuse('tree', `${where}${what} (${commit.slice(0, 12)}) names no tree`);
+  const raw = commit.length / 2;
+  const files = new Map();
+  for (let level = [[root, '']]; level.length;) {
+    const objects = read(level.map(([id]) => id));
+    const next = [];
+    for (const [id, folder] of level) {
+      const at = folder ? `${folder}/` : 'its top folder';
+      const t = objects.get(id);
+      if (!t) refuse('tree', `${where}${at}: the tree of ${what} there (${id.slice(0, 12)}) is missing from its object store`);
+      if (t.type !== 'tree' || hashed('tree', t.content) !== id) {
+        refuse('tree', `${where}${at}: the tree of ${what} there (${id.slice(0, 12)}) does not hash to its id: a forged or substituted object`);
+      }
+      const b = t.content;
+      for (let o = 0; o < b.length;) {
+        const space = b.indexOf(0x20, o);
+        const nul = space < 0 ? -1 : b.indexOf(0, space + 1);
+        const octal = space < 0 ? '' : b.toString('latin1', o, space);
+        const name = nul < 0 ? '' : b.toString('utf8', space + 1, nul);
+        if (nul < 0 || nul + 1 + raw > b.length || !/^[0-7]{5,6}$/.test(octal) || !name || name === '.' || name === '..' || name.includes('/')) {
+          refuse('tree', `${where}${at}: the tree of ${what} there (${id.slice(0, 12)}) holds an entry that cannot be read`);
+        }
+        const p = folder ? `${folder}/${name}` : name;
+        const oid = b.toString('hex', nul + 1, nul + 1 + raw);
+        o = nul + 1 + raw;
+        const type = parseInt(octal, 8) & 0o170000;
+        if (type === 0o040000) { next.push([oid, p]); continue; }
+        // the mode git gives an entry when it reads it (an old tree may record a file as 100664)
+        const mode = { [0o100000]: parseInt(octal, 8) & 0o100 ? '100755' : '100644', [0o120000]: '120000', [0o160000]: '160000' }[type];
+        if (!mode || files.has(p)) refuse('tree', `${where}${p}: ${what} records an entry there that cannot be read`);
+        files.set(p, { mode, id: oid });
+      }
+    }
+    level = next;
+  }
+  return files;
+}
+
+/** Everything inside the git folder `root` (its physical path, which cheminSur has accepted), with lstat and without
+ *  following a link, under the owner and mode rules of scripts/with-key.mjs's package walk: every folder and file
+ *  belongs to root or the user and is writable by neither group nor others (git reads config, config.worktree, info/,
+ *  hooks/, index, HEAD, refs/, packed-refs, commondir, gitdir, objects/ and modules/, down to a nested submodule's git
+ *  folder, whatever their mode). The folders of the other worktrees under `root`/worktrees/ are not walked (git does not
+ *  read them for this tree; a linked worktree's own is a git folder of its own, walked as such), so no link is accepted
+ *  either: one that stays inside `root` could still lead through a folder left unwalked, and git makes none there.
+ *  Throws an Error that opens with the entry's path. */
+function insideGitFolder(root) {
+  const folders = [root];
+  while (folders.length) {
+    const folder = folders.pop();
+    let names;
+    try { names = readdirSync(folder); } catch { throw new Error(`${folder} cannot be listed`); }
+    for (const name of names) {
+      const p = join(folder, name);
+      let s;
+      try { s = lstatSync(p); } catch { throw new Error(`${p} cannot be read`); }
+      if (s.isSymbolicLink()) throw new Error(`${p} is a link; git would follow it out of what run-step walks`);
+      if (!s.isDirectory() && !s.isFile()) throw new Error(`${p} is neither a folder nor a file`);
+      if (uid !== null && s.uid !== 0 && s.uid !== uid) throw new Error(`${p} belongs to another user`);
+      if (s.mode & 0o022) throw new Error(`${p} is writable by group or others`);
+      if (s.isDirectory() && !(folder === root && name === 'worktrees')) folders.push(p);
+    }
+  }
+}
+
+/** The git folders git reads for the work tree `dir`, found without git: `dir`/.git when it is a folder, or the folder a
+ *  .git file names (`gitdir: <path>`, a relative path read from `dir`), and the common git folder that one's commondir
+ *  file names (a linked worktree's); the .git file and commondir read as git reads them, a trailing CR or LF stripped and
+ *  nothing else. Each is walked under rule F, its path and everything inside it (insideGitFolder), before git runs in
+ *  `dir`: git runs the filters, hooks and commands a git folder's config and info/attributes name. None may hold an
+ *  objects/info/alternates file: git would read objects from a store run-step neither walks nor names. `rel` names the
+ *  checkout ('' for the tree); a refusal opens with the path at fault, absolute for a git folder, so that the cut of a
+ *  refusal line never hides it. Returns how many folders it found (0: no .git in `dir`). */
+function checkGitFolders(dir, rel) {
+  const dotGit = join(dir, '.git');
+  let s;
+  try { s = lstatSync(dotGit); } catch (e) {
+    if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return 0;
+    refuse('tree', `${dotGit} cannot be read`);
+  }
+  let gitDir = dotGit;
+  if (s.isFile()) {
+    let named = '';
+    try { named = readFileSync(dotGit, 'utf8').replace(/[\r\n]+$/, ''); } catch { refuse('tree', `${dotGit} cannot be read`); }
+    if (!/^gitdir: ./.test(named)) refuse('tree', `${dotGit} is a file that names no git folder`);
+    const path = named.slice('gitdir: '.length);
+    // never join(): it would clean a `..` up lexically, and the walk takes it as the kernel does
+    gitDir = isAbsolute(path) ? path : `${dir}${sep}${path}`;
+  }
+  const reads = ` (a git folder git reads for ${rel || 'the tree'}, or the way to it)`;
+  const walked = (p) => {
+    try { const g = cheminSur(p); insideGitFolder(g); return g; } catch (e) { return refuse('tree', `${e.message}${reads}`); }
+  };
+  const folders = [walked(gitDir)];
+  let common = '';
+  try { common = readFileSync(join(folders[0], 'commondir'), 'utf8').replace(/[\r\n]+$/, ''); } catch (e) {
+    if (e.code !== 'ENOENT') refuse('tree', `${join(folders[0], 'commondir')} cannot be read${reads}`);
+  }
+  if (common) folders.push(walked(isAbsolute(common) ? common : `${folders[0]}${sep}${common}`));
+  for (const g of folders) {
+    const alternates = join(g, 'objects', 'info', 'alternates');
+    if (present(alternates)) refuse('tree', `${alternates} exists: git would read objects from another store, which run-step does not walk`);
+  }
+  return folders.length;
+}
+
+/** The dependencies scripts/corridor-deps.json names, read from the tree (a tracked file, held to the index and to HEAD
+ *  by checkTree): each with its destination, one folder directly under lib/, and a git dependency with its full commit.
+ *  Refused, naming the file, when it cannot be read so. */
+function readDependencies() {
+  let deps;
+  try { deps = JSON.parse(readFileSync(join(TREE, PINS), 'utf8')).dependencies; } catch { refuse('tree', `${PINS} cannot be read as JSON`); }
+  if (!Array.isArray(deps)) refuse('tree', `${PINS}: its dependencies are not a list`);
+  for (const d of deps) {
+    if (typeof d?.dest !== 'string' || !/^lib\/[A-Za-z0-9][A-Za-z0-9._-]*$/.test(d.dest)) refuse('tree', `${PINS}: a dependency's dest is not one folder directly under lib/`);
+    if (d.kind === 'git' && !/^([0-9a-f]{40}|[0-9a-f]{64})$/.test(d.commit ?? '')) refuse('tree', `${PINS}: the git dependency ${d.dest} names no full commit`);
+  }
+  return deps;
+}
+
+/** A git checkout under lib/ that forge compiles through, at `rel`: a submodule (a gitlink of the tree's index, at the
+ *  commit HEAD records; git status at the top reads its HEAD and starts no git in it) or a git dependency of
+ *  scripts/corridor-deps.json (at the commit it pins, which nothing but this vouches for). Its folder's path is safe
+ *  (cheminSur) and every folder inside it belongs to root or this user and is writable by neither group nor others; it
+ *  is the top of a git work tree of its own (checked out, its git folder naming no other work tree), at that commit, no
+ *  entry of its index flagged; and the folder holds that commit and nothing else, read from the disk and never through
+ *  the checkout's index, filters or ignore rules: each file of the commit (its commit and trees hashed against their
+ *  ids, filesOf) with its bytes, a nested gitlink as an empty folder (it is not checked out), its own .git, no other
+ *  entry. `what` names the kind, `recorded` the commit. */
+function checkCheckout(rel, commit, what, recorded) {
+  const dir = join(TREE, rel);
+  // the checkout's folder, walked from / (its git folder may be named by an absolute path that never crosses it), and,
+  // below, every folder inside it: an account that could write one would write there after this check
+  try { cheminSur(dir); } catch (e) { refuse('tree', `${e.message} (the folder of the ${what} ${rel})`); }
   const top = git(['rev-parse', '--show-toplevel'], dir);
   let real = null;
   try { real = top && realpathSync.native(top.replace(/\n$/, '')); } catch { /* refused below */ }
-  if (real !== dir) refuse('tree', `${sub} is a submodule that is not checked out: its folder is not the top of a git work tree of its own, and git status would not look into it`);
-  if (git(['rev-parse', 'HEAD'], dir)?.trim() !== commit) refuse('tree', `${sub} is not at the commit the tree records for it (${commit.slice(0, 12)})`);
+  if (real !== dir) refuse('tree', `${rel} is a ${what} that is not checked out: its folder is not the top of a git work tree of its own`);
+  if (git(['rev-parse', 'HEAD'], dir)?.trim() !== commit) refuse('tree', `${rel} is not at ${recorded} (${commit.slice(0, 12)})`);
   const flagged = git(['ls-files', '-v', '-z'], dir);
-  if (flagged === null) refuse('tree', `${sub}: git ls-files failed in the submodule`);
+  if (flagged === null) refuse('tree', `${rel}: git ls-files failed in the ${what}`);
   for (const entry of flagged.split('\0').filter(Boolean)) {
-    if (entry[0] !== 'H') refuse('tree', `${sub}: ${entry.slice(2)} is flagged ${entry[0] === 'M' ? 'unmerged' : 'skip-worktree or assume-unchanged'} in the submodule's own index: git status would not show its edits`);
+    if (entry[0] !== 'H') refuse('tree', `${rel}: ${entry.slice(2)} is flagged ${entry[0] === 'M' ? 'unmerged' : 'skip-worktree or assume-unchanged'} in the ${what}'s own index: git status would not show its edits`);
   }
-  const listing = git(['ls-tree', '--full-tree', '-r', '-z', commit], dir);
-  if (listing === null) refuse('tree', `${sub}: git ls-tree failed on the commit the tree records for it`);
   const files = new Map(), nested = new Set(), folders = new Set();
-  for (const entry of listing.split('\0').filter(Boolean)) {
-    const m = /^([0-7]{6}) (?:blob|commit) ([0-9a-f]{40}|[0-9a-f]{64})\t(.+)$/s.exec(entry);
-    if (!m) refuse('tree', `${sub}: git ls-tree printed an entry it cannot read`);
-    const [, mode, id, p] = m;
+  for (const [p, { mode, id }] of filesOf(dir, commit, `${rel}: `, recorded)) {
     if (mode === '160000') nested.add(p); else files.set(p, { link: mode === '120000', id });
     for (let d = dirname(p); d !== '.'; d = dirname(d)) folders.add(d);
   }
@@ -280,12 +467,18 @@ function checkSubmodule(sub, commit) {
     try {
       const s = lstatSync(join(dir, p));
       same = (link ? s.isSymbolicLink() : s.isFile()) && blobOnDisk(join(dir, p), id) === id;
-    } catch { refuse('tree', `${sub}: ${p}, a file of the commit the tree records for it, cannot be read`); }
-    if (!same) refuse('tree', `${sub}: ${p} differs by its bytes from the commit the tree records for it, which git status does not show`);
+    } catch { refuse('tree', `${rel}: ${p}, a file of ${recorded}, cannot be read`); }
+    if (!same) refuse('tree', `${rel}: ${p} differs by its bytes from ${recorded}, which git status does not show`);
   }
-  // nothing else in the folder: forge reads a remappings.txt there, and any source a remapping or an import names
+  // nothing else in the folder: forge reads a remappings.txt there, and any source a remapping or an import names. Each
+  // folder listed, a nested gitlink's included, belongs to root or this user and is writable by neither group nor others
   const entriesOf = (p) => {
-    try { return lstatSync(join(dir, p)).isDirectory() ? readdirSync(join(dir, p)) : null; } catch { return refuse('tree', `${sub}: ${p} cannot be read`); }
+    let s;
+    try { s = lstatSync(join(dir, p)); } catch { return refuse('tree', `${rel}: ${p} cannot be read`); }
+    if (!s.isDirectory()) return null;
+    if (uid !== null && s.uid !== 0 && s.uid !== uid) refuse('tree', `${join(dir, p)} belongs to another user (a folder of the ${what} ${rel})`);
+    if (s.mode & 0o022) refuse('tree', `${join(dir, p)} is writable by group or others (a folder of the ${what} ${rel})`);
+    try { return readdirSync(join(dir, p)); } catch { return refuse('tree', `${rel}: ${p} cannot be read`); }
   };
   const pending = [['', entriesOf('') ?? []]];
   while (pending.length) {
@@ -295,18 +488,26 @@ function checkSubmodule(sub, commit) {
       if (p === '.git' || files.has(p)) continue;
       const inside = entriesOf(p); // null: not a folder
       if (nested.has(p)) {
-        if (inside === null || inside.length) refuse('tree', `${sub}: its nested gitlink ${p} ${inside ? `holds ${p}/${inside[0]}` : 'is not a folder'}; a nested submodule is not checked out, its folder stays empty`);
+        if (inside === null || inside.length) refuse('tree', `${rel}: its nested gitlink ${p} ${inside ? `holds ${p}/${inside[0]}` : 'is not a folder'}; a nested submodule is not checked out, its folder stays empty`);
       } else if (inside !== null && folders.has(p)) pending.push([p, inside]);
-      else refuse('tree', `${sub}: ${p}${inside === null ? '' : '/'} is not in the commit the tree records for it; nothing untracked may lie inside a submodule, whatever rule ignores it`);
+      else refuse('tree', `${rel}: ${p}${inside === null ? '' : '/'} is not in ${recorded}; nothing untracked may lie inside a ${what}, whatever rule ignores it`);
     }
   }
 }
 
-/** The tree: this runner at the top of its git tree, the public origin, no tracked file hidden from git status, nothing
- *  changed but the four recorded files, each submodule as the tree records it (checkSubmodule), and no remappings.txt
- *  at the top or entry directly under lib/ that git does not track (a named dependency's folder excepted). Returns
- *  HEAD. */
+/** The tree: this runner at the top of its git tree, every git folder git reads walked before git runs there, the
+ *  public origin, no tracked file hidden from git status, nothing changed but the four recorded files (on disk against
+ *  the index, the index against HEAD's commit and trees as run-step reads them), each submodule as HEAD records it and
+ *  each git dependency as scripts/corridor-deps.json pins it (checkCheckout), and no remappings.txt at the top or entry
+ *  directly under lib/ that git does not track (a named dependency's folder excepted). Returns HEAD. */
 function checkTree() {
+  // the git folders found without git, walked with everything inside them before the first git call: the tree's own
+  // and its common one (modules/ included: a submodule's git folder lies there), then each git dependency's
+  // (scripts/corridor-deps.json names their folders); each submodule's once the index names it, below
+  if (!checkGitFolders(TREE, '')) refuse('tree', 'run-step.mjs is not at the top of its git tree');
+  const deps = readDependencies();
+  const gitDeps = deps.filter((d) => d.kind === 'git');
+  for (const d of gitDeps) checkGitFolders(join(TREE, d.dest), d.dest);
   const top = git(['rev-parse', '--show-toplevel']);
   let real = null;
   try { real = top && realpathSync.native(top.trim()); } catch { /* refused below */ }
@@ -327,8 +528,26 @@ function checkTree() {
   if (present(join(TREE, 'remappings.txt')) && !trackedPaths.includes('remappings.txt')) {
     refuse('tree', 'remappings.txt lies at the top of the tree and git does not track it: forge would read its remappings (an ignore rule hides it from git status)');
   }
-  // a submodule (lib/forge-std, which every script compiles through) is looked into whatever the configuration says
-  const status = git(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none']);
+  // the index: its entries, and the submodules it names, whose git folders are walked before git runs in them
+  const index = git(['ls-files', '-s', '-z']);
+  if (index === null) refuse('tree', 'git ls-files -s failed');
+  const staged = new Map();
+  for (const entry of index.split('\0').filter(Boolean)) {
+    const m = /^([0-7]{6}) ([0-9a-f]{40}|[0-9a-f]{64}) \d\t(.+)$/s.exec(entry);
+    if (!m) refuse('tree', 'git ls-files -s printed an entry it cannot read');
+    staged.set(m[3], { mode: m[1], id: m[2] });
+  }
+  const gitlinks = [...staged].filter(([, { mode }]) => mode === '160000').map(([p, { id }]) => [p, id]);
+  for (const [sub] of gitlinks) checkGitFolders(join(TREE, sub), sub);
+  // each submodule checked out at the commit the index records, its files and folders as that commit holds them, its
+  // nested gitlink folders empty, every folder of it held to the owner and mode rule (the index against HEAD, gitlinks
+  // included, is compared below)
+  for (const [sub, commit] of gitlinks) checkCheckout(sub, commit, 'submodule', 'the commit the tree records for it');
+  // --ignore-submodules=dirty, whatever the configuration says: git status starts no git in a submodule, which would
+  // start one in each populated nested gitlink, through a .git file written there after the checks above, and run the
+  // filters or fsmonitor that git folder names; a submodule whose HEAD moved past its gitlink is still listed, and what
+  // lies in a submodule's folder is checkCheckout's
+  const status = git(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=dirty']);
   if (status === null) refuse('tree', 'git status failed');
   const entries = status.split('\0').filter(Boolean);
   for (let i = 0; i < entries.length; i++) {
@@ -349,34 +568,41 @@ function checkTree() {
   // anywhere in the tree (forge also reads contracts/ and the root foundry.toml), an edit a clean filter hides (git
   // status compares what the filter gives back, and trusts the stat a refreshed index records): each tracked file's
   // bytes, as on disk, hashed as a blob against the index's
-  const index = git(['ls-files', '-s', '-z']);
-  if (index === null) refuse('tree', 'git ls-files -s failed');
-  const gitlinks = [];
-  for (const entry of index.split('\0').filter(Boolean)) {
-    const m = /^([0-7]{6}) ([0-9a-f]{40}|[0-9a-f]{64}) \d\t(.+)$/s.exec(entry);
-    if (!m) refuse('tree', 'git ls-files -s printed an entry it cannot read');
-    const [, mode, blob, p] = m;
-    if (mode === '160000') gitlinks.push([p, blob]); // a submodule: checked below, on its own
-    if (mode === '160000' || MAY_DIFFER.has(p)) continue;
+  for (const [p, { mode, id: blob }] of staged) {
+    if (mode === '160000' || MAY_DIFFER.has(p)) continue; // a submodule: checked above, on its own
     let id;
     try { id = blobOnDisk(join(TREE, p), blob); } catch { refuse('tree', `${p} is tracked and cannot be read`); }
     if (id !== blob) refuse('tree', `${p} differs from the index by its bytes, which git status does not show (a clean filter)`);
   }
-  for (const [sub, commit] of gitlinks) checkSubmodule(sub, commit);
+  // the index against HEAD, compared here: git status trusts the index's cache-tree, which can name HEAD's tree ids over
+  // a staged change. HEAD's files are read from its commit and trees, each hashed against its id (filesOf).
+  const head = git(['rev-parse', 'HEAD'])?.trim();
+  if (!/^[0-9a-f]{40}$/.test(head ?? '')) refuse('tree', 'HEAD cannot be read');
+  const atHead = filesOf(TREE, head, '', "HEAD's commit");
+  for (const p of new Set([...atHead.keys(), ...staged.keys()])) {
+    if (MAY_DIFFER.has(p)) continue;
+    const [s, h] = [staged.get(p), atHead.get(p)];
+    if (s && h && s.mode === h.mode && s.id === h.id) continue;
+    refuse('tree', `${p} ${!h ? 'is in the index and not in HEAD' : !s ? 'is in HEAD and not in the index' : 'differs in the index from HEAD by its mode or id'}, which git status does not show (it trusts the index's cache-tree)`);
+  }
   // forge maps every folder of lib/ (libs = ["lib"]: lib/<name> becomes <name>/=lib/<name>/src/) and reads a
   // remappings.txt there: an entry directly under lib/ is tracked (the submodules), or the destination of a
-  // dependency that scripts/corridor-deps.json names (a tracked file, held to the index just above)
-  let named = [], inLib = [];
-  try { named = JSON.parse(readFileSync(join(TREE, 'scripts', 'corridor-deps.json'), 'utf8')).dependencies.map((d) => d.dest); } catch { /* no pins file that can be read: it names no destination */ }
-  try { inLib = readdirSync(join(TREE, 'lib')); } catch { /* no lib folder that can be read: nothing forge would map */ }
+  // dependency that scripts/corridor-deps.json names (a tracked file, held to the index and HEAD just above)
+  const named = deps.map((d) => d.dest);
+  let inLib = [];
+  try { inLib = readdirSync(join(TREE, 'lib')); } catch (e) {
+    // no lib folder: nothing forge would map; one that cannot be listed could hold anything
+    if (e.code !== 'ENOENT') refuse('tree', `lib/ cannot be listed (${e.code}): forge would map folders there that run-step cannot see`);
+  }
   for (const name of inLib) {
     const p = `lib/${name}`;
     if (!named.includes(p) && !trackedPaths.some((t) => t === p || t.startsWith(`${p}/`))) {
       refuse('tree', `${p} is untracked and scripts/corridor-deps.json names no dependency there; no other entry may lie directly under lib/, whatever rule ignores it`);
     }
   }
-  const head = git(['rev-parse', 'HEAD'])?.trim();
-  if (!/^[0-9a-f]{40}$/.test(head ?? '')) refuse('tree', 'HEAD cannot be read');
+  // each git dependency, held as a submodule is: fetch-corridor-deps --check reads it through its own index, filters
+  // and configuration
+  for (const d of gitDeps) checkCheckout(d.dest, d.commit, 'git dependency', `the commit ${PINS} pins for it`);
   return head;
 }
 
@@ -389,6 +615,8 @@ function checkSource(source, head) {
   }
 }
 
+// in git's allowlisted environment: each git call the check makes in a dependency gets GIT_NO_LAZY_FETCH=1 and no
+// variable of the caller but PATH and HOME
 function checkDependencies() {
   const r = spawnSync(process.execPath, [join(TREE, 'scripts', 'fetch-corridor-deps.mjs'), '--check'],
     { cwd: TREE, encoding: 'utf8', env: GIT_ENV });
