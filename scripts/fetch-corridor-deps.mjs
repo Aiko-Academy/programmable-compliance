@@ -17,6 +17,7 @@ import { spawnSync } from 'node:child_process';
 import { join, dirname, resolve, relative, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { shown } from '../examples/corridor-fx/shown.mjs';
 
 const ROOT_DEFAULT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const MARKER = '.pin.json';
@@ -28,7 +29,7 @@ function parseArgs(argv) {
     if (a === '--check') opts.check = true;
     else if (a === '--pins' && argv[i + 1]) opts.pins = argv[++i];
     else if (a === '--root' && argv[i + 1]) opts.root = argv[++i];
-    else { console.error(`unknown argument: ${a}`); process.exit(2); }
+    else { console.error(`unknown argument: ${shown(a)}`); process.exit(2); } // a key typed by mistake must not reach a log
   }
   opts.root = resolve(opts.root);
   opts.pins = resolve(opts.pins ?? join(opts.root, 'scripts', 'corridor-deps.json'));

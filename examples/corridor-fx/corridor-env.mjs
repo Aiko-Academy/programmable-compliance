@@ -14,9 +14,11 @@
 // with the wrong set. After --extra (given once, with at least one pair) every argument but --redeploy is NAME=value,
 // NAME matching [A-Z][A-Z0-9_]* and the value an address; anything else is refused, naming it.
 // A refusal names an argument by the rule of ./shown.mjs (a key typed by mistake, or expanded by the shell from a
-// variable, must not reach a log): a bare word as typed only when it is kebab or an environment name holding an
-// underscore; a pair NAME=value whole only when NAME is name-shaped and the value empty or an address, "NAME"=<value
-// withheld> when only NAME is; anything else is withheld, saying why. A shape is no proof that a word holds no secret.
+// variable, must not reach a log): an empty argument as ""; a bare word as typed only when it is kebab without a digit,
+// an environment name holding an underscore, or one of this script's own names without an underscore (PAYER,
+// BENEFICIARY: OWN_NAMES below); a pair NAME=value whole only when NAME is name-shaped and the value empty or an
+// address, "NAME"=<value withheld> when only NAME is; anything else is withheld, saying why. A shape is no proof that a
+// word holds no secret.
 // What is printed goes to eval: every value printed is an address (0x and 40 hex digits). A tracker value that is not
 // one is refused, naming its variable; an absent or null tracker value is not printed.
 import { readFileSync } from 'node:fs';
@@ -80,11 +82,15 @@ function tracker() {
 const USAGE = 'usage: corridor-env.mjs [--redeploy] [--extra NAME=0x<40 hex digits> ...]';
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 const VARIABLE = /^[A-Z][A-Z0-9_]*$/;
-for (const a of args) if (a.startsWith('-') && a !== '--redeploy' && a !== '--extra') refuse(`unknown flag: ${shown(a)}; ${USAGE}`);
+// The names this script exports that hold no underscore, which shown() alone withholds: tracker()'s two parties (every
+// other name it exports, MODEL_<NAME> and NEW_<NAME> included, holds one). A refusal names them as typed.
+const OWN_NAMES = ['PAYER', 'BENEFICIARY'];
+const named = (a) => shown(a, OWN_NAMES);
+for (const a of args) if (a.startsWith('-') && a !== '--redeploy' && a !== '--extra') refuse(`unknown flag: ${named(a)}; ${USAGE}`);
 const i = args.indexOf('--extra');
 if (i >= 0 && args.indexOf('--extra', i + 1) >= 0) refuse(`--extra is given twice (one --extra, then every NAME=value pair); ${USAGE}`);
 for (const a of i >= 0 ? args.slice(0, i) : args) {
-  if (a !== '--redeploy') refuse(`before --extra, ${shown(a)} is not a known flag (a NAME=value pair goes after --extra); ${USAGE}`);
+  if (a !== '--redeploy') refuse(`before --extra, ${named(a)} is not a known flag (a NAME=value pair goes after --extra); ${USAGE}`);
 }
 const extra = [];
 for (const a of i >= 0 ? args.slice(i + 1) : []) {
@@ -92,9 +98,9 @@ for (const a of i >= 0 ? args.slice(i + 1) : []) {
   const eq = a.indexOf('=');
   const [k, val] = eq < 0 ? [a, ''] : [a.slice(0, eq), a.slice(eq + 1)];
   if (eq < 0 || !VARIABLE.test(k) || val === '') {
-    refuse(`after --extra, ${shown(a)} is not NAME=value (NAME matching [A-Z][A-Z0-9_]*, the value not empty); ${USAGE}`);
+    refuse(`after --extra, ${named(a)} is not NAME=value (NAME matching [A-Z][A-Z0-9_]*, the value not empty); ${USAGE}`);
   }
-  if (!ADDRESS.test(val)) refuse(`after --extra, ${shown(a)}: the value is not an address (0x and 40 hex digits); ${USAGE}`);
+  if (!ADDRESS.test(val)) refuse(`after --extra, ${named(a)}: the value is not an address (0x and 40 hex digits); ${USAGE}`);
   extra.push([k, val]);
 }
 if (i >= 0 && !extra.length) refuse(`--extra with no NAME=value pair after it; ${USAGE}`);

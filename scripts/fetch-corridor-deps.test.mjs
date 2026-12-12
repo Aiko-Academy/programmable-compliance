@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, realpathSync, readdirSync, lstatSync } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join, dirname, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -333,4 +333,80 @@ test('--check starts no git inside a nested gitlink of a git dependency, and ask
     const back = lancer(['--pins', f.pinsFile, '--root', f.proj, '--check']);
     assert.equal(back.status, 0, `every plant removed: ${back.stdout}${back.stderr}`);
   } finally { f.cleanup(); }
+});
+
+// R2b-2h, lead's ruling 7 (code review f250f574): an unknown argument was printed whole ("unknown argument: <a>"), so a
+// key typed by mistake, or expanded by the shell from a variable, reached stderr and from there a log. It is named
+// through shown() of examples/corridor-fx/shown.mjs: whole only when it has the shape of a name, withheld otherwise, an
+// empty argument as "". The secrets are drawn at run time; for a hex value no run of 16 of its digits may be shown, for
+// any other value no window of 12 of its characters. parseArgs refuses before anything is fetched or read.
+const loadingShown = import('../examples/corridor-fx/shown.mjs');
+const LETTERS = 'abcdefghijklmnopqrstuvwxyz';
+const CAPITALS = LETTERS.toUpperCase();
+const draw = (alphabet, n) => Array.from(randomBytes(n), (b) => alphabet[b % alphabet.length]).join('');
+const noHexRun = (f) => { for (;;) { const v = f(); if (!/[0-9a-fA-F]{16}/.test(v)) return v; } };
+const lowerUuid = () => {
+  for (;;) {
+    const h = randomBytes(16).toString('hex');
+    const u = `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+    if (/^[a-f]/.test(u)) return u;
+  }
+};
+// [what, draw returning [the argument, the value it must not show]]
+const UNKNOWN_SECRETS = [
+  ['an upper-case API key typed bare', () => { const k = noHexRun(() => draw(CAPITALS, 1) + draw(CAPITALS + '0123456789', 39)); return [k, k]; }],
+  ['an upper-case API key after --', () => { const k = noHexRun(() => draw(CAPITALS, 1) + draw(CAPITALS + '0123456789', 39)); return [`--${k}`, k]; }],
+  ['0x and 64 hex digits', () => { const k = `0x${randomBytes(32).toString('hex')}`; return [k, k]; }],
+  ['a padded base64 after --', () => { const k = noHexRun(() => randomBytes(32).toString('base64')); return [`--${k}`, k]; }],
+  ['a keyed URL given as --rpc-url=<url>', () => {
+    const k = noHexRun(() => draw(LETTERS + CAPITALS + '0123456789', 32));
+    return [`--rpc-url=https://${draw(LETTERS, 8)}.example.invalid/v2/${k}`, k];
+  }],
+  ['a twelve-word mnemonic joined by hyphens after --', () => { const k = Array.from({ length: 12 }, () => draw(LETTERS, 5)).join('-'); return [`--${k}`, k]; }],
+  ['a lower-case UUID key starting with a letter', () => { const k = lowerUuid(); return [k, k]; }],
+];
+const isHexValue = (v) => /^(0x)?[0-9a-fA-F]+$/.test(v);
+/** The parts of `value` that `text` shows: runs of 16 of its hex digits for a hex value, else windows of 12 characters. */
+function partsOf(text, value) {
+  if (isHexValue(value)) {
+    const d = value.replace(/^0x/, '').toLowerCase();
+    return Array.from({ length: d.length - 15 }, (_, i) => d.slice(i, i + 16)).filter((w) => text.toLowerCase().includes(w));
+  }
+  return Array.from({ length: value.length - 11 }, (_, i) => value.slice(i, i + 12)).filter((w) => text.includes(w));
+}
+const veiled = (text, value) => [value, ...partsOf(text, value)].reduce((t, w) => t.split(w).join('<part of the value>'), text);
+
+test('an unknown argument is named through shown() (R2b-2h): a key typed or expanded by mistake (an upper-case API key, 0x and 64 hex digits, a padded base64, a keyed URL after --rpc-url=, a mnemonic, a lower-case UUID key), alone or after --check, is refused, exit 2, without showing it, "withheld" said, nothing fetched; --bogus is still named whole', async () => {
+  const { shown } = await loadingShown;
+  const f = fixture();
+  try {
+    for (const [what, drawArg] of UNKNOWN_SECRETS) {
+      for (const [where, argsOf] of [['alone', (a) => ['--pins', f.pinsFile, '--root', f.proj, a]], ['after --check', (a) => ['--check', a]]]) {
+        const [arg, value] = drawArg();
+        const r = lancer(argsOf(arg));
+        const out = `${r.stdout}${r.stderr}`;
+        assert.equal(r.status, 2, `${what}, ${where}: exit 2 (stderr: ${veiled(r.stderr, value)})`);
+        assert.match(r.stderr, /unknown argument/, `${what}, ${where}: the refusal says the argument is unknown (stderr: ${veiled(r.stderr, value)})`);
+        const parts = partsOf(out, value);
+        assert.equal(parts.length, 0, `${what}, ${where}: stdout or stderr shows ${parts.length} part(s) of it: ${veiled(out, value)}`);
+        assert.match(r.stderr, /withheld/i, `${what}, ${where}: the refusal says what it withholds (stderr: ${veiled(r.stderr, value)})`);
+        assert.ok(r.stderr.includes(shown(arg)), `${what}, ${where}: the refusal carries shown()'s text ${veiled(shown(arg), value)} (stderr: ${veiled(r.stderr, value)})`);
+        assert.ok(!existsSync(join(f.proj, 'lib')), `${what}, ${where}: nothing fetched`);
+      }
+    }
+    const bogus = lancer(['--pins', f.pinsFile, '--root', f.proj, '--bogus']);
+    assert.equal(bogus.status, 2, `control: --bogus, exit 2 (stderr: ${bogus.stderr})`);
+    assert.ok(bogus.stderr.includes('--bogus'), `control: --bogus is named whole (stderr: ${bogus.stderr})`);
+    assert.ok(!existsSync(join(f.proj, 'lib')), 'control: nothing fetched');
+  } finally { f.cleanup(); }
+});
+
+test('an empty argument is named as "" (R2b-2h, ruling 4): exit 2, "unknown argument" and "" said, nothing withheld', () => {
+  for (const args of [[''], ['--check', '']]) {
+    const r = lancer(args);
+    assert.equal(r.status, 2, `${JSON.stringify(args)}: exit 2 (stderr: ${r.stderr})`);
+    assert.match(r.stderr, /unknown argument/, `${JSON.stringify(args)}: the refusal says the argument is unknown (stderr: ${r.stderr})`);
+    assert.ok(r.stderr.includes('""'), `${JSON.stringify(args)}: the empty argument is named as "" (stderr: ${r.stderr})`);
+    assert.doesNotMatch(r.stderr, /withheld/i, `${JSON.stringify(args)}: nothing is withheld from an empty argument (stderr: ${r.stderr})`);
+  }
 });

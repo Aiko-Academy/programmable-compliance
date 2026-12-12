@@ -25,8 +25,9 @@
 //                 the identifying getter equal to the model's or to a successor already recorded. The transactions of
 //                 forge's broadcast file (default broadcast/<script>/<chainId>/<function>-latest.json) are leads only:
 //                 each is read back by hash, from the signer, its nonce in [nonce, nonce_after), and the range is
-//                 covered with no gap. The successor goes into the pin and the tracker's contracts{}, the replaced value
-//                 into generations[].
+//                 covered with no gap. Each of them has a receipt on chain with status 1 (forge's receipts are leads
+//                 too); a refusal names it by its place, txs[i] in nonce order. The successor goes into the pin and the
+//                 tracker's contracts{}, the replaced value into generations[].
 // source|dest|... the PoseDurcie steps, as before: the addresses printed as `POSE NAME=0x...` replace the tracker's,
 //                 the replaced ones kept under generations[].
 //
@@ -380,6 +381,15 @@ async function record(step, s, { pin: pin0, tracker: tracker0, log, logDir, broa
     if (!txs.some((t) => t.nonce === n)) refuse(`nonce ${n} of [${run.nonce}, ${run.nonceAfter}) has no confirmed transaction: the range has a gap`);
   }
   txs.sort((a, b) => a.nonce - b.nonce);
+  // each recorded transaction's receipt, read on chain (forge's file carries receipts too: leads, never counted): a
+  // status other than 1, or none, refuses the step, naming the transaction by its place in txs, never a value
+  for (const [j, t] of txs.entries()) {
+    const at = `step ${step}: txs[${j}] (transaction ${j + 1} of ${txs.length}, in nonce order)`;
+    const receipt = await rpc(url, 'eth_getTransactionReceipt', [t.tx]);
+    if (!receipt || typeof receipt !== 'object') refuse(`${at} has no receipt on chain ${chain}`);
+    if (receipt.status === undefined || receipt.status === null) refuse(`${at} has a receipt without a status`);
+    if (receipt.status !== '0x1') refuse(`${at} has a receipt whose status is not 1: the transaction reverted, or the chain gave another status (withheld)`);
+  }
 
   pin.successor[chain][s.name] = run.address;
   tracker[side].contracts[key] = run.address;

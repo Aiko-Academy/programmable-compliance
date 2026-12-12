@@ -20,6 +20,7 @@ import { execFileSync } from 'node:child_process';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
+import { shown } from '../examples/corridor-fx/shown.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_RPC = {
@@ -37,7 +38,7 @@ function parseArgs(argv) {
     if (a === '--no-build') o.build = false;
     else if (a === '--reference' && argv[i + 1]) o.reference = resolve(argv[++i]);
     else if (a === '--out' && argv[i + 1]) o.out = resolve(argv[++i]);
-    else throw new Refusal(`unknown argument: ${a}`);
+    else throw new Refusal(`unknown argument: ${shown(a)}`); // a key typed by mistake must not reach a log
   }
   return o;
 }
