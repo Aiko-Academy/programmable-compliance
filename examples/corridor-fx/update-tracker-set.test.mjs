@@ -1375,3 +1375,187 @@ test('corridor-env: the known flags still run (--extra NAME=value adds a variabl
     eqAddr(got.MODEL_WRAP_SRC, pin.predecessor[SEPOLIA].WRAP_SRC, '--redeploy still exports MODEL_WRAP_SRC');
   } finally { rmSync(tree, { recursive: true, force: true }); }
 });
+
+// R2b-2d: after --extra, every argument is NAME=value, NAME matching [A-Z][A-Z0-9_]* and the value not empty; --redeploy
+// stays accepted there, as before. Anything else is refused, exit 2, nothing printed, stderr naming the argument: dropped,
+// a bare word or "NAME=" would leave a tracker variable unexported without a word (eval "$(...)" then keeps whatever the
+// shell held), and a name that is not a variable name would reach an export line. The en and em dash are built from
+// their code points (EN_DASH, EM_DASH above), never typed.
+const AFTER_EXTRA = [
+  ['a flag typed with an en dash (U+2013)', () => [`${EN_DASH}redeploy`]],
+  ['a flag typed with an em dash (U+2014), after a pair', (a) => [`EXTRA_ONE=${a}`, `${EM_DASH}redeploy`]],
+  ['a bare word (a name without "=", if dropped, the tracker\'s RETURN_RECEIVER would go unexported)', () => ['RETURN_RECEIVER']],
+  ['NAME= (an empty value, if dropped, the tracker\'s RETURN_RECEIVER would go unexported)', () => ['RETURN_RECEIVER=']],
+  ['=value (no name)', (a) => [`=${a}`]],
+  ['a lower-case name', (a) => [`return_receiver=${a}`]],
+  ['a mixed-case name', (a) => [`Return_Receiver=${a}`]],
+  ['a name that starts with a digit', (a) => [`1RETURN_RECEIVER=${a}`]],
+  ['a name with a hyphen', (a) => [`RETURN-RECEIVER=${a}`]],
+  ['a name with a space', (a) => [`RETURN RECEIVER=${a}`]],
+  ['an empty argument (a quoted variable left unset)', () => ['']],
+  ['a bare word after a good pair', (a) => [`EXTRA_ONE=${a}`, 'EXTRA_TWO']],
+  ['a flag typed after --extra (two dashes)', (a) => [`EXTRA_ONE=${a}`, '--bogus']],
+  ['a flag typed after --extra (one dash)', (a) => [`EXTRA_ONE=${a}`, '-x']],
+];
+for (const [what, tailOf] of AFTER_EXTRA) {
+  for (const head of [['--extra'], ['--redeploy', '--extra']]) {
+    test(`corridor-env refuses, after --extra, what is not NAME=value (exit 2, nothing printed, the argument named): ${what}${head.length > 1 ? ', with --redeploy' : ''}`, () => {
+      const tree = treeCopy({ pin: pinFixture() });
+      try {
+        const tail = tailOf(addr());
+        const bad = tail.at(-1);
+        const args = [...head, ...tail];
+        const r = envCli(tree, args);
+        assert.equal(r.status, 2, `${JSON.stringify(args)}: exit 2 (stdout: ${r.stdout.slice(0, 160)})`);
+        assert.equal(r.stdout, '', `${JSON.stringify(args)}: nothing printed on stdout`);
+        assert.match(r.stderr, /refused/, `${JSON.stringify(args)}: a refusal on stderr`);
+        if (bad) assert.ok(r.stderr.includes(bad), `${JSON.stringify(args)}: the refusal names ${JSON.stringify(bad)} (stderr: ${r.stderr})`);
+      } finally { rmSync(tree, { recursive: true, force: true }); }
+    });
+  }
+}
+
+test('corridor-env refuses --extra with nothing after it (exit 2, nothing printed, --extra named)', () => {
+  const tree = treeCopy({ pin: pinFixture() });
+  try {
+    for (const args of [['--extra'], ['--redeploy', '--extra']]) {
+      const r = envCli(tree, args);
+      assert.equal(r.status, 2, `${JSON.stringify(args)}: exit 2 (stdout: ${r.stdout.slice(0, 160)})`);
+      assert.equal(r.stdout, '', `${JSON.stringify(args)}: nothing printed on stdout`);
+      assert.match(r.stderr, /refused/, `${JSON.stringify(args)}: a refusal on stderr`);
+      assert.match(r.stderr, /--extra/, `${JSON.stringify(args)}: the refusal names --extra`);
+    }
+  } finally { rmSync(tree, { recursive: true, force: true }); }
+});
+
+test('control: after --extra, names of one letter, with digits and underscores are exported, and --redeploy after the pairs is still accepted', () => {
+  const pin = pinFixture();
+  const tree = treeCopy({ pin });
+  try {
+    const [a, b, c] = [addr(), addr(), addr()];
+    const r = envCli(tree, ['--extra', `A=${a}`, `EXTRA_2=${b}`, `Z_9_=${c}`, '--redeploy']);
+    assert.equal(r.status, 0, r.stderr);
+    const got = Object.fromEntries(exportsOf(r.stdout));
+    eqAddr(got.A, a, 'A');
+    eqAddr(got.EXTRA_2, b, 'EXTRA_2');
+    eqAddr(got.Z_9_, c, 'Z_9_');
+    eqAddr(got.MODEL_WRAP_SRC, pin.predecessor[SEPOLIA].WRAP_SRC, '--redeploy after the pairs still exports MODEL_WRAP_SRC');
+  } finally { rmSync(tree, { recursive: true, force: true }); }
+});
+
+// R2b-2d, lead's rulings after the red step: one --extra only, and a pair after it.
+test('corridor-env refuses a second --extra (exit 2, nothing printed, --extra named)', () => {
+  const tree = treeCopy({ pin: pinFixture() });
+  try {
+    for (const head of [['--extra'], ['--redeploy', '--extra']]) {
+      const args = [...head, `EXTRA_ONE=${addr()}`, '--extra', `EXTRA_TWO=${addr()}`];
+      const r = envCli(tree, args);
+      assert.equal(r.status, 2, `${JSON.stringify(args)}: exit 2 (stdout: ${r.stdout.slice(0, 160)})`);
+      assert.equal(r.stdout, '', `${JSON.stringify(args)}: nothing printed on stdout`);
+      assert.match(r.stderr, /refused/, `${JSON.stringify(args)}: a refusal on stderr`);
+      assert.match(r.stderr, /--extra/, `${JSON.stringify(args)}: the refusal names --extra`);
+    }
+  } finally { rmSync(tree, { recursive: true, force: true }); }
+});
+
+test('corridor-env refuses "--extra --redeploy" with no pair, as --extra with nothing after it (exit 2, nothing printed)', () => {
+  const tree = treeCopy({ pin: pinFixture() });
+  try {
+    const args = ['--extra', '--redeploy'];
+    const r = envCli(tree, args);
+    assert.equal(r.status, 2, `${JSON.stringify(args)}: exit 2 (stdout: ${r.stdout.slice(0, 160)})`);
+    assert.equal(r.stdout, '', `${JSON.stringify(args)}: nothing printed on stdout`);
+    assert.match(r.stderr, /refused/, `${JSON.stringify(args)}: a refusal on stderr`);
+    assert.match(r.stderr, /--extra/, `${JSON.stringify(args)}: the refusal names --extra`);
+  } finally { rmSync(tree, { recursive: true, force: true }); }
+});
+
+// R2b-2d item 5 (lead's ruling): what corridor-env prints goes to eval "$(...)", so every value it prints is an address,
+// "0x" and 40 hex digits in any case. After --extra, a value that is not one is refused, exit 2, nothing on stdout,
+// stderr naming the variable; a tracker value that is not one is refused the same way. The payloads are only passed as
+// arguments (spawnSync, no shell): nothing here runs them.
+const NOT_AN_ADDRESS = [
+  ['a command substitution $(...)', () => 'EXTRA_ONE', () => '$(echo injected)'],
+  ['a backtick command', () => 'EXTRA_ONE', () => '`echo injected`'],
+  ['an address followed by ";" and a command', () => 'RETURN_RECEIVER', (a) => `${a};echo injected`],
+  ['an address followed by a space and a word', () => 'EXTRA_ONE', (a) => `${a} injected`],
+  ['an address followed by a newline and a second export', () => 'EXTRA_ONE', (a) => `${a}\nexport PATH=/nowhere`],
+  ['a decimal number', () => 'EXTRA_ONE', () => '12345'],
+  ['an address one hex digit short (39)', () => 'EXTRA_ONE', (a) => a.slice(0, 41)],
+  ['an address one hex digit long (41)', () => 'EXTRA_ONE', (a) => `${a}0`],
+  ['an address without its 0x', () => 'EXTRA_ONE', (a) => a.slice(2)],
+];
+for (const [what, nameOf, valueOf] of NOT_AN_ADDRESS) {
+  for (const head of [['--extra'], ['--redeploy', '--extra']]) {
+    test(`corridor-env refuses, after --extra, a value that is not an address (exit 2, nothing printed, the variable named): ${what}${head.length > 1 ? ', with --redeploy' : ''}`, () => {
+      const tree = treeCopy({ pin: pinFixture() });
+      try {
+        const name = nameOf();
+        const args = [...head, `EXTRA_TWO=${addr()}`, `${name}=${valueOf(addr())}`];
+        const r = envCli(tree, args);
+        assert.equal(r.status, 2, `${JSON.stringify(args)}: exit 2 (stdout: ${r.stdout.slice(0, 160)})`);
+        assert.equal(r.stdout, '', `${JSON.stringify(args)}: nothing printed on stdout`);
+        assert.match(r.stderr, /refused/, `${JSON.stringify(args)}: a refusal on stderr`);
+        assert.match(r.stderr, new RegExp(`\\b${name}\\b`), `${JSON.stringify(args)}: the refusal names ${name} (stderr: ${r.stderr})`);
+      } finally { rmSync(tree, { recursive: true, force: true }); }
+    });
+  }
+}
+
+// A tracker value that is not an address. corridor-env reads the tracker beside it, at
+// <its tree>/test-layerzero/deployments-leg/fx-corridor.json; treeCopy() lays the frozen fixture there in a temporary
+// copy of the tree, and these tests overwrite that copy with an edited fixture: the script is run unedited, from the copy.
+const TRACKER_NOT_AN_ADDRESS = [
+  ['RETURN_RECEIVER written as a sentence around its address (the shape of a superseded entry)', 'RETURN_RECEIVER',
+    (t) => { t.source.contracts.RETURN_RECEIVER = `${t.source.contracts.RETURN_RECEIVER} (bound to the current composer)`; }],
+  ['PAYER carrying a command substitution', 'PAYER', (t) => { t.parties.adresses.payeur = '$(echo injected)'; }],
+  ['LZ_ENDPOINT_V2 followed by a newline and a second export', 'LZ_ENDPOINT_V2', (t) => { t.lzEndpointV2 = `${t.lzEndpointV2}\nexport PATH=/nowhere`; }],
+  ['COMPOSER_ARBITRUM_FX one hex digit short', 'COMPOSER_ARBITRUM_FX',
+    (t) => { t.destination.contracts.COMPOSER_ARBITRUM_FX = t.destination.contracts.COMPOSER_ARBITRUM_FX.slice(0, 41); }],
+  ['SWAP_ROUTER written as a JSON number', 'SWAP_ROUTER', (t) => { t.destination.uniswapV3Canonical.SwapRouter02 = 12345; }],
+];
+for (const [what, name, edit] of TRACKER_NOT_AN_ADDRESS) {
+  test(`corridor-env refuses a tracker value that is not an address (exit 2, nothing printed, the variable named): ${what}`, () => {
+    const tree = treeCopy({ pin: pinFixture() });
+    try {
+      const tracker = readTracker();
+      edit(tracker);
+      writeFileSync(join(tree, TRACKER_REL), JSON.stringify(tracker, null, 2) + '\n');
+      for (const args of [[], ['--extra', `EXTRA_ONE=${addr()}`]]) {
+        const r = envCli(tree, args);
+        assert.equal(r.status, 2, `${JSON.stringify(args)}: exit 2 (stdout: ${r.stdout.slice(0, 160)})`);
+        assert.equal(r.stdout, '', `${JSON.stringify(args)}: nothing printed on stdout`);
+        assert.match(r.stderr, /refused/, `${JSON.stringify(args)}: a refusal on stderr`);
+        assert.match(r.stderr, new RegExp(`\\b${name}\\b`), `${JSON.stringify(args)}: the refusal names ${name} (stderr: ${r.stderr})`);
+      }
+    } finally { rmSync(tree, { recursive: true, force: true }); }
+  });
+}
+
+test('control: after --extra, an address in lower case, in mixed case (checksummed) and in upper-case hex digits is exported', () => {
+  const tree = treeCopy({ pin: pinFixture() });
+  try {
+    const [a, b, c] = [addr(), addr(), addr()];
+    const given = { EXTRA_ONE: lc(a), EXTRA_TWO: b, EXTRA_THREE: `0x${c.slice(2).toUpperCase()}` };
+    assert.notEqual(b, lc(b), 'fixture: the checksummed address carries upper-case letters');
+    for (const head of [['--extra'], ['--redeploy', '--extra']]) {
+      const r = envCli(tree, [...head, ...Object.entries(given).map(([k, v]) => `${k}=${v}`)]);
+      assert.equal(r.status, 0, `${head.join(' ')}: ${r.stderr}`);
+      const got = Object.fromEntries(exportsOf(r.stdout));
+      for (const [k, v] of Object.entries(given)) eqAddr(got[k], v, `${head.join(' ')}: ${k}`);
+    }
+  } finally { rmSync(tree, { recursive: true, force: true }); }
+});
+
+test('control: the frozen tracker and the pin print only addresses, with or without --redeploy', () => {
+  const tree = treeCopy({ pin: pinFixture() });
+  try {
+    for (const args of [[], ['--redeploy']]) {
+      const r = envCli(tree, args);
+      assert.equal(r.status, 0, `${JSON.stringify(args)}: ${r.stderr}`);
+      const lines = r.stdout.split('\n').filter(Boolean);
+      assert.ok(lines.length > 0, `${JSON.stringify(args)}: something is exported`);
+      for (const l of lines) assert.match(l, /^export [A-Z][A-Z0-9_]*=0x[0-9a-fA-F]{40}$/, `${JSON.stringify(args)}: a printed line that is not an address export`);
+    }
+  } finally { rmSync(tree, { recursive: true, force: true }); }
+});

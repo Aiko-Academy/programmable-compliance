@@ -9,7 +9,10 @@
 //                        not an address.
 // Any other flag (the plan's old --reprise among them), and before --extra any argument that is not one of the two
 // flags, is refused, exit 2 with nothing printed: a silent fallback to the tracker's exports would let eval "$(...)" run
-// on with the wrong set.
+// on with the wrong set. After --extra (given once, with at least one pair) every argument but --redeploy is NAME=value,
+// NAME matching [A-Z][A-Z0-9_]* and the value an address; anything else is refused, naming it.
+// What is printed goes to eval: every value printed is an address (0x and 40 hex digits). A tracker value that is not
+// one is refused, naming its variable; an absent or null tracker value is not printed.
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +20,7 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
 const PIN_REL = 'test-layerzero/deployments-leg/redeploy-neutral-tag.json';
+const TRACKER_REL = 'test-layerzero/deployments-leg/fx-corridor.json';
 
 function refuse(reason) {
   console.error(`corridor-env: refused: ${reason}`);
@@ -48,7 +52,7 @@ function redeploy() {
 }
 
 function tracker() {
-  const tr = JSON.parse(readFileSync(join(here, '..', '..', 'test-layerzero', 'deployments-leg', 'fx-corridor.json'), 'utf8'));
+  const tr = JSON.parse(readFileSync(join(here, '..', '..', ...TRACKER_REL.split('/')), 'utf8'));
   const s = tr.source.contracts, d = tr.destination.contracts, uni = tr.destination.uniswapV3Canonical;
   return {
     LZ_ENDPOINT_V2: tr.lzEndpointV2,
@@ -62,15 +66,37 @@ function tracker() {
   };
 }
 
-// --redeploy anywhere; after --extra, every argument that is not a flag is a NAME=value pair. Before --extra, any other
-// argument (a word, a flag typed with an en or em dash, a NAME=value pair, an empty argument) is refused: ignored, it
-// would let eval "$(...)" run on with the tracker's set.
-const USAGE = 'usage: corridor-env.mjs [--redeploy] [--extra NAME=value ...]';
+// --redeploy anywhere; after --extra, every other argument is a NAME=value pair. Before --extra, any other argument (a
+// word, a flag typed with an en or em dash, a NAME=value pair, an empty argument) is refused: ignored, it would let
+// eval "$(...)" run on with the tracker's set. After --extra, a bare word or "NAME=" dropped would leave a variable
+// unexported without a word, and a name that is not a variable name, or a value that is not an address, would reach
+// an export line.
+const USAGE = 'usage: corridor-env.mjs [--redeploy] [--extra NAME=0x<40 hex digits> ...]';
+const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
+const VARIABLE = /^[A-Z][A-Z0-9_]*$/;
 for (const a of args) if (a.startsWith('-') && a !== '--redeploy' && a !== '--extra') refuse(`unknown flag ${a}; ${USAGE}`);
 const i = args.indexOf('--extra');
+if (i >= 0 && args.indexOf('--extra', i + 1) >= 0) refuse(`--extra is given twice (one --extra, then every NAME=value pair); ${USAGE}`);
 for (const a of i >= 0 ? args.slice(0, i) : args) {
   if (a !== '--redeploy') refuse(`unexpected argument ${JSON.stringify(a)} before --extra (a NAME=value pair goes after --extra); ${USAGE}`);
 }
+const extra = [];
+for (const a of i >= 0 ? args.slice(i + 1) : []) {
+  if (a === '--redeploy') continue;
+  const eq = a.indexOf('=');
+  const [k, val] = eq < 0 ? [a, ''] : [a.slice(0, eq), a.slice(eq + 1)];
+  if (eq < 0 || !VARIABLE.test(k) || val === '') {
+    refuse(`after --extra, ${JSON.stringify(a)} is not NAME=value (NAME matching [A-Z][A-Z0-9_]*, the value not empty); ${USAGE}`);
+  }
+  // the variable is named, its value is not echoed: a key typed by mistake must not reach a log
+  if (!ADDRESS.test(val)) refuse(`--extra ${k}: the value is not an address (0x and 40 hex digits); ${USAGE}`);
+  extra.push([k, val]);
+}
+if (i >= 0 && !extra.length) refuse(`--extra with no NAME=value pair after it; ${USAGE}`);
 const v = args.includes('--redeploy') ? redeploy() : tracker();
-if (i >= 0) for (const kv of args.slice(i + 1)) { if (kv.startsWith('--')) continue; const [k, ...r] = kv.split('='); v[k] = r.join('='); }
-for (const [k, val] of Object.entries(v)) if (val) console.log(`export ${k}=${val}`);
+for (const [k, val] of extra) v[k] = val;
+for (const [k, val] of Object.entries(v)) {
+  if (val === undefined || val === null) continue;
+  if (typeof val !== 'string' || !ADDRESS.test(val)) refuse(`${k} is not an address (0x and 40 hex digits) in the tracker ${TRACKER_REL}; nothing printed`);
+}
+for (const [k, val] of Object.entries(v)) if (val !== undefined && val !== null) console.log(`export ${k}=${val}`);

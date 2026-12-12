@@ -52,6 +52,22 @@
 //   out in one JSON-RPC batch request, so that one backend answers all three. The batch answer is matched by id, in any
 //   order (JSON-RPC 2.0, section 6); an id without its answer, an answer with an error member, or an answer that is not a
 //   list is an RPC error.
+// Readings added by unit R2b-2d (the kind probes, the receive ULN exception of owner batch 19), also open to contest:
+// - A kind probe answered with hex data that does not decode to the probed function's return type (one byte, a dynamic
+//   answer cut short, another function's answer, an address word above 160 bits) is an RPC error, exit 2, naming the
+//   chain (its id), the policy (its address) and the function probed, even where a later probe would name the kind.
+//   "other" stays the kind of a policy whose every probe reverted cleanly (an execution revert) and, as R2b-2c reads it,
+//   of a contract with code whose fallback answers "0x"; a probe answered with data that decodes names its kind whatever
+//   the value.
+// - The receive ULN exception: the tracker's live wiring block for a chain is the public tracker's wiring.source or
+//   wiring.destination whose chainId is that chain; R2b-10 writes the field there as the number 0 beside a dated note
+//   (deployments/fx-corridor.json, wiring.destination). The line that names the exception carries the chain id, both
+//   adapters' addresses and the words "0 inherited, 255 explicit, by the tracker's dated note". The field in another
+//   block or on the other chain's block, or a value other than the number 0, gives no exception; a value other than 0 or
+//   255 is never a pass (exit 1 or 2). Whether the field on the Sepolia block would except a Sepolia pair at 0 against
+//   255 is left open (R2b-10 round 2 carried "limited to the receive count on the destination side"): no test asks it.
+// - The probe cache (a probe failed on an RPC error is not kept) has no effect the command line can show: every RPC error
+//   ends the run with exit 2. No test here; a question for the lead.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -1779,6 +1795,277 @@ test('control: a batch answered in another order is matched by id (JSON-RPC 2.0)
   for (const id of [SEP, ARB]) world.chains[id].opts.batchAnswer = (answers) => { reversed++; return [...answers].reverse(); };
   assertZero(await play(world, []));
   assert.ok(reversed > 0, 'no batch request reached the stubs: the witness probes went out one by one');
+});
+
+// ── R2b-2d: the kind probes and the receive ULN exception of owner batch 19 ──────────────────────────────────────────
+// R2-c runs --partial --after after every step and ends on "0 difference": a policy taken for "other" has its own facts
+// never compared, and a receive ULN config that differs by batch 19's decision alone would stop the run for good.
+const wordOf = (n) => BigInt(n).toString(16).padStart(64, '0');
+
+// 1. A kind probe answered with hex data that does not decode to the probed function's return type
+const UNDECODED_CHECKS = [
+  ['one byte', '0x00'],
+  ['a dynamic answer cut after its first word (an offset to nothing)', '0x' + wordOf(32)],
+  ['the answer of another function (an address word where a string[] is due)', '0x' + wordOf(R.SEAL_S)],
+  ['a length beyond the data (five checks announced, none sent)', '0x' + wordOf(32) + wordOf(5)],
+];
+for (const [what, answer] of UNDECODED_CHECKS) {
+  test(`kind probe: requiredChecks() answered with ${what} is an RPC error (exit 2) naming the chain, the policy and the function, never "other"`, async () => {
+    // Read as a revert, the probe moves on and the policy is kept as "other" for both source wrappers: its required checks
+    // are never compared, and the new wrapper's checks in another order pass as 0 difference.
+    const world = makeWorld('final');
+    st(world, SEP, R.RC_S).codes[lc(NEW.W_S)] = [...CODES].reverse();
+    const sel = selectorOf('rc', 'requiredChecks');
+    let probed = 0;
+    world.chains[SEP].opts.call = ({ to, selector }, truth) => {
+      if (to === lc(R.RC_S) && selector === sel && probed === 0) { probed++; return answer; }
+      return truth();
+    };
+    const r = await play(world, []);
+    assert.equal(probed, 1, `fixture: the required-checks policy was never probed\n${show(r)}`);
+    assertRefused(r, [/11155111/, anyOf(R.RC_S), /requiredChecks/]);
+  });
+}
+
+test('kind probe: binding() answered with two words of its four is an RPC error (exit 2) naming the chain, the policy and the function', async () => {
+  // Read as a revert, the envelope-binding policy is "other" for the four destination wrappers: binding and isRange are
+  // never compared, and the new delivery binding that is no longer a range passes.
+  const world = makeWorld('final');
+  st(world, ARB, R.EB_D).range[lc(NEW.W_SGD)] = false;
+  const sel = selectorOf('eb', 'binding');
+  let probed = 0;
+  world.chains[ARB].opts.call = ({ to, selector }, truth) => {
+    if (to === lc(R.EB_D) && selector === sel && probed === 0) { probed++; return '0x' + wordOf(1) + wordOf(3600); }
+    return truth();
+  };
+  const r = await play(world, []);
+  assert.equal(probed, 1, `fixture: the envelope-binding policy was never probed\n${show(r)}`);
+  assertRefused(r, [/421614/, anyOf(R.EB_D), /binding/]);
+});
+
+test('kind probe: a sanctions policy answering binding() (a getter it lacks) with one word is an RPC error (exit 2), though a later probe would name its kind', async () => {
+  const world = makeWorld('final');
+  const sel = selectorOf('eb', 'binding');
+  let asked = 0;
+  world.chains[ARB].opts.call = ({ to, selector }, truth) => {
+    if (to === lc(R.SAN_D) && selector === sel) { asked++; return '0x' + wordOf(1); }
+    return truth();
+  };
+  const r = await play(world, []);
+  assert.ok(asked > 0, `fixture: the sanctions policy was never probed with binding()\n${show(r)}`);
+  assertRefused(r, [/421614/, anyOf(R.SAN_D), /binding/]);
+});
+
+test('kind probe: isVerifier() answered with one byte is an RPC error (exit 2) naming the chain, the policy and the function', async () => {
+  // Read as a revert, both source vLEI policies are "other": their configOf is never compared, and the new one pinned to
+  // the old root passes.
+  const world = makeWorld('final');
+  st(world, SEP, NEW.VS).cfg[lc(NEW.W_S)][4] = OLD_ROOT;
+  const sel = selectorOf('vlei', 'isVerifier');
+  let asked = 0;
+  world.chains[SEP].opts.call = ({ to, selector }, truth) => {
+    if ((to === lc(OLD.VS) || to === lc(NEW.VS)) && selector === sel) { asked++; return '0x01'; }
+    return truth();
+  };
+  const r = await play(world, []);
+  assert.ok(asked > 0, `fixture: no vLEI policy was probed with isVerifier()\n${show(r)}`);
+  assertRefused(r, [/11155111/, anyOf(OLD.VS, NEW.VS), /isVerifier/]);
+});
+
+const UNDECODED_SEAL = [
+  ['twenty bytes (an address not padded to its word)', '0x' + lc(R.SEAL_S).slice(2)],
+  ['a word above 160 bits', '0x' + 'ff'.repeat(32)],
+];
+for (const [what, answer] of UNDECODED_SEAL) {
+  test(`kind probe: seal() answered with ${what} is an RPC error (exit 2) naming the chain, the policy and the function`, async () => {
+    const world = makeWorld('final');
+    const sel = selectorOf('tv', 'seal');
+    let asked = 0;
+    world.chains[SEP].opts.call = ({ to, selector }, truth) => {
+      if (to === lc(R.TV_S) && selector === sel) { asked++; return answer; }
+      return truth();
+    };
+    const r = await play(world, []);
+    assert.ok(asked > 0, `fixture: the validator policy was never probed with seal()\n${show(r)}`);
+    assertRefused(r, [/11155111/, anyOf(R.TV_S), /seal/]);
+  });
+}
+
+// A policy of no known kind: a contract with code and none of the probed getters, in both reception wrappers' lists.
+const NO_KIND = syn('0ca1', 1);
+function noKindPolicy(world) {
+  world.chains[ARB].contracts.set(lc(NO_KIND), { kind: 'generic', created: 320_000_000, s: { owner: S } });
+  const m = st(world, ARB, R.MGR_D);
+  for (const w of [OLD.W_R, NEW.W_R]) {
+    for (const sel of [T, TF]) {
+      m.lists[lc(w)][sel].push(lc(NO_KIND));
+      m.params[lc(w)][sel][lc(NO_KIND)] = [hashOf('amount')];
+    }
+  }
+  const seen = { reverts: 0 };
+  world.chains[ARB].opts.call = (q, truth) => {
+    try { return truth(); } catch (e) {
+      if (q.to === lc(NO_KIND) && e instanceof RpcError && e.code === 3) seen.reverts++;
+      throw e;
+    }
+  };
+  return seen;
+}
+
+test('control: a policy whose every probe reverts cleanly still reads "other": 0 difference', async () => {
+  const world = makeWorld('final');
+  const seen = noKindPolicy(world);
+  assertZero(await play(world, []));
+  assert.ok(seen.reverts > 0, 'fixture: the policy of no known kind was never probed');
+});
+
+test('control: another parameter name on that policy is a named difference on a policy "other" (exit 1)', async () => {
+  const world = makeWorld('final');
+  noKindPolicy(world);
+  st(world, ARB, R.MGR_D).params[lc(NEW.W_R)][T][lc(NO_KIND)] = [hashOf('from')];
+  assertDifference(await play(world, []), [/\bother\b/, /param/i]);
+});
+
+test('control: a kind probe answered with data that decodes (an empty list of checks) names its kind: the checks in another order are a named difference', async () => {
+  const world = makeWorld('final');
+  st(world, SEP, R.RC_S).codes[lc(NEW.W_S)] = [...CODES].reverse();
+  const sel = selectorOf('rc', 'requiredChecks');
+  let probed = 0;
+  world.chains[SEP].opts.call = ({ to, selector }, truth) => {
+    if (to === lc(R.RC_S) && selector === sel && probed === 0) { probed++; return '0x' + wordOf(32) + wordOf(0); }
+    return truth();
+  };
+  const r = await play(world, []);
+  assert.equal(probed, 1, `fixture: the required-checks policy was never probed\n${show(r)}`);
+  assertDifference(r, [/required/i]);
+});
+
+// 2. The receive ULN exception of owner batch 19 (2026-12-12). The new pair sets optional DVN count 255 (explicitly
+// none) on both sides; the live Arbitrum adapter's receive side inherits LayerZero's default (optional DVN count 0, read
+// at Arbitrum Sepolia block 337077884), and unit R2b-10 records it in the public tracker's live wiring block, with the
+// dated note it writes beside it there.
+const EXCEPTION = "0 inherited, 255 explicit, by the tracker's dated note";
+const BATCH_19_NOTE = "Read on 2026-12-12 at Arbitrum Sepolia block 337077884: the receive side's raw ULN config holds an optional DVN count of 0, so it inherits LayerZero's default for optional DVNs. The send side holds 255, explicitly none. receiveOptionalDVNCount records the receive side's count; absent, it means 255.";
+/** A raw ULN config as getAppUlnConfig answers it, from the wiring of the fixture (2 confirmations, the 2 DVNs). */
+const ulnOf = (id, { confirmations = 2, optional = 255, threshold = 0, required = WIRE[id].dvns.map(lc), optionalDVNs = [] } = {}) =>
+  [confirmations, required.length, optional, threshold, required, optionalDVNs];
+const setRecv = (world, id, adapter, uln) => { st(world, id, WIRE[id].recv).raw[lc(adapter)] = uln; };
+const setSend = (world, id, adapter, uln) => { st(world, id, WIRE[id].send).raw[lc(adapter)] = uln; };
+/** The live pair as measured: the old Arbitrum adapter's receive side at optional DVN count 0, the new one at 255. */
+const liveReceiveInherits = (world) => setRecv(world, ARB, OLD.A_D, ulnOf(ARB, { optional: 0 }));
+/** The tracker's live wiring block for the chain carries receiveOptionalDVNCount and R2b-10's dated note. */
+function trackerRecords(world, value = 0, block = 'destination') {
+  const b = world.publicTracker.wiring[block];
+  b.receiveOptionalDVNCount = value;
+  b.note = BATCH_19_NOTE;
+}
+const exceptionLines = (r) => (r.out + '\n' + r.err).split('\n').filter((l) => l.includes(EXCEPTION));
+const RECV_ULN_D = [/receiv/i, /uln|dvn/i, anyOf(OLD.A_D, NEW.A_D, 'RECV_ADAPTER_EUR')];
+function assertOneException(r) {
+  const lines = exceptionLines(r);
+  assert.equal(lines.length, 1, `one line names the exception ("${EXCEPTION}"), ${lines.length} found\n${show(r)}`);
+  for (const n of [String(ARB), lc(OLD.A_D), lc(NEW.A_D)]) assert.ok(lc(lines[0]).includes(n), `the exception line names ${n}: ${lines[0]}`);
+}
+const assertNoException = (r) => assert.deepEqual(exceptionLines(r), [], `no exception applies here\n${show(r)}`);
+
+test('batch 19: the old destination adapter at optional DVN count 0 on its receive side, the new one at 255, the tracker\'s field 0: 0 difference, one line names the exception', async () => {
+  const world = makeWorld('final');
+  liveReceiveInherits(world);
+  trackerRecords(world, 0);
+  const r = await play(world, []);
+  assertZero(r);
+  assertOneException(r);
+});
+
+test('batch 19: the same under --partial --after, as R2-c runs it after a step: 0 difference, one line names the exception', async () => {
+  const world = makeWorld('final');
+  liveReceiveInherits(world);
+  trackerRecords(world, 0);
+  const r = await play(world, ['--partial', '--after', `${ARB}:${HEAD[ARB] - 8}`]);
+  assert.equal(r.status, 0, show(r));
+  assert.match(lastLine(r), ZERO_PARTIAL, show(r));
+  assertOneException(r);
+});
+
+test('batch 19: the send side never gets the exception: old send 0 against new 255 beside the excepted receive side is one difference, on the send side', async () => {
+  const world = makeWorld('final');
+  liveReceiveInherits(world);
+  trackerRecords(world, 0);
+  setSend(world, ARB, OLD.A_D, ulnOf(ARB, { optional: 0 }));
+  const r = await play(world, []);
+  assertDifference(r, [/send/i, /uln|dvn/i]);
+  assert.equal(DIFF_LINE.exec(lastLine(r))?.[1], '1', `one difference (the send side) expected\n${show(r)}`);
+  assertOneException(r);
+});
+
+// Every other combination stays a difference (or stays equal where it was), and names no exception.
+const NOT_EXCEPTED = [
+  ['no tracker field', (w) => { liveReceiveInherits(w); }, RECV_ULN_D],
+  ['the tracker\'s field at 255 (explicit, as when absent)', (w) => { liveReceiveInherits(w); trackerRecords(w, 255); }, RECV_ULN_D],
+  ['the field 0 on the Sepolia block only', (w) => { liveReceiveInherits(w); trackerRecords(w, 0, 'source'); }, RECV_ULN_D],
+  ['the field 0 outside the live wiring block (a history block of the same chain)', (w) => {
+    liveReceiveInherits(w);
+    w.publicTracker.history.wiring = { destination: { chainId: ARB, adapter: OLD.A_D, receiveOptionalDVNCount: 0, note: BATCH_19_NOTE } };
+  }, RECV_ULN_D],
+  ['old 255 against new 0, the field 0', (w) => { trackerRecords(w, 0); setRecv(w, ARB, NEW.A_D, ulnOf(ARB, { optional: 0 })); }, RECV_ULN_D],
+  ['a required DVN differing beside the count', (w) => {
+    liveReceiveInherits(w);
+    trackerRecords(w, 0);
+    setRecv(w, ARB, NEW.A_D, ulnOf(ARB, { required: [lc(WIRE[ARB].dvns[0]), syn('d0e5', 1)] }));
+  }, RECV_ULN_D],
+  ['confirmations differing beside the count', (w) => {
+    liveReceiveInherits(w);
+    trackerRecords(w, 0);
+    setRecv(w, ARB, NEW.A_D, ulnOf(ARB, { confirmations: 3 }));
+  }, RECV_ULN_D],
+  ['an optional DVN threshold on the new side', (w) => {
+    liveReceiveInherits(w);
+    trackerRecords(w, 0);
+    setRecv(w, ARB, NEW.A_D, ulnOf(ARB, { threshold: 1 }));
+  }, RECV_ULN_D],
+  ['an optional DVN listed on the old side', (w) => {
+    setRecv(w, ARB, OLD.A_D, ulnOf(ARB, { optional: 0, optionalDVNs: [syn('d0e5', 2)] }));
+    trackerRecords(w, 0);
+  }, RECV_ULN_D],
+  ['the field 0 for Arbitrum, the Sepolia pair\'s receive side at 0 against 255', (w) => {
+    setRecv(w, SEP, OLD.A_S, ulnOf(SEP, { optional: 0 }));
+    trackerRecords(w, 0);
+  }, [/receiv/i, /uln|dvn/i, anyOf(OLD.A_S, NEW.A_S, 'SRC_ADAPTER_FX')]],
+  ['the send side alone at 0 against 255, the field 0', (w) => {
+    trackerRecords(w, 0);
+    setSend(w, ARB, OLD.A_D, ulnOf(ARB, { optional: 0 }));
+  }, [/send/i, /uln|dvn/i, anyOf(OLD.A_D, NEW.A_D, 'RECV_ADAPTER_EUR')]],
+];
+for (const [what, edit, needles] of NOT_EXCEPTED) {
+  test(`batch 19, no exception: ${what} is a named difference (exit 1)`, async () => {
+    const world = makeWorld('final');
+    edit(world);
+    const r = await play(world, []);
+    assertDifference(r, needles);
+    assertNoException(r);
+  });
+}
+
+test('batch 19, no exception: old 0 against new 0 with the field 0 is equal as before (0 difference), and no line names an exception', async () => {
+  const world = makeWorld('final');
+  liveReceiveInherits(world);
+  setRecv(world, ARB, NEW.A_D, ulnOf(ARB, { optional: 0 }));
+  trackerRecords(world, 0);
+  const r = await play(world, []);
+  assertZero(r);
+  assertNoException(r);
+});
+
+test('batch 19, no exception: a tracker field that is not the number 0 ("0", null, true) is never a pass', async () => {
+  for (const value of ['0', null, true]) {
+    const world = makeWorld('final');
+    liveReceiveInherits(world);
+    trackerRecords(world, value);
+    const r = await play(world, []);
+    assert.ok(r.status === 1 || r.status === 2, `${JSON.stringify(value)}: exit 1 or 2\n${show(r)}`);
+    assert.ok(!lastLine(r).startsWith(`${NAME}: 0`), `${JSON.stringify(value)}: read as a pass\n${show(r)}`);
+    assertNoException(r);
+  }
 });
 
 // Last: the slow witness started in the background above.

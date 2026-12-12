@@ -28,6 +28,12 @@
 // batch, the answers matched by id. A log of a queried event that does not decode is an error, never dropped.
 // An eth_call result that is not hex data is an RPC error, never a revert; "0x" means "no such getter" only where the
 // address has code at the block read. An eth_getStorageAt answer other than a word of 64 hex digits is an RPC error.
+// Hex data that does not decode to the getter's return type is an RPC error too, naming the chain, the contract and the
+// function: a policy reads as "other" only when every kind probe reverted.
+// One exception, owner batch 19: the destination pair's raw receive ULN config at optional DVN count 0 on the old
+// adapter and 255 on the new one, both with no optional DVN and threshold 0 and every other field equal, is no
+// difference when the public tracker's live wiring block (wiring.destination) records receiveOptionalDVNCount 0 beside
+// its dated note; one line names it. The send side, and any other combination, stays a difference.
 //
 // Files: the tree of PC_ROOT, else this repository. RPCs: PC_RPC_11155111 and PC_RPC_421614, else the public endpoints of
 // scripts/check-bytecode-corridor.mjs; each chain id is checked first, every state read of a chain is made at one block,
@@ -412,9 +418,10 @@ function codeAtRead(ch, addr) {
   return ch.codeAtRead.get(lc(addr));
 }
 
-/** One getter at the chain's block. A revert, data that does not decode, or "0x" from a contract (a fallback that
- *  answers nothing) is a Revert: the contract has no such getter. A result that is not hex, or "0x" from an address
- *  without code at that block (a wrong address, or state the endpoint no longer serves), is an RPC error. */
+/** One getter at the chain's block. An execution revert, or "0x" from a contract (a fallback that answers nothing), is
+ *  a Revert: the contract has no such getter. A result that is not hex, "0x" from an address without code at that block
+ *  (a wrong address, or state the endpoint no longer serves), or hex data that does not decode to the getter's return
+ *  type, is an RPC error: read as a revert, it would move a kind probe on to the next kind, or to "other". */
 async function call(ch, iface, to, fn, args = []) {
   const f = iface.getFunction(fn);
   const where = `RPC ${ch.host} (chain ${ch.id}) eth_call ${fn}() on ${named(to)} at block ${ch.block}`;
@@ -429,9 +436,14 @@ async function call(ch, iface, to, fn, args = []) {
     if (await codeAtRead(ch, to)) throw new Revert(fn);
     throw new Refusal(`${where} answered "0x", and the endpoint reports no code there at that block: a wrong address, or state the endpoint no longer serves (pass an archive endpoint in PC_RPC_${ch.id})`);
   }
-  let res;
-  try { res = iface.decodeFunctionResult(f, out); } catch { throw new Revert(fn); }
-  return f.outputs.length === 1 ? norm(f.outputs[0], res[0]) : Object.fromEntries(f.outputs.map((o, i) => [o.name || String(i), norm(o, res[i])]));
+  // ethers defers some decode errors (an address word above 160 bits) to the first access of the value: the values are
+  // normalised inside the try, so that such an answer is refused here, never thrown later as a stack
+  try {
+    const res = iface.decodeFunctionResult(f, out);
+    return f.outputs.length === 1 ? norm(f.outputs[0], res[0]) : Object.fromEntries(f.outputs.map((o, i) => [o.name || String(i), norm(o, res[i])]));
+  } catch (e) {
+    throw new Refusal(`${where} answered ${short(out)}, which does not decode as (${f.outputs.map((o) => o.format()).join(', ')}): ${short(e.shortMessage ?? e.message)}`);
+  }
 }
 async function tryCall(ch, iface, to, fn, args) {
   try { return await call(ch, iface, to, fn, args); } catch (e) { if (e instanceof Revert) return undefined; throw e; }
@@ -797,6 +809,26 @@ async function requireCode(ctx, entries) {
   }));
 }
 
+// The receive ULN exception of owner batch 19 (2026-12-12): the new adapter pair sets optional DVN count 255 (explicitly
+// none) on both sides, while the live destination adapter's receive side holds 0 (it inherits LayerZero's default), as
+// the public tracker's live wiring block records it beside a dated note (wiring.destination.receiveOptionalDVNCount, the
+// number 0). Granted on the destination pair's receive side only, and only when both configs say "no optional DVN" (an
+// empty list, threshold 0) and every other field is equal; anything else stays a difference.
+const RECV_ULN = 'receive ULN config (raw getAppUlnConfig)';
+const EXCEPTION = "0 inherited, 255 explicit, by the tracker's dated note";
+function receiveUlnException(ctx, old, nw, expected, actual) {
+  const live = ctx.wiring?.destination;
+  if (old.chain !== ARB || old.kind !== 'adapter' || !live || typeof live !== 'object' || Number(live.chainId) !== ARB) return null;
+  if (typeof live.receiveOptionalDVNCount !== 'number' || live.receiveOptionalDVNCount !== 0) return null;
+  const e = expected[RECV_ULN];
+  const a = actual[RECV_ULN];
+  const none = (c, count) => c && typeof c === 'object' && !Array.isArray(c) && c.optionalDVNCount === count
+    && c.optionalDVNThreshold === '0' && Array.isArray(c.optionalDVNs) && c.optionalDVNs.length === 0;
+  if (!none(e, '0') || !none(a, '255')) return null;
+  if (!same({ ...e, optionalDVNCount: null }, { ...a, optionalDVNCount: null })) return null;
+  return `  EXCEPTION  ${old.name} (chain ${old.chain}): ${RECV_ULN}: optional DVN count 0 on the old adapter ${old.address}, 255 on the new adapter ${nw.address}: ${EXCEPTION} (${rel(FILES.publicTracker)}, wiring.destination.receiveOptionalDVNCount)`;
+}
+
 async function runCompare(ctx, o) {
   const { pin, M, P } = ctx;
   let diffs = 0;
@@ -827,7 +859,10 @@ async function runCompare(ctx, o) {
     const expected = mapValue(facts.get(`old:${old.name}`).facts, M, P);
     if (old.kind === 'wrapper') expected.paused = false;
     for (const label of Object.keys(expected)) if (/^policy vlei( #\d+)?: configOf\.rootAid$/.test(label)) expected[label] = ctx.newRoot;
-    const c = compare(old.name, expected, facts.get(`new:${nw.name}`).facts, o.partial);
+    const actual = facts.get(`new:${nw.name}`).facts;
+    const excepted = receiveUlnException(ctx, old, nw, expected, actual);
+    if (excepted) { console.log(excepted); expected[RECV_ULN] = actual[RECV_ULN]; }
+    const c = compare(old.name, expected, actual, o.partial);
     diffs += c.diffs;
     pending += c.pending;
   }
@@ -943,7 +978,8 @@ async function main() {
     }
     console.log(`chain ${id}: block ${ch.block}, read from ${ch.host}${after !== undefined ? `, at or after block ${after} (--after)` : ''}`);
   }
-  const ctx = { pin, M, P, chains, newRoot, candidates, known: knownBlocks(publicTracker), events: new Map(), kinds: new Map(), eids: {}, endpoints: {} };
+  const ctx = { pin, M, P, chains, newRoot, candidates, known: knownBlocks(publicTracker), wiring: publicTracker?.wiring,
+    events: new Map(), kinds: new Map(), eids: {}, endpoints: {} };
 
   if (o.mode === 'snapshot') return runSnapshot(ctx, o).then(() => 0);
   if (o.mode === 'discover') return runDiscover(ctx, o);
