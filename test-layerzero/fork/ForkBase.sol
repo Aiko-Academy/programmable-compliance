@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.28;
+
+import {Test} from "forge-std/Test.sol";
+import {AtelierPolicyManager} from "../AtelierPolicies.sol";
+
+/// @notice The base of the redeploy fork tests: Ethereum Sepolia and Arbitrum Sepolia forked at the blocks pinned
+///         below, the predecessor generation read from the committed pin, and S, the previous deployer, read on chain.
+///
+///         Each chain's RPC comes from PC_RPC_<chainId>, required, with no default. It must serve the state of the
+///         pinned block, so an archive RPC: the default public RPCs prune it. A missing variable, or a state the RPC
+///         does not serve, reverts with a sentence that says so. Its own messages name the variable, never its value.
+///
+///         On an Arbitrum fork forge reports the L1 block as block.number: nothing here relies on block.number.
+abstract contract ForkBase is Test {
+    uint256 internal constant SEPOLIA = 11155111;
+    uint256 internal constant ARBITRUM_SEPOLIA = 421614;
+
+    /// The heads of both chains read on 2026-12-12 at 07:40 UTC, after the pin's pinned_at.
+    uint256 internal constant SEPOLIA_FORK_BLOCK = 12320970;
+    uint256 internal constant ARBITRUM_SEPOLIA_FORK_BLOCK = 337075136;
+
+    /// The predecessor generation, written by examples/corridor-fx/update-tracker-set.mjs and committed.
+    string internal constant PIN_FILE = "test-layerzero/deployments-leg/redeploy-neutral-tag.json";
+
+    /// The previous deployer, owner of the reused contracts: the source manager's owner() on the Sepolia fork.
+    address internal S;
+
+    uint256 internal sepoliaFork;
+    uint256 internal arbitrumFork;
+
+    function setUp() public virtual {
+        sepoliaFork = forkAt(SEPOLIA, SEPOLIA_FORK_BLOCK);
+        arbitrumFork = forkAt(ARBITRUM_SEPOLIA, ARBITRUM_SEPOLIA_FORK_BLOCK);
+        selectSepolia();
+        S = AtelierPolicyManager(predecessor(SEPOLIA, "MANAGER_SRC")).owner();
+    }
+
+    /// Creates a fork of `chainId` at `blockNumber` from PC_RPC_<chainId>, then requires the RPC to serve the code of
+    /// the chain's pinned manager at that block. The fork is not selected.
+    function forkAt(uint256 chainId, uint256 blockNumber) internal returns (uint256 forkId) {
+        string memory chain = vm.toString(chainId);
+        string memory variable = string.concat("PC_RPC_", chain);
+        string memory url = vm.envOr(variable, string(""));
+        if (bytes(url).length == 0) {
+            revert(string.concat(variable, " is required: an archive RPC of chain ", chain, ", no default"));
+        }
+        forkId = vm.createFork(url, blockNumber);
+
+        address manager = predecessor(chainId, _managerName(chainId));
+        string memory params = string.concat('["', vm.toString(manager), '","', _hexQuantity(blockNumber), '"]');
+        bytes memory code;
+        try vm.rpc(url, "eth_getCode", params) returns (bytes memory got) {
+            code = got;
+        } catch {}
+        if (code.length == 0) {
+            revert(
+                string.concat(
+                    "chain ",
+                    chain,
+                    ": pruned state, no code at the pinned manager ",
+                    vm.toString(manager),
+                    " at block ",
+                    vm.toString(blockNumber),
+                    " (",
+                    variable,
+                    " must serve that block's state, and the block must follow the deployment)"
+                )
+            );
+        }
+    }
+
+    function selectSepolia() internal {
+        vm.selectFork(sepoliaFork);
+    }
+
+    function selectArbitrum() internal {
+        vm.selectFork(arbitrumFork);
+    }
+
+    /// The address under .predecessor.<chainId>.<name> of the pin file. An unknown name reverts.
+    function predecessor(uint256 chainId, string memory name) internal view returns (address) {
+        string memory key = string.concat(".predecessor.", vm.toString(chainId), ".", name);
+        string memory pin = vm.readFile(PIN_FILE);
+        if (!vm.keyExistsJson(pin, key)) revert(string.concat(PIN_FILE, " has no ", key));
+        return vm.parseJsonAddress(pin, key);
+    }
+
+    /// Fails, with a message that contains `what`, unless both lists hold the same addresses in the same order.
+    function assertSameList(address[] memory actual, address[] memory expected, string memory what) internal pure {
+        assertEq(actual, expected, what);
+    }
+
+    /// Fails, with a message that contains `what`, unless both encoded configurations are the same bytes.
+    function assertSameConfig(bytes memory actual, bytes memory expected, string memory what) internal pure {
+        assertEq(actual, expected, what);
+    }
+
+    function _managerName(uint256 chainId) private pure returns (string memory) {
+        if (chainId == SEPOLIA) return "MANAGER_SRC";
+        if (chainId == ARBITRUM_SEPOLIA) return "MANAGER_DST";
+        revert(string.concat("no pinned manager for chain ", vm.toString(chainId)));
+    }
+
+    /// A JSON-RPC quantity: 0x and the hex digits, without leading zeros.
+    function _hexQuantity(uint256 value) private pure returns (string memory) {
+        if (value == 0) return "0x0";
+        uint256 digits;
+        for (uint256 v = value; v != 0; v >>= 4) {
+            ++digits;
+        }
+        bytes memory out = new bytes(digits + 2);
+        out[0] = "0";
+        out[1] = "x";
+        for (uint256 i = digits + 1; i > 1; --i) {
+            out[i] = bytes16("0123456789abcdef")[value & 15];
+            value >>= 4;
+        }
+        return string(out);
+    }
+}

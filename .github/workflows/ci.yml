@@ -22,6 +22,10 @@ jobs:
         with:
           # the forge release the bytecode checks were measured with (commit 51a52c59)
           version: v1.8.5
+      - name: Forge is the pinned build
+        run: |
+          v="$(forge --version)"
+          grep -Fq 'Commit SHA: 51a52c59cffd940f76eddd0b4bb1791aa4b5ac7f' <<<"$v"
       - name: Build
         run: forge build
       - name: Test
@@ -63,9 +67,14 @@ jobs:
         with:
           # the forge release the bytecode checks were measured with (commit 51a52c59)
           version: v1.8.5
+      - name: Forge is the pinned build
+        run: |
+          v="$(forge --version)"
+          grep -Fq 'Commit SHA: 51a52c59cffd940f76eddd0b4bb1791aa4b5ac7f' <<<"$v"
       - name: Fetch the pinned corridor dependencies
         run: node scripts/fetch-corridor-deps.mjs
       - name: Build and test the corridor
-        run: FOUNDRY_PROFILE=lz forge build && FOUNDRY_PROFILE=lz forge test
+        # the fork tests (test-layerzero/fork/) need archive RPCs: they run where PC_RPC_11155111 and PC_RPC_421614 are set
+        run: FOUNDRY_PROFILE=lz forge build && FOUNDRY_PROFILE=lz forge test --no-match-path 'test-layerzero/fork/*'
       - name: Tests of the fetch script and the bytecode check
         run: node --test scripts/fetch-corridor-deps.test.mjs scripts/check-bytecode-corridor.test.mjs

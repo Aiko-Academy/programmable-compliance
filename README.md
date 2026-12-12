@@ -138,7 +138,7 @@ then build:
 
 ```sh
 node scripts/fetch-corridor-deps.mjs       # into ignored lib/ folders; --check reads without fetching
-FOUNDRY_PROFILE=lz forge build && FOUNDRY_PROFILE=lz forge test
+FOUNDRY_PROFILE=lz forge build && FOUNDRY_PROFILE=lz forge test --no-match-path 'test-layerzero/fork/*'   # the fork tests need archive RPCs in PC_RPC_11155111 and PC_RPC_421614
 ```
 
 ## How to verify

@@ -33,7 +33,12 @@ evm_version = "cancun"
 optimizer = true
 optimizer_runs = 20000
 via_ir = false
-fs_permissions = [{ access = "read-write", path = "./deployments" }, { access = "read", path = "./zk/sanctions/fixtures" }]
+fs_permissions = [
+  { access = "read-write", path = "./deployments" },
+  { access = "read", path = "./zk/sanctions/fixtures" },
+  { access = "read", path = "./vlei/sorties" },
+  { access = "read", path = "./test-layerzero/deployments-leg" },
+]
 remappings = [
   "@openzeppelin/contracts/=lib/oz4/",
   "@layerzerolabs/lz-evm-protocol-v2/=lib/layerzero-v2/packages/layerzero-v2/evm/protocol/",
