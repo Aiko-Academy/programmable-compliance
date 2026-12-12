@@ -4,7 +4,7 @@
 //   allocation  = document.allocation.scheme (1 relying party, 2 verifier, 3 issuer chain, 4 shared)
 //   disputeRef  = keccak256(canonical JSON of document.dispute)
 // Canonical JSON: keys sorted at every level, no whitespace, UTF-8. The document is DEMO content: its text carries no legal effect.
-//   node reliance-terms.mjs [document.json]    prints TERMS_HASH, ALLOCATION, DISPUTE_REF for PoseVlei.s.sol
+//   node reliance-terms.mjs [document.json]    prints TERMS_HASH, ALLOCATION, DISPUTE_REF, to compare with a policy's configOf(wrapper)
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';

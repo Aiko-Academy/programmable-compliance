@@ -362,14 +362,13 @@ function envNames(code) {
   return names;
 }
 
-/** The code a script's rows can reach: its files, comments out; PoseVlei without poser() and retirer(), the two older
- *  functions no row runs (PoseVlei.s.sol:82-125). */
+/** The code a script's rows can reach: its files, comments out. PoseVlei holds no function no row runs (R2b-5e retired
+ *  the two older hand-run ones). */
 function rowCodeOf(script) {
-  let code = SOURCES_OF[script].map((rel) => withoutComments(read(rel))).join('\n');
+  const code = SOURCES_OF[script].map((rel) => withoutComments(read(rel))).join('\n');
   if (script === PV) {
-    const old = functionsOf(code).filter((f) => f.name === 'poser' || f.name === 'retirer').sort((a, b) => b.start - a.start);
-    assert.equal(old.length, 2, 'PoseVlei.s.sol: poser() and retirer() are found');
-    for (const f of old) code = code.slice(0, f.start) + code.slice(f.end);
+    const old = functionsOf(code).filter((f) => f.name === 'poser' || f.name === 'retirer').map((f) => f.name);
+    assert.deepEqual(old, [], `PoseVlei.s.sol still holds ${old.join(' and ')}`);
   }
   return code;
 }
@@ -501,7 +500,7 @@ test('T4a: every name a row builds is a string literal its script hands vm.env* 
   }
 });
 
-test('T4b: every variable a script\'s redeploy functions read is built by some row of that script (ALLOW_EOA_OWNER and PoseVlei poser()/retirer() aside)', async () => {
+test('T4b: every variable a script\'s redeploy functions read is built by some row of that script (ALLOW_EOA_OWNER aside)', async () => {
   const T = await table();
   const built = new Map();
   for (const row of [...T.ROWS, ...T.CHECKS]) {

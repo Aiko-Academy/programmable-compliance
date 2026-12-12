@@ -24,8 +24,8 @@
 //    in the Error line at default verbosity too).
 // 2. A value that is not valid UTF-8 (the marker and one byte 0xff) reaches no env cheatcode but vm.envExists, which
 //    treats it as unset: forge's "was not valid unicode" error quotes it (measured: PoseVlei VERIFIERS and CONDUITS
-//    3 times, in the Error line; CopySanctionsWrapper SIGNER, MODEL_WRAP and CONDUITS once; PoseVlei's hand-run
-//    poser() and retirer() 3 times). node hands a child only valid UTF-8, so /bin/sh's printf appends the byte.
+//    3 times, in the Error line; CopySanctionsWrapper SIGNER, MODEL_WRAP and CONDUITS once; PoseVlei's two hand-run
+//    functions, retired by R2b-5e, 3 times). node hands a child only valid UTF-8, so /bin/sh's printf appends the byte.
 // 3. A single address keeps no escaped copy in forge's trace: vm.envAddress's parse error quoted a value with a
 //    trailing carriage return, escaped as \r, at default verbosity too (measured: the marker followed by a carriage
 //    return, as $(cat file) leaves a key from a file with CRLF line endings, printed once; an address-shaped marker
@@ -41,17 +41,27 @@
 //    digits without 0x accepted), and RedeploySource reads KEYS and THRESHOLDS through vm.envString with no
 //    vm.envExists (a byte 0xff printed once). Each is held to items 2 and 3, through RedeploySource beneficiaryGate()
 //    on this chain and RedeployDest reserve() on a second local chain with the chain id of Arbitrum Sepolia. PoseVlei's
-//    poser() and retirer() read their uint, bytes32 and address variables through typed env cheatcodes: a value too
-//    long for any of them (the marker and two more hex digits) followed by a carriage return was printed 3 times; it is
-//    refused naming the variable and printed 0 times. Beyond the ruling, in a block of its own: RedeployBase's COUNT
-//    and POSE_NAME, read with no vm.envExists (a byte 0xff printed once each).
+//    two hand-run functions read their uint, bytes32 and address variables through typed env cheatcodes then (a value
+//    too long for any of them followed by a carriage return was printed 3 times); R2b-5e retires both, and their cases
+//    with them. Beyond the ruling, in a block of its own: RedeployBase's COUNT and POSE_NAME, read with no vm.envExists
+//    (a byte 0xff printed once each).
+//
+// R2b-5e adds, measured on forge 1.8.5 before that unit (2026-12-12):
+// 5. PoseVlei's two hand-run functions, poser() and retirer(), are retired: they broadcast without SIGNER, check no
+//    chain, put their bytes32 values on chain and carry French names into a public tree, and no procedure calls them
+//    (searched: this tree and the private predecessor's scripts, documents, runbooks, vLEI folder and renew
+//    procedures). Measured before: `forge inspect` listed both among the compiled script's functions, and `forge script
+//    --sig` ran them. Now neither is listed, and forge refuses `--sig` of either as a function the script does not
+//    implement, while the two redeploy functions stay.
+// 6. RedeployBase refuses a COUNT that is not decimal digits ("0x3", which vm.envUint read as 3 before R2b-5d), naming
+//    COUNT, with another refusal than the same run with COUNT 3: held by no test before (R2b-5d review, finding 3).
 //
 // The chain is a throwaway local one (anvil, on 127.0.0.1 only, on a port found free and released at the end) with
 // the chain id of Ethereum Sepolia, which the scripts accept. A few accounts get a few bytes of code so that
 // PoseVlei's checks of its model pass up to NEW_POLICY, VERIFIERS and CONDUITS: a manager, two wrappers, and a policy
 // whose code sits both at MODEL_POLICY and at the first CREATE address of SIGNER (NEW_POLICY); two beneficiary gates
-// relayed by SIGNER that hold no key, so that mirrorKeys() reads both lists; and a manager that accepts any call, for
-// poser() and retirer(), which also stands for an adapter whose owner() is not SIGNER on both chains. No key, no
+// relayed by SIGNER that hold no key, so that mirrorKeys() reads both lists; and a contract that answers 0 to any call,
+// which stands for an adapter whose owner() is not SIGNER on both chains. No key, no
 // broadcast, no network; the RPC goes to forge in FOUNDRY_ETH_RPC_URL, never on its
 // command line. It needs forge and anvil and the corridor's dependencies (node scripts/fetch-corridor-deps.mjs): the
 // scripts are built under profile lz. A missing tool fails the test and says so; it never skips.
@@ -95,13 +105,10 @@ const NO_CODE = made('an address with no code');
 const MODEL_GATE = made('r2b5d a model beneficiary gate');
 const NEW_GATE = made('r2b5d a new beneficiary gate');
 const MIRRORED_KEY = made('r2b5d a mirrored key');
-const POSER_MANAGER = made('r2b5d a manager that accepts any call');
+const ADAPTER_STAND_IN = made('r2b5d a manager that accepts any call');
 const NEW_WRAP_SGD = made('r2b5d a new wrapper on the other chain');
-// A made-up organisation, and made-up fingerprints for poser(): 0x and 64 hex digits each.
+// A made-up organisation: 0x and 64 hex digits.
 const ORG = keccak256(toUtf8Bytes('r2b5d script values witness: an organisation'));
-const ROOT_AID = keccak256(toUtf8Bytes('r2b5d script values witness: a root'));
-const TERMS = keccak256(toUtf8Bytes('r2b5d script values witness: terms'));
-const DISPUTE = keccak256(toUtf8Bytes('r2b5d script values witness: a dispute reference'));
 
 // The marker: 0x and 64 hex digits, so not an address; it parses as an integer above uint128.
 const MARKER = keccak256(toUtf8Bytes('r2b5c script values witness: a made-up marker, never a key'));
@@ -110,8 +117,6 @@ const MARKER_DECIMAL = BigInt(MARKER).toString(10);
 // An address-shaped marker: 0x and the marker's first 40 digits (R2b-5d item 3).
 const MARKER_40 = MARKER_DIGITS.slice(0, 40);
 const ADDRESS_MARKER = `0x${MARKER_40}`;
-// A value too long for an address, a bytes32 or a uint256: the marker and two more hex digits (R2b-5d ruling 3).
-const LONG_MARKER = `${MARKER}${MARKER_DIGITS.slice(0, 2)}`;
 const PART = 8; // a shortened or masked value is still a part of it
 const MARKER_PARTS = Array.from({ length: MARKER_DIGITS.length - PART + 1 }, (_, i) => MARKER_DIGITS.slice(i, i + PART));
 
@@ -271,17 +276,11 @@ const CSW_ENV = { SIGNER, MODEL_WRAP: NO_CODE, NEW_WRAP, CONDUITS: `${OLD_CONDUI
 const PV_MODEL_ENV = { SIGNER, MODEL_WRAP, MODEL_POLICY, NEW_WRAP };
 const PV_ENV = { ...PV_MODEL_ENV, NEW_POLICY, VERIFIERS: `${VERIFIER},${made('a second verifier')}`, CONDUITS: `${OLD_CONDUIT}:${NEW_CONDUIT}` };
 const RS_ENV = { SIGNER, MODEL_BENEFICIARY_GATE: MODEL_GATE, NEW_BENEFICIARY_GATE: NEW_GATE, KEYS: `${ORG}:${MIRRORED_KEY}`, THRESHOLDS: `${ORG}:0` };
-// poser() and retirer(), the hand-run entry points of PoseVlei: every variable they read, well formed.
-const POSER_ENV = {
-  MANAGER: POSER_MANAGER, WRAP: MODEL_WRAP, SIDE: '1', ROLE_MASK: '6', MAX_AGE: '3600', ROOT_AID, TERMS_HASH: TERMS,
-  ALLOCATION: '1', DISPUTE_REF: DISPUTE, VLEI_VERIFIER: VERIFIER, CONDUIT: OLD_CONDUIT,
-};
-const RETIRER_ENV = { MANAGER: POSER_MANAGER, WRAP: MODEL_WRAP, POLICY: MODEL_POLICY };
 // R2b-5d ruling 3: RedeploySource beneficiaryGate() reads SIGNER, NEW_ADAPTER, NEW_BENEFICIARY_GATE and NEW_WRAP_SGD,
 // then refuses an adapter whose owner() is not SIGNER; RedeployDest reserve(), on the second chain, reads SIGNER,
 // MODEL_ADAPTER and NEW_ADAPTER, then refuses a NEW_ADAPTER with no code.
-const RSB_ENV = { SIGNER, NEW_ADAPTER: POSER_MANAGER, NEW_BENEFICIARY_GATE: NEW_GATE, NEW_WRAP_SGD };
-const RD_ENV = { SIGNER, MODEL_ADAPTER: POSER_MANAGER, NEW_ADAPTER: NO_CODE };
+const RSB_ENV = { SIGNER, NEW_ADAPTER: ADAPTER_STAND_IN, NEW_BENEFICIARY_GATE: NEW_GATE, NEW_WRAP_SGD };
+const RD_ENV = { SIGNER, MODEL_ADAPTER: ADAPTER_STAND_IN, NEW_ADAPTER: NO_CODE };
 // Beyond the ruling: gate() reads COUNT, then refuses a NEW_WRAP equal to MODEL_WRAP; wrapper() reads POSE_NAME, then
 // refuses a MODEL_WRAP whose owner() is not SIGNER.
 const RS_GATE_ENV = { SIGNER, MODEL_WRAP, NEW_WRAP: MODEL_WRAP, COUNT: '3' };
@@ -436,13 +435,13 @@ test('a refused redeploy script prints the value of no variable: a 64-hex marker
       try { arbUp = Number(BigInt(await rpc(arbUrl, 'eth_chainId'))) === ARBITRUM_SEPOLIA; } catch { await new Promise((ok) => setTimeout(ok, 100)); }
     }
     assert.ok(arbUp, 'fixture: the second local chain answers the chain id of Arbitrum Sepolia');
-    await rpc(arbUrl, 'anvil_setCode', [POSER_MANAGER, ANY_CODE]);
-    assert.equal(await rpc(arbUrl, 'eth_call', [{ to: POSER_MANAGER, data: '0x' + selector('owner()') }, 'latest']), '0x' + word(0n),
+    await rpc(arbUrl, 'anvil_setCode', [ADAPTER_STAND_IN, ANY_CODE]);
+    assert.equal(await rpc(arbUrl, 'eth_call', [{ to: ADAPTER_STAND_IN, data: '0x' + selector('owner()') }, 'latest']), '0x' + word(0n),
       "fixture: on the second chain, the adapter stand-in's owner() is not SIGNER");
     for (const [a, code] of [[MANAGER, MANAGER_CODE], [MODEL_WRAP, MODEL_WRAP_CODE], [NEW_WRAP, NEW_WRAP_CODE],
       [MODEL_POLICY, POLICY_CODE], [NEW_POLICY, POLICY_CODE], [IDENTITY_REGISTRY, ANY_CODE], [KYB_REGISTRY, ANY_CODE],
       [OLD_CONDUIT, ANY_CODE], [NEW_CONDUIT, ANY_CODE], [MODEL_GATE, GATE_CODE], [NEW_GATE, GATE_CODE],
-      [POSER_MANAGER, ANY_CODE]]) {
+      [ADAPTER_STAND_IN, ANY_CODE]]) {
       await rpc(url, 'anvil_setCode', [a, code]);
     }
     await rpc(url, 'anvil_setNonce', [SIGNER, '0x1']);
@@ -566,50 +565,46 @@ test('a refused redeploy script prints the value of no variable: a 64-hex marker
       });
     }
 
-    // ── R2b-5d item 2, PoseVlei's hand-run entry points poser() and retirer() ──────────────────────────────────────
-    // Every variable they read, in turn, set to the marker and a byte 0xff, every other one well formed. CONDUIT is
-    // optional for poser(): its refusal is not required, only that its value is printed 0 times.
-    await t.test("control: poser() reads every variable well formed and deploys a policy on a manager that accepts any call", async () => {
-      const r = await script(POSE_VLEI, 'poser()', POSER_ENV);
-      assert.equal(r.status, 0, `control: poser() runs: ${r.out.slice(-1500)}`);
-      assert.match(r.out, /POSE VleiAttestationPolicy=0x[0-9a-fA-F]{40}/, 'control: poser() prints its POSE line');
+    // ── R2b-5e item 5: PoseVlei's two hand-run functions are retired ────────────────────────────────────────────────
+    // The compiled script, read the way test-layerzero/run-step-table.test.mjs reads it (forge inspect
+    // methodIdentifiers), and forge's own refusal of a function the script does not implement.
+    await t.test('R2b-5e: the compiled PoseVlei lists deployPolicy() and configurePolicy(), and neither poser() nor retirer()', async () => {
+      const r = await runRaw(forge, ['inspect', POSE_VLEI, 'methodIdentifiers', '--json'], { cwd: ROOT, env: scriptEnv(url, {}) });
+      assert.equal(r.status, 0, `forge inspect ${POSE_VLEI} methodIdentifiers ran`);
+      const methods = Object.keys(JSON.parse(r.out.toString('utf8')));
+      for (const kept of ['deployPolicy()', 'configurePolicy()']) {
+        assert.ok(methods.includes(kept), `control: the compiled PoseVlei lists ${kept} (it lists ${methods.join(', ')})`);
+      }
+      const left = methods.filter((m) => m === 'poser()' || m === 'retirer()');
+      assert.deepEqual(left, [], `the compiled PoseVlei still lists ${left.join(' and ')}`);
     });
-    await t.test('control: retirer() reads every variable well formed and removes the policy', async () => {
-      const r = await script(POSE_VLEI, 'retirer()', RETIRER_ENV);
-      assert.equal(r.status, 0, `control: retirer() runs: ${r.out.slice(-1500)}`);
-      assert.match(r.out, /REMOVED VleiAttestationPolicy=0x[0-9a-fA-F]{40}/, 'control: retirer() prints its REMOVED line');
+    await t.test('control: forge refuses --sig of a function PoseVlei never had as not implemented, and deployPolicy() reaches the script', async () => {
+      const absent = await script(POSE_VLEI, 'neverDefined()', {});
+      assert.notEqual(absent.status, 0, 'control: neverDefined() is refused');
+      assert.match(errorLines(absent.out), /Function `neverDefined\(\)` is not implemented/, `control: forge's wording for an absent function: ${errorLines(absent.out) || absent.out.slice(-800)}`);
+      const present = await script(POSE_VLEI, 'deployPolicy()', {});
+      assert.notEqual(present.status, 0, 'control: deployPolicy() with no variable is refused');
+      assert.match(errorLines(present.out), /PoseVlei: [^\n]*SIGNER/, `control: deployPolicy() is found and refuses SIGNER itself: ${errorLines(present.out) || present.out.slice(-800)}`);
     });
-    const handRun = [
-      ...Object.keys(POSER_ENV).map((name) => ['poser()', name, POSER_ENV]),
-      ...Object.keys(RETIRER_ENV).map((name) => ['retirer()', name, RETIRER_ENV]),
-    ];
-    for (const [entry, name, vars] of handRun) {
-      await t.test(`PoseVlei ${entry} with ${name} set to the marker and a byte 0xff`, async () => {
-        const r = await scriptFF(POSE_VLEI, entry, { ...vars, [name]: MARKER }, name);
-        if (name !== 'CONDUIT') {
-          assert.notEqual(r.status, 0, `${entry} with ${name} not valid UTF-8 is refused`);
-          assert.ok(errorLines(r.out).includes(name), `the refusal names ${name}: ${shown(errorLines(r.out) || r.out.slice(-1200))}`);
-        }
-        const n = count(r.out);
-        const where = shown(r.out).split('\n').filter((l) => l.includes('<marker')).slice(0, 8).join('\n');
-        assert.equal(n.hex + n.decimal, 0, `forge prints the value of ${name} ${n.hex} time(s):\n${where}`);
-        assert.equal(n.parts, 0, `forge prints a part of the value of ${name} (${n.parts} of its runs of ${PART} hex digits)`);
+    for (const retired of ['poser()', 'retirer()']) {
+      await t.test(`R2b-5e: forge refuses --sig ${retired} on PoseVlei as a function the script does not implement`, async () => {
+        const r = await script(POSE_VLEI, retired, {});
+        assert.notEqual(r.status, 0, `${retired} is refused`);
+        const wording = new RegExp(`Function \`${retired.replace(/[()]/g, '\\$&')}\` is not implemented`);
+        assert.match(errorLines(r.out), wording, `${retired} still runs in PoseVlei: ${errorLines(r.out) || r.out.slice(-800)}`);
       });
     }
-    // R2b-5d ruling 3: every uint, bytes32 and address variable of poser() and retirer(), in turn, set to a value too
-    // long for any of them (the marker and two more hex digits) followed by a carriage return, which vm.envString's
-    // trim does not make valid: refused naming the variable (CONDUIT included: it is set), printed 0 times.
-    for (const [entry, name, vars] of handRun) {
-      await t.test(`PoseVlei ${entry} with ${name} set to a value too long for it and a carriage return`, async () => {
-        const r = await script(POSE_VLEI, entry, { ...vars, [name]: `${LONG_MARKER}\r` });
-        assert.notEqual(r.status, 0, `${entry} with ${name} too long is refused`);
-        const n = count(r.out);
-        const where = shown(r.out).split('\n').filter((l) => l.includes('<marker')).slice(0, 8).join('\n');
-        assert.equal(n.hex + n.decimal, 0, `forge prints the value of ${name} ${n.hex} time(s), escaped:\n${where}`);
-        assert.equal(n.parts, 0, `forge prints a part of the value of ${name} (${n.parts} of its runs of ${PART} hex digits)`);
-        assert.ok(errorLines(r.out).includes(name), `the refusal names ${name}: ${shown(errorLines(r.out) || r.out.slice(-1200))}`);
-      });
-    }
+
+    // ── R2b-5e item 6: RedeployBase refuses a COUNT that is not decimal digits ──────────────────────────────────────
+    await t.test('R2b-5e: RedeploySource gate() with COUNT "0x3" is refused naming COUNT, with another refusal than COUNT 3', async () => {
+      const control = await script(REDEPLOY_SOURCE, 'gate()', RS_GATE_ENV);
+      assert.match(errorLines(control.out), /NEW_WRAP is MODEL_WRAP/, `control: with COUNT 3 gate() gets past COUNT: ${errorLines(control.out)}`);
+      const r = await script(REDEPLOY_SOURCE, 'gate()', { ...RS_GATE_ENV, COUNT: '0x3' });
+      assert.notEqual(r.status, 0, 'gate() with COUNT 0x3 is refused');
+      const refusal = errorLines(r.out);
+      assert.notEqual(refusal, errorLines(control.out), `COUNT 0x3 is read as 3: the run ends as with COUNT 3:\n${refusal}`);
+      assert.ok(refusal.includes('COUNT'), `the refusal of COUNT 0x3 names COUNT:\n${refusal}`);
+    });
   } finally {
     chain.kill('SIGKILL');
     arbChain.kill('SIGKILL');

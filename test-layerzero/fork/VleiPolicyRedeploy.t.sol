@@ -206,8 +206,7 @@ interface IVleiPolicyV1 {
     function configOf(address subject) external view returns (ConfigV1 memory);
 }
 
-/// A contract placed at tx.origin, so that a script that broadcasts without an argument (poser, retirer) runs with
-/// msg.sender equal to its broadcaster, as it does under `forge script --sender`.
+/// A contract's runtime code that a test etches at SIGNER (R2b-9d: a SIGNER that holds a contract's code is refused).
 contract OriginForwarder {
     function forward(address target, bytes calldata data) external returns (bool ok, bytes memory ret) {
         (ok, ret) = target.call(data);
@@ -229,7 +228,13 @@ contract OriginForwarder {
 ///           transferFrom with the model's parameter names, only while NEW_WRAP's list is the model's list up to that
 ///           position. It sets only what differs: a rerun makes no call. It never calls the model: the two old vLEI
 ///           policies are owned by another account than S (PredecessorFacts fact 5), so no step writes to them.
-///         - poser() and retirer() keep their behaviour (controls, green today).
+///         - R2b-5e: the two older hand-run functions, poser() and retirer(), are retired. They broadcast without
+///           SIGNER, check no chain and put their bytes32 values on chain, and no procedure calls them (searched on
+///           2026-12-12: this tree, and the private predecessor's scripts, documents, runbooks, vLEI folder and renew
+///           procedures). Neither selector is left in the compiled script's dispatcher, and a call of either is
+///           refused by the dispatcher itself, with no revert data; deployPolicy() and configurePolicy() are found by
+///           the same reading. Measured before: both selectors were in it, and a call of either reverted with the
+///           script's own refusal of an unset variable.
 ///
 ///         The environment these tests fix (names and forms; the step rows in the report map each to the pin):
 ///           SIGNER        the address that signs; both functions broadcast as SIGNER (vm.startBroadcast(SIGNER)):
@@ -473,9 +478,9 @@ contract VleiPolicyRedeployTest is ForkBase {
         _controlSameBuild(_arbitrum());
     }
 
-    function test_Arbitrum_Control_PoserAndRetirerKeepTheirBehaviour() public {
+    function test_Arbitrum_HandRunFunctionsAreRetired_NeitherSelectorIsInTheScript() public {
         _arbitrum();
-        _controlPoserRetirer();
+        _handRunFunctionsRetired();
     }
 
     // ── deployPolicy ─────────────────────────────────────────────────────────────────────────────────
@@ -719,9 +724,9 @@ contract VleiPolicyRedeployTest is ForkBase {
         _controlSameBuild(_sepolia());
     }
 
-    function test_Sepolia_Control_PoserAndRetirerKeepTheirBehaviour() public {
+    function test_Sepolia_HandRunFunctionsAreRetired_NeitherSelectorIsInTheScript() public {
         _sepolia();
-        _controlPoserRetirer();
+        _handRunFunctionsRetired();
     }
 
     // ── deployPolicy ─────────────────────────────────────────────────────────────────────────────────
@@ -1712,59 +1717,40 @@ contract VleiPolicyRedeployTest is ForkBase {
         );
     }
 
-    function _controlPoserRetirer() internal {
-        address origin = tx.origin;
-        vm.etch(origin, type(OriginForwarder).runtimeCode);
-        AtelierPolicyManager mgr = new AtelierPolicyManager(origin, false);
-        address wrap = makeAddr("poser wrapper");
-        address conduit = makeAddr("poser conduit");
-        _env("MANAGER", vm.toString(address(mgr)));
-        _env("WRAP", vm.toString(wrap));
-        _env("SIDE", "1");
-        _env("ROLE_MASK", "6");
-        _env("MAX_AGE", "3600");
-        _env("ROOT_AID", vm.toString(NEW_ROOT));
-        _env("TERMS_HASH", vm.toString(TERMS_HASH));
-        _env("ALLOCATION", "1");
-        _env("DISPUTE_REF", vm.toString(DISPUTE_REF));
-        _env("VLEI_VERIFIER", vm.toString(VERIFIER));
-        _env("CONDUIT", vm.toString(conduit));
+    /// R2b-5e: the deployed script's runtime code dispatches deployPolicy() and configurePolicy() (control), and
+    /// neither poser() nor retirer(); a call of either is refused by the dispatcher itself, with no revert data (a call
+    /// that reached the script would revert with the script's own reason, or run). No call of a redeploy function is
+    /// made here: the variables other tests of this process set may still hold well-formed values.
+    function _handRunFunctionsRetired() internal {
+        bytes memory code = address(script).code;
+        assertGt(code.length, 0, "fixture: the script holds runtime code");
+        assertTrue(_dispatches(code, PoseVlei.deployPolicy.selector), "control: deployPolicy() is in the script's dispatcher");
+        assertTrue(_dispatches(code, PoseVlei.configurePolicy.selector), "control: configurePolicy() is in the script's dispatcher");
 
-        (bool ok, bytes memory ret) = OriginForwarder(origin).forward(address(script), abi.encodeWithSignature("poser()"));
-        _endBroadcast();
-        _envUnchanged("poser()");
-        assertTrue(ok, string.concat("poser() reverted: ", _reason(ret)));
+        string[2] memory retired = ["poser()", "retirer()"];
+        for (uint256 i; i < retired.length; ++i) {
+            bytes4 sel = bytes4(keccak256(bytes(retired[i])));
+            assertFalse(_dispatches(code, sel), string.concat(retired[i], " is still in the script's dispatcher"));
+            (bool ok, bytes memory ret) = address(script).call(abi.encodeWithSelector(sel));
+            assertFalse(ok, string.concat("a call of ", retired[i], " succeeded"));
+            assertEq(ret.length, 0, string.concat("a call of ", retired[i], " reached the script, which answered: ", _reason(ret)));
+        }
+    }
 
-        address[] memory t = mgr.getPolicies(wrap, TRANSFER);
-        assertEq(t.length, 1, "poser: one policy on transfer");
-        address pol = t[0];
-        address[] memory only = new address[](1);
-        only[0] = pol;
-        assertSameList(mgr.getPolicies(wrap, TRANSFER_FROM), only, "poser: the same policy on transferFrom");
-        assertEq(mgr.getPolicyParameterNames(wrap, TRANSFER, pol), _legNames(), "poser: parameter names on transfer");
-        assertEq(mgr.getPolicyParameterNames(wrap, TRANSFER_FROM, pol), _legNames(), "poser: parameter names on transferFrom");
-        VleiAttestationPolicy p = VleiAttestationPolicy(pol);
-        assertEq(p.owner(), origin, "poser: the broadcaster owns the policy");
-        assertEq(p.policyManager(), address(mgr), "poser: the policy's manager is MANAGER");
-        VleiAttestationPolicy.Config memory c = p.configOf(wrap);
-        assertTrue(c.enabled, "poser: enabled");
-        assertEq(c.side, SIDE_TO, "poser: SIDE");
-        assertEq(c.maxAge, MAX_AGE, "poser: MAX_AGE");
-        assertEq(c.roleMask, ROLE_MASK_DESTINATION, "poser: ROLE_MASK");
-        assertEq(c.rootAid, NEW_ROOT, "poser: ROOT_AID");
-        assertEq(c.termsHash, TERMS_HASH, "poser: TERMS_HASH");
-        assertEq(c.allocation, ALLOCATION, "poser: ALLOCATION");
-        assertEq(c.disputeRef, DISPUTE_REF, "poser: DISPUTE_REF");
-        assertTrue(p.isVerifier(VERIFIER), "poser: VLEI_VERIFIER registered");
-        assertTrue(p.isConduit(wrap, conduit), "poser: CONDUIT set");
-
-        _env("POLICY", vm.toString(pol));
-        (ok, ret) = OriginForwarder(origin).forward(address(script), abi.encodeWithSignature("retirer()"));
-        _endBroadcast();
-        _envUnchanged("retirer()");
-        assertTrue(ok, string.concat("retirer() reverted: ", _reason(ret)));
-        assertEq(mgr.getPolicies(wrap, TRANSFER).length, 0, "retirer: transfer list empty");
-        assertEq(mgr.getPolicies(wrap, TRANSFER_FROM).length, 0, "retirer: transferFrom list empty");
+    /// Whether `code` pushes `sel` as a 4-byte constant (PUSH4, the dispatcher's comparison), read opcode by opcode so
+    /// that the data of a longer push is never taken for one.
+    function _dispatches(bytes memory code, bytes4 sel) internal pure returns (bool) {
+        uint256 i;
+        while (i < code.length) {
+            uint8 op = uint8(code[i]);
+            if (op == 0x63 && i + 4 < code.length) {
+                if (code[i + 1] == sel[0] && code[i + 2] == sel[1] && code[i + 3] == sel[2] && code[i + 4] == sel[3]) {
+                    return true;
+                }
+            }
+            i += (op >= 0x60 && op <= 0x7f) ? uint256(op) - 0x5f + 1 : 1;
+        }
+        return false;
     }
 
     function _deployCreatesOnePolicy(Leg memory l) internal {

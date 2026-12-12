@@ -17,12 +17,42 @@
 // No key, no broadcast, no network; the RPC goes to forge in FOUNDRY_ETH_RPC_URL, never on its command line.
 // It needs forge and anvil, and the corridor's dependencies fetched (node scripts/fetch-corridor-deps.mjs): the script
 // is built under profile lz. A missing tool fails the test and says so; it never skips.
+//
+// R2b-5e adds the second test: WireLZ reads its variables as the redeploy scripts read theirs since R2b-5d (vm.envExists
+// first, the text through vm.envString, then a parse in plain Solidity). Measured on forge 1.8.5 before that unit
+// (2026-12-12), with the fixture below:
+// 1. The script called vm.envOr, vm.envAddress and vm.envUint. Its code (comments and strings out) may call no env
+//    cheatcode but vm.envExists and vm.envString.
+// 2. A value that is not valid UTF-8 (the marker and one byte 0xff, written by /bin/sh's printf: node hands a child
+//    only valid UTF-8) was quoted by vm.envOr's "was not valid unicode" error 3 times, for every variable. Each required
+//    variable is refused naming it, the marker printed 0 times; the two flags (REQUIRE_CONTRACT_OWNER, ALLOW_EOA_OWNER)
+//    read such a value as unset, so only the printing is judged for them.
+// 3. A trailing carriage return (as $(cat file) leaves a value from a file with CRLF line endings) was quoted escaped,
+//    as \r: once by vm.envAddress and vm.envUint (the marker, an address-shaped marker, a decimal number), 3 times by
+//    vm.envOr's bool parse (the marker, and "true"). The marker with a carriage return is refused naming the variable
+//    and printed 0 times; a well-shaped value with a carriage return leaves no escaped copy (vm.envString trims
+//    trailing whitespace, measured by R2b-5d, so it may be read as the value).
+// 4. An address written as 40 hex digits without 0x was accepted by all seven address reads (check() LOCAL_ADAPTER,
+//    REMOTE_ADAPTER, EXTRA_REQUIRED_DVN; run() SIGNER; handover() SIGNER, NEW_OWNER, HANDOVER_CONFIRM). It is refused
+//    naming the variable, with another refusal than the same run with 0x.
+// 5. A gas amount in hex (0x7a120, 0x44aa20) or with an exponent (5e5) was accepted by vm.envUint. A gas amount is
+//    decimal digits: each is refused naming the variable, with another refusal than the well-formed run.
+// Kept, green before the unit and proved by a mutant of the script: a 64-hex marker in NEW_OWNER, HANDOVER_CONFIRM and
+// either flag is refused naming it and printed 0 times; RECEIVE_OPTIONAL_DVN_COUNT "0xff", or the marker and a carriage
+// return, is refused naming it; the flags keep their meaning ("true" is on; "false", the empty value and an unset
+// variable are off).
+// 6. The lead's ruling on the flags (2026-12-12): REQUIRE_CONTRACT_OWNER and ALLOW_EOA_OWNER are on for exactly "true",
+//    off for exactly "false", empty or unset; any other value is refused naming the variable and printed 0 times (no
+//    quoted copy anywhere, and no copy of it from forge's Error line to the end). Measured before: forge took "TRUE" and
+//    "1" as true; "yes" and "on" were refused by forge's own parse error, which names the variable and masks the value
+//    (green before, proved by a mutant that takes any non-empty value as true). A value forge cannot read (not valid
+//    UTF-8) reads as unset, so off: a residual the lead accepted, with no test here.
 // Run: node --test scripts/wiring/WireLZ.forge.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
-import { accessSync, statSync, constants } from 'node:fs';
+import { accessSync, statSync, readFileSync, constants } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, dirname, delimiter } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -173,4 +203,301 @@ test('a refused WireLZ run prints the value of no variable: nothing forge prints
   } finally {
     chain.kill('SIGKILL');
   }
+});
+
+// ── R2b-5e: every variable read strictly ──────────────────────────────────────────────────────────────────────────
+
+// A new owner without code, for the handover runs that read ALLOW_EOA_OWNER (handover() reads it only then).
+const EOA_OWNER = made('a new owner without code');
+const EOA_ENV = { NEW_OWNER: EOA_OWNER, HANDOVER_CONFIRM: EOA_OWNER };
+// An address-shaped marker: 0x and the marker's first 40 digits.
+const MARKER_40 = MARKER_DIGITS.slice(0, 40);
+const ADDRESS_MARKER = `0x${MARKER_40}`;
+// A decimal marker below uint128: the marker's top 120 bits, written in decimal digits.
+const DECIMAL_MARKER = (BigInt(MARKER) >> 136n).toString(10);
+const ANOTHER_SIGNER = made('another account');
+
+// The reads of each kind: [entry point, variable, the variables of a run that gets past it]. The run() rows give SIGNER
+// another account than the owner, so that the well-formed run ends on the script's own refusal of SIGNER.
+const ADDRESS_READS = [
+  ['check()', 'LOCAL_ADAPTER', {}],
+  ['check()', 'REMOTE_ADAPTER', {}],
+  ['check()', 'EXTRA_REQUIRED_DVN', {}],
+  ['run()', 'SIGNER', { SIGNER: ANOTHER_SIGNER }],
+  ['handover()', 'SIGNER', {}],
+  ['handover()', 'NEW_OWNER', {}],
+  ['handover()', 'HANDOVER_CONFIRM', {}],
+];
+const GAS_READS = [['check()', 'ENFORCED_LZRECEIVE_GAS', {}], ['check()', 'ENFORCED_COMPOSE_GAS', {}]];
+const COUNT_READ = ['check()', 'RECEIVE_OPTIONAL_DVN_COUNT', {}];
+const FLAG_READS = [['check()', 'REQUIRE_CONTRACT_OWNER', {}], ['handover()', 'ALLOW_EOA_OWNER', EOA_ENV]];
+const REQUIRED_READS = [...ADDRESS_READS, ...GAS_READS, COUNT_READ];
+
+/** Whether a listener can take `port` on 127.0.0.1 now: false while another listener holds it. */
+function portIsFree(port) {
+  return new Promise((ok) => {
+    const s = createServer();
+    s.once('error', () => ok(false));
+    s.listen(port, '127.0.0.1', () => s.close(() => ok(true)));
+  });
+}
+
+/** The /bin/sh script that appends one byte 0xff (not valid UTF-8) to the variable `name`, then runs its arguments. */
+function appendByteFF(name) {
+  assert.match(name, /^[A-Z][A-Z0-9_]*$/, `fixture: ${name} is a variable name`);
+  return `${name}="$${name}$(printf '\\377')"; export ${name}; exec "$@"`;
+}
+
+/** How many times forge printed the marker: whole in hex (any case), its first 40 digits, in decimal, its decimal
+ *  marker, and how many of its 8-digit runs. */
+function count(out) {
+  const lower = out.toLowerCase();
+  return {
+    hex: lower.split(MARKER_DIGITS).length - 1,
+    hex40: lower.split(MARKER_40).length - 1,
+    decimal: out.split(MARKER_DECIMAL).length - 1 + out.split(DECIMAL_MARKER).length - 1,
+    parts: MARKER_PARTS.filter((p) => lower.includes(p)).length,
+  };
+}
+/** The output with every form of the marker replaced, so that a failure message never repeats it. */
+const shownAll = (out) => shown(out).split(MARKER_40).join('<marker 40 digits>').split(MARKER_40.toUpperCase()).join('<marker 40 digits>')
+  .split(DECIMAL_MARKER).join('<decimal marker>');
+const where = (out) => shownAll(out).split('\n').filter((l) => l.includes('<marker') || l.includes('<decimal marker')).slice(0, 8).join('\n');
+/** How many times forge printed `value` followed by an escaped carriage return (the two characters \ and r). */
+const escapedCR = (out, value) => out.toLowerCase().split(`${value.toLowerCase()}\\r`).length - 1;
+
+/** The Solidity code of a source without its comments and with its string literals emptied. */
+function codeOnly(src) {
+  let out = '';
+  let i = 0;
+  while (i < src.length) {
+    const c = src[i];
+    if (c === '"' || c === "'") {
+      let j = i + 1;
+      while (j < src.length && src[j] !== c) j += src[j] === '\\' ? 2 : 1;
+      out += `${c}${c}`;
+      i = j + 1;
+    } else if (c === '/' && src[i + 1] === '/') {
+      while (i < src.length && src[i] !== '\n') i++;
+    } else if (c === '/' && src[i + 1] === '*') {
+      const end = src.indexOf('*/', i + 2);
+      i = end < 0 ? src.length : end + 2;
+    } else {
+      out += c;
+      i++;
+    }
+  }
+  return out;
+}
+
+test('R2b-5e: WireLZ reads every variable after vm.envExists and parses it in plain Solidity: no typed env cheatcode, no quoted value (0xff, carriage return), 40 hex digits without 0x and a gas amount in hex refused naming the variable', async (t) => {
+  await t.test('the script calls no env cheatcode but vm.envExists and vm.envString (its code read with comments and strings out)', () => {
+    const code = codeOnly(readFileSync(join(ROOT, 'scripts/wiring/WireLZ.s.sol'), 'utf8'));
+    assert.match(code, /contract WireLZ is Script/, 'fixture: scripts/wiring/WireLZ.s.sol is read');
+    const calls = [...code.matchAll(/\bvm\s*\.\s*(env\w*)\s*\(/g)].map((m) => m[1]);
+    assert.ok(calls.length > 0, 'fixture: the scan finds the env cheatcodes the script calls');
+    const typed = [...new Set(calls.filter((c) => c !== 'envExists' && c !== 'envString'))];
+    assert.deepEqual(typed, [], `WireLZ.s.sol still calls ${typed.map((c) => `vm.${c}`).join(', ')}`);
+  });
+
+  const forge = tool('forge');
+  const anvil = tool('anvil');
+  assert.ok(forge, 'forge is required by this test (not on PATH nor in ~/.foundry/bin)');
+  assert.ok(anvil, 'anvil is required by this test (not on PATH nor in ~/.foundry/bin)');
+  assert.match(ADDRESS_MARKER, /^0x[0-9a-f]{40}$/, 'fixture: the address-shaped marker is 0x and 40 hex digits');
+  assert.ok(DECIMAL_MARKER.length >= 30 && BigInt(DECIMAL_MARKER) < (1n << 128n), 'fixture: the decimal marker has 30 digits or more and is below uint128');
+
+  const port = await freePort();
+  assert.ok(await portIsFree(port), `fixture: port ${port} on 127.0.0.1 is free before the local chain starts`);
+  const url = `http://127.0.0.1:${port}`;
+  const chain = spawn(anvil, ['--host', '127.0.0.1', '--port', String(port), '--chain-id', String(SEPOLIA), '--silent'], { stdio: 'ignore' });
+  const stopped = new Promise((ok) => chain.on('exit', ok));
+  try {
+    let up = false;
+    for (let i = 0; i < 100 && !up; i++) {
+      try { up = Number(BigInt(await rpc(url, 'eth_chainId'))) === SEPOLIA; } catch { await new Promise((ok) => setTimeout(ok, 100)); }
+    }
+    assert.ok(up, 'fixture: the local chain answers the chain id of Ethereum Sepolia');
+    await rpc(url, 'anvil_setCode', [ENDPOINT, endpointCode(SEPOLIA_EID, HOLDER)]);
+    await rpc(url, 'anvil_setCode', [ADAPTER, answers(HOLDER)]);
+    await rpc(url, 'anvil_setCode', [NEW_HOLDER, '0x00']);
+    assert.equal(await rpc(url, 'eth_getCode', [EOA_OWNER, 'latest']), '0x', 'fixture: the new owner without code holds none');
+    assert.equal(await rpc(url, 'eth_getCode', [HOLDER, 'latest']), '0x', 'fixture: the holder (the owner check() reads) holds no code');
+
+    const script = (entry, vars) => run(forge, ['script', SCRIPT, '--sig', entry, '--sender', HOLDER], { cwd: ROOT, env: scriptEnv(url, vars) });
+    const scriptFF = (entry, vars, name) => run('/bin/sh', ['-c', appendByteFF(name), 'sh', forge, 'script', SCRIPT, '--sig', entry, '--sender', HOLDER],
+      { cwd: ROOT, env: scriptEnv(url, vars) });
+    /** The refusal of the same run with every value well formed (cached): its Error lines. */
+    const controls = new Map();
+    const controlOf = async (entry, vars) => {
+      const key = `${entry} ${JSON.stringify(vars)}`;
+      if (!controls.has(key)) {
+        const c = await script(entry, vars);
+        controls.set(key, { status: c.status, refusal: errorLines(c.out) });
+      }
+      return controls.get(key);
+    };
+
+    // ── controls: the well-formed runs get past every read the cases below spoil ────────────────────────────────
+    await t.test('control: check() with every value well formed reads all of them (its log lines), REQUIRE_CONTRACT_OWNER included, then fails on the fixture', async () => {
+      const r = await script('check()', {});
+      assert.notEqual(r.status, 0, 'control: check() on the fixture fails (the stand-in endpoint answers one word to every call)');
+      assert.match(r.out, /read\s+lzCompose gas \(ENFORCED_COMPOSE_GAS\)\s+:\s+4500000/, `control: check() read every variable of _spec(), _gas() and the receive count: ${r.out.slice(-1500)}`);
+      assert.match(r.out, /WARN\s+owner is an EOA/, `control: check() read REQUIRE_CONTRACT_OWNER (empty, so off): ${r.out.slice(-1500)}`);
+    });
+    await t.test('control: run() with every value well formed and SIGNER another account gets to the comparison of SIGNER with the owner', async () => {
+      const c = await controlOf('run()', { SIGNER: ANOTHER_SIGNER });
+      assert.notEqual(c.status, 0, 'control: run() by another account is refused');
+      assert.match(c.refusal, /SIGNER[^\n]*owner/, `control: the refusal is SIGNER and the owner: ${c.refusal}`);
+    });
+    await t.test('control: handover() with every value well formed is accepted (a simulation)', async () => {
+      const c = await controlOf('handover()', {});
+      assert.equal(c.status, 0, `control: handover() is accepted: ${c.refusal}`);
+    });
+    await t.test('control: handover() to a new owner without code, ALLOW_EOA_OWNER empty, is refused for the missing code', async () => {
+      const c = await controlOf('handover()', EOA_ENV);
+      assert.notEqual(c.status, 0, 'control: refused');
+      assert.match(c.refusal, /NEW_OWNER[^\n]*no code/, `control: the refusal is the missing code: ${c.refusal}`);
+    });
+
+    // ── kept: a 64-hex marker in the reads the first test does not cover ──────────────────────────────────────────
+    for (const [entry, name, base] of [['handover()', 'NEW_OWNER', {}], ['handover()', 'HANDOVER_CONFIRM', {}], ...FLAG_READS]) {
+      await t.test(`${entry} with ${name} set to the marker is refused naming it, the marker printed 0 times`, async () => {
+        const r = await script(entry, { ...base, [name]: MARKER });
+        assert.notEqual(r.status, 0, `${entry} with ${name} at the marker is refused: ${shownAll(r.out).slice(-1200)}`);
+        assert.ok(errorLines(r.out).includes(name), `the refusal names ${name}: ${shownAll(errorLines(r.out) || r.out.slice(-1200))}`);
+        const n = count(r.out);
+        assert.equal(n.hex + n.decimal + n.parts, 0, `forge prints the value of ${name} (${n.hex} in hex, ${n.decimal} in decimal, ${n.parts} runs):\n${where(r.out)}`);
+      });
+    }
+
+    // ── 2. a value that is not valid UTF-8 ──────────────────────────────────────────────────────────────────────
+    for (const [entry, name, base] of REQUIRED_READS) {
+      await t.test(`${entry} with ${name} set to the marker and a byte 0xff is refused naming it, the marker printed 0 times`, async () => {
+        const r = await scriptFF(entry, { ...base, [name]: MARKER }, name);
+        assert.notEqual(r.status, 0, `${entry} with ${name} not valid UTF-8 is refused`);
+        assert.ok(errorLines(r.out).includes(name), `the refusal names ${name}: ${shownAll(errorLines(r.out) || r.out.slice(-1200))}`);
+        const n = count(r.out);
+        assert.equal(n.hex + n.parts, 0, `forge prints the value of ${name} ${n.hex} time(s) (${n.parts} runs):\n${where(r.out)}`);
+      });
+    }
+    for (const [entry, name, base] of FLAG_READS) {
+      await t.test(`${entry} with the flag ${name} set to the marker and a byte 0xff: the marker printed 0 times`, async () => {
+        const r = await scriptFF(entry, { ...base, [name]: MARKER }, name);
+        const n = count(r.out);
+        assert.equal(n.hex + n.parts, 0, `forge prints the value of ${name} ${n.hex} time(s) (${n.parts} runs):\n${where(r.out)}`);
+      });
+    }
+
+    // ── 3. a trailing carriage return ───────────────────────────────────────────────────────────────────────────
+    for (const [entry, name, base] of [...REQUIRED_READS, ...FLAG_READS]) {
+      await t.test(`${entry} with ${name} set to the marker and a carriage return is refused naming it, the marker printed 0 times`, async () => {
+        const r = await script(entry, { ...base, [name]: `${MARKER}\r` });
+        assert.notEqual(r.status, 0, `${entry} with ${name} at the marker and a carriage return is refused`);
+        assert.ok(errorLines(r.out).includes(name), `the refusal names ${name}: ${shownAll(errorLines(r.out) || r.out.slice(-1200))}`);
+        const n = count(r.out);
+        assert.equal(n.hex + n.parts, 0, `forge prints the value of ${name} ${n.hex} time(s), escaped (${n.parts} runs):\n${where(r.out)}`);
+      });
+    }
+    const wellShaped = [
+      ...ADDRESS_READS.map(([entry, name, base]) => [entry, name, base, ADDRESS_MARKER, 'an address-shaped marker']),
+      ...GAS_READS.map(([entry, name, base]) => [entry, name, base, DECIMAL_MARKER, 'a decimal marker below uint128']),
+      ...FLAG_READS.map(([entry, name, base]) => [entry, name, base, 'true', '"true"']),
+    ];
+    for (const [entry, name, base, value, what] of wellShaped) {
+      await t.test(`${entry} with ${name} set to ${what} and a carriage return: forge prints no escaped copy of it`, async () => {
+        const r = await script(entry, { ...base, [name]: `${value}\r` });
+        const n = escapedCR(r.out, value);
+        assert.equal(n, 0, `forge prints the value of ${name} with its carriage return escaped ${n} time(s):\n${where(r.out) || errorLines(r.out)}`);
+      });
+    }
+
+    // ── 4. an address written as 40 hex digits without 0x ───────────────────────────────────────────────────────
+    for (const [entry, name, base] of ADDRESS_READS) {
+      await t.test(`${entry} with ${name} written as 40 hex digits without 0x is refused naming it`, async () => {
+        const vars = scriptEnv(url, base);
+        assert.match(vars[name], /^0x[0-9a-fA-F]{40}$/, `fixture: ${name} is 0x and 40 hex digits in the well-formed run`);
+        const control = await controlOf(entry, base);
+        const r = await script(entry, { ...base, [name]: vars[name].slice(2) });
+        const refusal = errorLines(r.out);
+        assert.notEqual(r.status, 0, `${entry} with ${name} without 0x is refused (the well-formed run ${control.status === 0 ? 'is accepted' : `ends on: ${control.refusal}`})`);
+        assert.notEqual(refusal, control.refusal, `${name} without 0x is read as the same address: the run ends as the well-formed one:\n${refusal}`);
+        assert.ok(refusal.includes(name), `the refusal of ${name} without 0x names it:\n${refusal}`);
+      });
+    }
+
+    // ── 5. a gas amount that is not decimal digits ──────────────────────────────────────────────────────────────
+    const notDecimal = [
+      ['ENFORCED_LZRECEIVE_GAS', '0x7a120', '500000 in hex'],
+      ['ENFORCED_COMPOSE_GAS', '0x44aa20', '4500000 in hex'],
+      ['ENFORCED_LZRECEIVE_GAS', '5e5', '500000 with an exponent'],
+    ];
+    for (const [name, value, what] of notDecimal) {
+      await t.test(`check() with ${name} set to ${what} (${value}) is refused naming it: a gas amount is decimal digits`, async () => {
+        assert.equal(BigInt(Number(value)), BigInt(name === 'ENFORCED_LZRECEIVE_GAS' ? 500000 : 4500000), `fixture: ${value} is the README's amount`);
+        const control = await controlOf('check()', {});
+        const r = await script('check()', { [name]: value });
+        const refusal = errorLines(r.out);
+        assert.notEqual(r.status, 0, `check() with ${name}=${value} is refused`);
+        assert.notEqual(refusal, control.refusal, `${name}=${value} is read as the amount: the run ends as the well-formed one:\n${refusal}`);
+        assert.ok(refusal.includes(name), `the refusal of ${name}=${value} names it:\n${refusal}`);
+      });
+    }
+
+    // ── kept: the receive count and the flags' meaning ──────────────────────────────────────────────────────────
+    await t.test('check() with RECEIVE_OPTIONAL_DVN_COUNT set to 0xff (255 in hex) is refused naming it: 255 or 0 only', async () => {
+      const r = await script('check()', { RECEIVE_OPTIONAL_DVN_COUNT: '0xff' });
+      assert.notEqual(r.status, 0, 'refused');
+      assert.match(errorLines(r.out), /RECEIVE_OPTIONAL_DVN_COUNT/, `the refusal names RECEIVE_OPTIONAL_DVN_COUNT: ${errorLines(r.out)}`);
+    });
+    for (const [value, said] of [['true', /DIFF\s+owner is a contract/], ['false', /WARN\s+owner is an EOA/], ['', /WARN\s+owner is an EOA/]]) {
+      await t.test(`check() with REQUIRE_CONTRACT_OWNER "${value}" reads it as ${value === 'true' ? 'on' : 'off'} (the owner, an account without code, ${value === 'true' ? 'is a discrepancy' : 'is a warning'})`, async () => {
+        const r = await script('check()', { REQUIRE_CONTRACT_OWNER: value });
+        assert.match(r.out, said, `check() with REQUIRE_CONTRACT_OWNER "${value}": ${errorLines(r.out) || r.out.slice(-800)}`);
+      });
+    }
+    for (const [value, accepted] of [['true', true], ['false', false], ['', false]]) {
+      await t.test(`handover() to a new owner without code with ALLOW_EOA_OWNER "${value}" is ${accepted ? 'accepted' : 'refused for the missing code'}`, async () => {
+        const r = await script('handover()', { ...EOA_ENV, ALLOW_EOA_OWNER: value });
+        if (accepted) assert.equal(r.status, 0, `handover() under ALLOW_EOA_OWNER=true is accepted: ${errorLines(r.out) || r.out.slice(-800)}`);
+        else assert.match(errorLines(r.out), /NEW_OWNER[^\n]*no code/, `handover() under ALLOW_EOA_OWNER "${value}" is refused for the missing code: ${errorLines(r.out) || r.out.slice(-800)}`);
+      });
+    }
+
+    // ── 6. the lead's ruling on the flags: exactly "true" is on; "false", empty or unset is off; any other refused ──
+    /** The same run with the variable `name` removed from forge's environment (unset, not empty). */
+    const scriptWithout = (entry, vars, name) => {
+      const env = scriptEnv(url, vars);
+      delete env[name];
+      return run(forge, ['script', SCRIPT, '--sig', entry, '--sender', HOLDER], { cwd: ROOT, env });
+    };
+    await t.test('check() with REQUIRE_CONTRACT_OWNER unset reads it as off (the owner, an account without code, is a warning)', async () => {
+      const r = await scriptWithout('check()', {}, 'REQUIRE_CONTRACT_OWNER');
+      assert.match(r.out, /WARN\s+owner is an EOA/, `check() with REQUIRE_CONTRACT_OWNER unset: ${errorLines(r.out) || r.out.slice(-800)}`);
+    });
+    await t.test('handover() to a new owner without code with ALLOW_EOA_OWNER unset is refused for the missing code', async () => {
+      const r = await scriptWithout('handover()', EOA_ENV, 'ALLOW_EOA_OWNER');
+      assert.match(errorLines(r.out), /NEW_OWNER[^\n]*no code/, `handover() with ALLOW_EOA_OWNER unset: ${errorLines(r.out) || r.out.slice(-800)}`);
+    });
+    for (const [entry, name, base] of FLAG_READS) {
+      for (const value of ['TRUE', '1', 'yes', 'on']) {
+        await t.test(`${entry} with the flag ${name} set to "${value}" is refused naming it, the value printed 0 times`, async () => {
+          const r = await script(entry, { ...base, [name]: value });
+          const refusal = errorLines(r.out);
+          assert.notEqual(r.status, 0, `${entry} with ${name}="${value}" is refused (a flag is exactly true or false): ${refusal || 'the run is accepted'}`);
+          assert.ok(refusal.includes(name), `the refusal of ${name}="${value}" names it: ${refusal || r.out.slice(-800)}`);
+          // A cheatcode's string argument is quoted in the trace; forge's last word runs from its Error line to the end.
+          const quoted = r.out.split(`"${value}"`).length - 1;
+          const tail = r.out.slice(r.out.indexOf('Error:')).split(name).join('');
+          const token = new RegExp(`(^|[^A-Za-z0-9_])${value}([^A-Za-z0-9_]|$)`, 'm');
+          assert.equal(quoted, 0, `forge prints "${value}", quoted, ${quoted} time(s)`);
+          assert.ok(!token.test(tail), `forge's refusal repeats the value "${value}":\n${tail.slice(0, 600)}`);
+        });
+      }
+    }
+  } finally {
+    chain.kill('SIGKILL');
+    await stopped;
+  }
+  assert.ok(await portIsFree(port), `the local chain is stopped: port ${port} on 127.0.0.1 is free again`);
 });

@@ -29,6 +29,15 @@
 // 6. A value that is not valid UTF-8 (the marker and a byte 0xff, written by /bin/sh's printf: node hands a child only
 //    valid UTF-8) is refused as a required variable, its marker printed 0 times (passed before: vm.envExists first).
 //
+// R2b-5e adds, measured on forge 1.8.5 before that unit (2026-12-12); both pass today and are proved by a mutant of
+// ForkBase.sol on a scratch copy:
+// 7. A connection the RPC drops on eth_getCode, run at -vvvv with the marker in the value's path, then in its query:
+//    refused as a failed read of eth_getCode, naming the variable, and the marker printed 0 times (measured: 0 times
+//    each; the trace shows vm.rpc's URL argument as "<rpc url>").
+// 8. The two checks of a bracketed literal that no test held (R2b-5d review, finding 3): a character that is not a hex
+//    digit, a colon or a dot inside the brackets (a letter, "@", a space), and empty brackets, each refused by its form,
+//    naming the variable, before any request.
+//
 // forge runs one test of test-layerzero/fork/ReplaceIdentity.t.sol whose setUp forks Ethereum Sepolia first, from
 // PC_RPC_11155111: the refusal is setUp's failure line. No network: every value names 127.0.0.1, 0.0.0.0, localhost
 // or [::1], on a port nothing listens on, or the stub, which listens on 127.0.0.1 only, on a port found free, and is
@@ -245,6 +254,12 @@ test('ForkBase refuses by its form, naming the variable, a value that is neither
     ['a "$" placeholder in an https path', `https://127.0.0.1:${closed}/\${R2B5D_NEVER_SET}?k=${MARKER}`],
     ['a loopback http port above 65535', `http://127.0.0.1:99999/?k=${MARKER}`],
     ['review M5: a bracketed loopback host followed by an at sign', `http://[::1]@0.0.0.0:${closed}/?k=${MARKER}`],
+    // R2b-5e item 8: the two checks of a bracketed literal (the characters inside the brackets, and empty brackets),
+    // on https, where no loopback rule can refuse the host in their place
+    ['an https bracketed host holding a letter that is not a hex digit', `https://[::1g]:${closed}/?k=${MARKER}`],
+    ['an https bracketed host holding an at sign', `https://[::1@127.0.0.1]:${closed}/?k=${MARKER}`],
+    ['an https bracketed host holding a space', `https://[::1 1]:${closed}/?k=${MARKER}`],
+    ['an https host of empty brackets', `https://[]:${closed}/?k=${MARKER}`],
   ];
   for (const [what, value] of refusedByForm) {
     await t.test(`${what}: refused by its form, the marker printed 0 times`, async () => {
@@ -432,6 +447,42 @@ test('a failed eth_getCode that is not a rate limit (HTTP 500, a JSON-RPC error,
       for (const wrong of ['pruned', 'no code', 'rate limit']) {
         assert.ok(!lower.includes(wrong), `${what} on eth_getCode is not reported as "${wrong}": ${reason}`);
       }
+    });
+  }
+});
+
+// ── 7. a dropped eth_getCode at -vvvv (R2b-5e, security review Q1 of R2b-5d) ─────────────────────────────────────
+
+test('R2b-5e: a connection dropped on eth_getCode, at -vvvv, is named a failed read and prints no part of the RPC value: a marker in its path or its query is in nothing forge prints', async (t) => {
+  const forge = tool('forge');
+  assert.ok(forge, 'forge is required by this test (not on PATH nor in ~/.foundry/bin)');
+  const closed = await freePort();
+  assert.ok(await portIsFree(closed), `fixture: nothing listens on port ${closed}`);
+
+  const places = [['query', (u) => `${u}?k=${MARKER}`], ['path', (u) => `${u}v2/${MARKER}`]];
+  for (const [place, withMarker] of places) {
+    await t.test(`a marker in the ${place} of the value: the marker printed 0 times at -vvvv`, async () => {
+      const stub = await startStub(STUBS.getCodeDropped);
+      let r;
+      try {
+        r = await forgeWith(forge, withMarker(stub.url), closed, true);
+      } finally {
+        await stub.stop();
+      }
+      assert.ok(await portIsFree(stub.port), `the stub is stopped: port ${stub.port} is free again`);
+      const counts = [...new Set(stub.log)].map((l) => `${l} x${stub.log.filter((x) => x === l).length}`).join(', ');
+      assert.ok(stub.log.includes('200 eth_getBlockByNumber') && stub.log.includes('drop eth_getCode'),
+        `fixture: the fork was set up and the connection was dropped on eth_getCode (${counts})`);
+      assert.ok(stub.paths.length > 0 && stub.paths.every((p) => p.toLowerCase().includes(MARKER_DIGITS)),
+        `fixture: every request forge sent carried the marker in its ${place} (${stub.paths.length} request(s))`);
+      assert.match(r.out, /VM::rpc\("<rpc url>", "eth_getCode"/, 'fixture: at -vvvv the trace shows the eth_getCode cheatcode call');
+      const reason = setUpRefusal(r.out);
+      assert.ok(reason.includes(VARIABLE), `the refusal names ${VARIABLE}: ${shown(reason)}`);
+      assert.ok(reason.includes('eth_getCode'), `the refusal is a failed read of eth_getCode: ${shown(reason)}`);
+      const n = count(r.out);
+      const where = shown(r.out).split('\n').filter((l) => l.includes('<marker')).slice(0, 6).join('\n');
+      assert.equal(n.hex, 0, `forge prints the marker in the ${place} ${n.hex} time(s) at -vvvv:\n${where}`);
+      assert.equal(n.parts, 0, `forge prints a part of the marker in the ${place} (${n.parts} of its runs of ${PART} hex digits)`);
     });
   }
 });

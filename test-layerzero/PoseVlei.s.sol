@@ -6,19 +6,9 @@ import {AtelierPolicyManager} from "./AtelierPolicies.sol";
 import {VleiAttestationPolicy} from "./VleiAttestationPolicy.sol";
 
 /// @title PoseVlei
-/// @notice Installs the vLEI policy on a corridor wrapper: deployment, verifier, configuration, installation at the end of the
-///         list (after requirements, binding, validator and sanctions) on `transfer` and `transferFrom`. Reversible action:
-///         `retirer()` takes it out of the list. The deployer (`msg.sender`) owns the manager and the policy;
-///         no multisig action is required. One chain per call. Simulate first (`--sender`), then `--broadcast`.
-///         Sepolia: `--legacy --gas-estimate-multiplier 900`; Arbitrum: without `--legacy`.
-///
-///         Env of `poser()`: MANAGER, WRAP, SIDE (0 = from, the source; 1 = to, the arrival), ROLE_MASK (bit 1 << role: OOR = 2,
-///         ECR = 4, agent = 8), MAX_AGE (seconds), ROOT_AID (keccak256 of the AID of the pinned root), TERMS_HASH (fingerprint of the reliance
-///         terms document), ALLOCATION (1 to 4), DISPUTE_REF (fingerprint of the dispute reference), VLEI_VERIFIER (address
-///         of the attester, never its key), CONDUIT (optional: an infrastructure address that is not screened).
-///
-///         The redeploy under a new root, run by test-layerzero/run-step.mjs, one broadcast per function, both
-///         broadcasting as SIGNER (Sepolia and Arbitrum Sepolia only):
+/// @notice The vLEI policy of a corridor wrapper, redeployed under a new root as the successor of the model policy (the
+///         last entry of the model wrapper's `transfer` and `transferFrom` lists). Run by test-layerzero/run-step.mjs,
+///         one broadcast per function, both broadcasting as SIGNER (Sepolia and Arbitrum Sepolia only):
 ///         - `deployPolicy()`: one CREATE, `new VleiAttestationPolicy(<manager of NEW_WRAP>, SIGNER)`, then
 ///           `POSE VLEI_POLICY=<address>`. It configures nothing.
 ///         - `configurePolicy()`: the model's configuration (MODEL_POLICY.configOf(MODEL_WRAP), enabled) set on NEW_POLICY
@@ -43,10 +33,9 @@ import {VleiAttestationPolicy} from "./VleiAttestationPolicy.sol";
 ///         comes from a getter or from the root file. The policyManager() of MODEL_WRAP, NEW_WRAP and MODEL_POLICY is
 ///         read by its signature with a static call: no answer, or a word wider than an address, is refused naming the
 ///         variable. Each refusal reverts before any write and names what it refused, never the text of a variable:
-///         every variable, `poser()`'s and `retirer()`'s included, is read only after vm.envExists (a value that is not
-///         valid UTF-8 reads as unset), as text, and parsed in plain Solidity before any other cheatcode sees it (an
-///         address 0x and 40 hex digits, a fingerprint 0x and 64, a number decimal digits or 0x and up to 64 hex
-///         digits); VERIFIERS and CONDUITS are split and each part checked the same way.
+///         every variable is read only after vm.envExists (a value that is not valid UTF-8 reads as unset), as text,
+///         and parsed in plain Solidity before any other cheatcode sees it (an address is 0x and 40 hex digits);
+///         VERIFIERS and CONDUITS are split and each part checked the same way.
 ///
 ///         Env of both: SIGNER (the owner of the manager, the address that signs), MODEL_WRAP (the predecessor wrapper),
 ///         MODEL_POLICY (the predecessor vLEI policy, last in MODEL_WRAP's lists), NEW_WRAP (the successor wrapper:
@@ -85,52 +74,6 @@ contract PoseVlei is Script {
         bool[2] append; // transfer, transferFrom
         bytes32[][2] names; // the model's parameter names, per selector
         uint256 writes;
-    }
-
-    function poser() external {
-        AtelierPolicyManager mgr = AtelierPolicyManager(_address("MANAGER"));
-        address wrap = _address("WRAP");
-        uint8 side = uint8(_number("SIDE"));
-        uint8 roleMask = uint8(_number("ROLE_MASK"));
-        uint32 maxAge = uint32(_number("MAX_AGE"));
-        bytes32 root = _fingerprint("ROOT_AID");
-        bytes32 termsHash = _fingerprint("TERMS_HASH");
-        uint8 allocation = uint8(_number("ALLOCATION"));
-        bytes32 disputeRef = _fingerprint("DISPUTE_REF");
-        address verifier = _address("VLEI_VERIFIER");
-        address conduit; // optional: unset or empty, no conduit
-        if (bytes(_text("CONDUIT")).length != 0) conduit = _address("CONDUIT");
-
-        bytes32[] memory leg = new bytes32[](3);
-        leg[0] = keccak256("from");
-        leg[1] = keccak256("to");
-        leg[2] = keccak256("amount");
-        bytes4[2] memory sels = [SEL_TRANSFER, SEL_TRANSFER_FROM];
-
-        vm.startBroadcast();
-        VleiAttestationPolicy pol = new VleiAttestationPolicy(address(mgr), msg.sender);
-        pol.setVerifier(verifier, true);
-        pol.setConfig(wrap, side, maxAge, roleMask, root, termsHash, allocation, disputeRef);
-        if (conduit != address(0)) pol.setConduit(wrap, conduit, true);
-        for (uint256 i; i < 2; ++i) {
-            mgr.addPolicy(wrap, sels[i], address(pol), leg);
-        }
-        vm.stopBroadcast();
-        console2.log(string.concat("POSE VleiAttestationPolicy=", vm.toString(address(pol))));
-    }
-
-    /// @notice Takes the policy out of the wrapper's list (both selectors). Env: MANAGER, WRAP, POLICY.
-    function retirer() external {
-        AtelierPolicyManager mgr = AtelierPolicyManager(_address("MANAGER"));
-        address wrap = _address("WRAP");
-        address pol = _address("POLICY");
-        bytes4[2] memory sels = [SEL_TRANSFER, SEL_TRANSFER_FROM];
-        vm.startBroadcast();
-        for (uint256 i; i < 2; ++i) {
-            mgr.removePolicy(wrap, sels[i], pol);
-        }
-        vm.stopBroadcast();
-        console2.log(string.concat("REMOVED VleiAttestationPolicy=", vm.toString(pol)));
     }
 
     /// @notice Creates the successor vLEI policy on the model's manager, owned by SIGNER. One broadcast, one CREATE.
@@ -523,33 +466,6 @@ contract PoseVlei is Script {
         (bool ok, uint256 v) = _hexValue(_required(name), 40, 40);
         if (!ok) revert(string.concat("PoseVlei: ", name, " is not an address (0x and 40 hex digits)"));
         return address(uint160(v));
-    }
-
-    /// The fingerprint in variable `name`, required, 0x and 64 hex digits read in plain Solidity.
-    function _fingerprint(string memory name) internal view returns (bytes32) {
-        (bool ok, uint256 v) = _hexValue(_required(name), 64, 64);
-        if (!ok) revert(string.concat("PoseVlei: ", name, " is not a fingerprint (0x and 64 hex digits)"));
-        return bytes32(v);
-    }
-
-    /// The whole number in variable `name`, required: decimal digits, or 0x and 1 to 64 hex digits, read in plain
-    /// Solidity.
-    function _number(string memory name) internal view returns (uint256 v) {
-        bytes memory raw = _required(name);
-        bool ok;
-        if (raw.length > 1 && raw[0] == "0" && raw[1] == "x") {
-            (ok, v) = _hexValue(raw, 1, 64);
-        } else {
-            ok = true;
-            for (uint256 i; ok && i < raw.length; ++i) {
-                uint8 c = uint8(raw[i]);
-                ok = c >= 0x30 && c <= 0x39 && v <= (type(uint256).max - (c - 0x30)) / 10;
-                if (ok) v = v * 10 + (c - 0x30);
-            }
-        }
-        if (!ok) {
-            revert(string.concat("PoseVlei: ", name, " is not a whole number (decimal digits, or 0x and hex digits)"));
-        }
     }
 
     /// `raw` read as 0x and `min` to `max` hex digits (either case), in plain Solidity.

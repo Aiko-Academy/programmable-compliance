@@ -104,14 +104,21 @@ interface IOAppWiring {
 ///         writes 255 on both sides (ruled on 2026-12-12).
 ///         run() broadcasts as SIGNER, which must be both the adapter's owner and its endpoint delegate; handover()
 ///         as SIGNER, the adapter's owner, whose endpoint delegate is SIGNER or already NEW_OWNER.
-///         REQUIRE_CONTRACT_OWNER (true/false), NEW_OWNER and HANDOVER_CONFIRM (the same address, typed twice) drive
-///         the control surface. See scripts/wiring/README.md.
+///         REQUIRE_CONTRACT_OWNER and ALLOW_EOA_OWNER (flags), NEW_OWNER and HANDOVER_CONFIRM (the same address, typed
+///         twice) drive the control surface. See scripts/wiring/README.md.
 ///
 ///         No refusal and no line this script prints carries the value of a variable: a refusal names the variable
-///         and the form it expects. Addresses and amounts are read through forge's env cheatcodes (vm.envAddress,
-///         vm.envUint), whose values forge masks in the trace of a failed run; a string handed to vm.parseAddress or
-///         vm.parseUint would be printed there in full. check() prints the values it read once all of them are well
-///         formed.
+///         and the form it expects. Each variable is read only after vm.envExists (a value that is not valid UTF-8
+///         reads as unset, never quoted by forge's error), as text through vm.envString, whose value forge masks in the
+///         trace of a failed run, then parsed in plain Solidity: an address is 0x and 40 hex digits, a gas amount
+///         decimal digits, a flag exactly "true" (on) or "false", empty or unset (off), anything else refused. No other
+///         cheatcode sees a value: forge prints the argument of any other cheatcode in a failed run's trace, and its
+///         typed env reads quote a value with an escaped character (a trailing carriage return) in their parse errors.
+///         check() prints the values it read once all of them are well formed.
+///
+///         Residual: a flag that is not valid UTF-8 reads as unset, so off. REQUIRE_CONTRACT_OWNER set by hand to
+///         such a value would not hold check() to a contract owner; test-layerzero/run-step.mjs's rows set the flags
+///         themselves.
 contract WireLZ is Script {
     using OptionsBuilder for bytes;
 
@@ -184,7 +191,11 @@ contract WireLZ is Script {
                 confirmations: 2
             });
         } else {
-            revert("WireLZ: chaine non prevue (11155111 ou 421614)");
+            revert(
+                string.concat(
+                    "WireLZ: chain ", vm.toString(block.chainid), " is outside the corridor (11155111, 421614)"
+                )
+            );
         }
         s.adapter = _requiredAddress("LOCAL_ADAPTER");
         // A mistyped adapter would otherwise end in a revert without a reason on the first read of it.
@@ -230,46 +241,81 @@ contract WireLZ is Script {
         cmp = _requiredGas("ENFORCED_COMPOSE_GAS");
     }
 
-    // ── required variables: no default, an unset or empty one is refused naming it ──────────────────────────────
-    //   (forge has no way to tell an unset variable from an empty one: vm.envOr returns its default for both)
-    //   A refusal names the variable and the form it expects, never the value: a secret pasted into the wrong
-    //   variable must not reach a terminal or a log. The value is never handed to a call forge prints in its trace
-    //   (vm.parseAddress, vm.parseUint, console2.log): it is read with the env cheatcodes, which forge masks.
+    // ── variables: read as text after vm.envExists, parsed in plain Solidity ───────────────────────────────────────
+    //   A required variable has no default: unset or empty, it is refused naming it. A refusal names the variable and
+    //   the form it expects, never the value: a secret pasted into the wrong variable must not reach a terminal or a
+    //   log. The text is handed to no cheatcode and no console2.log; it is compared and parsed here.
 
-    function _required(string memory name) internal view {
-        require(bytes(vm.envOr(name, string(""))).length > 0, string.concat("WireLZ: ", name, " is required (unset or empty)"));
+    /// The text of variable `name`, "" when unset. vm.envExists comes first: it reads a value that is not valid UTF-8
+    /// as unset, where vm.envString's error would quote it.
+    function _envText(string memory name) internal view returns (bytes memory text) {
+        if (vm.envExists(name)) text = bytes(vm.envString(name));
     }
 
-    function _requiredAddress(string memory name) internal view returns (address a) {
-        _required(name);
-        try vm.envAddress(name) returns (address parsed) {
-            a = parsed;
-        } catch {
-            revert(string.concat("WireLZ: ", name, " is not an address (0x and 40 hex digits expected)"));
-        }
+    /// The text of a required variable.
+    function _required(string memory name) internal view returns (bytes memory text) {
+        text = _envText(name);
+        require(text.length > 0, string.concat("WireLZ: ", name, " is required (unset or empty)"));
+    }
+
+    /// A required address: 0x and 40 hex digits. The zero address is accepted here; each caller says what it means.
+    function _requiredAddress(string memory name) internal view returns (address) {
+        (bool ok, uint256 v) = _hexDigits(_required(name), 40);
+        require(ok, string.concat("WireLZ: ", name, " is not an address (0x and 40 hex digits expected)"));
+        return address(uint160(v));
     }
 
     // The options builder takes uint128: a larger amount would be truncated without a word, so it is refused.
     function _requiredGas(string memory name) internal view returns (uint128) {
-        _required(name);
-        uint256 g;
-        try vm.envUint(name) returns (uint256 parsed) {
-            g = parsed;
-        } catch {
-            revert(string.concat("WireLZ: ", name, " is not an unsigned integer (a gas amount in decimal digits expected)"));
-        }
+        (bool ok, uint256 g) = _decimalDigits(_required(name));
+        require(ok, string.concat("WireLZ: ", name, " is not a gas amount (decimal digits expected)"));
         require(g <= type(uint128).max, string.concat("WireLZ: ", name, " is above uint128 (a gas amount expected)"));
         return uint128(g);
     }
 
-    // The optional DVN count check() expects on the receive side: exactly "255" or "0", nothing else. The comparison
-    // is made on the string read through vm.envOr, which forge masks; no parse call sees it.
+    // The optional DVN count check() expects on the receive side: exactly "255" or "0", nothing else.
     function _receiveOptionalCount() internal view returns (uint8) {
-        _required("RECEIVE_OPTIONAL_DVN_COUNT");
-        bytes32 v = keccak256(bytes(vm.envOr("RECEIVE_OPTIONAL_DVN_COUNT", string(""))));
+        bytes32 v = keccak256(_required("RECEIVE_OPTIONAL_DVN_COUNT"));
         if (v == keccak256("255")) return NIL_DVN_COUNT;
         if (v == keccak256("0")) return 0;
         revert("WireLZ: RECEIVE_OPTIONAL_DVN_COUNT must be 255 (explicitly none) or 0 (inherited default)");
+    }
+
+    /// A flag: exactly "true" is set; "false", empty or unset is not; any other text is refused naming the variable.
+    function _flag(string memory name) internal view returns (bool) {
+        bytes32 v = keccak256(_envText(name));
+        if (v == keccak256("true")) return true;
+        if (v == keccak256("false") || v == keccak256("")) return false;
+        revert(string.concat("WireLZ: ", name, " must be true or false, or empty or unset (its value is not printed)"));
+    }
+
+    /// `b` read as 0x and exactly `digits` hex digits (either case), in plain Solidity (copied from RedeployBase).
+    function _hexDigits(bytes memory b, uint256 digits) internal pure returns (bool ok, uint256 v) {
+        if (b.length != digits + 2 || b[0] != "0" || b[1] != "x") return (false, 0);
+        for (uint256 i = 2; i < b.length; ++i) {
+            uint8 c = uint8(b[i]);
+            uint8 d;
+            if (c >= 48 && c <= 57) d = c - 48;
+            else if (c >= 97 && c <= 102) d = c - 87;
+            else if (c >= 65 && c <= 70) d = c - 55;
+            else return (false, 0);
+            v = (v << 4) | d;
+        }
+        ok = true;
+    }
+
+    /// `b` read as a decimal number, in plain Solidity: digits only, at least one, no overflow (copied from
+    /// RedeployBase).
+    function _decimalDigits(bytes memory b) internal pure returns (bool ok, uint256 v) {
+        if (b.length == 0) return (false, 0);
+        for (uint256 i; i < b.length; ++i) {
+            uint8 c = uint8(b[i]);
+            if (c < 48 || c > 57) return (false, 0);
+            uint256 d = c - 48;
+            if (v > (type(uint256).max - d) / 10) return (false, 0);
+            v = v * 10 + d;
+        }
+        ok = true;
     }
 
     // W2: run() is signed by SIGNER, which must hold the adapter (owner and endpoint delegate) before any write.
@@ -363,7 +409,7 @@ contract WireLZ is Script {
     function _checkControl(address owner_) internal {
         bool isContract = owner_.code.length > 0;
         console2.log("   owner/delegate :", owner_);
-        if (vm.envOr("REQUIRE_CONTRACT_OWNER", false)) {
+        if (_flag("REQUIRE_CONTRACT_OWNER")) {
             _ok(isContract, "owner is a contract (multisig or timelock)");
         } else if (isContract) {
             console2.log("   info    owner is a contract");
@@ -419,8 +465,10 @@ contract WireLZ is Script {
         require(
             delegate_ == signer || delegate_ == to, "WireLZ: the adapter's endpoint delegate is neither SIGNER nor NEW_OWNER"
         );
+        // Read even when NEW_OWNER holds code: a malformed flag is refused, never ignored.
+        bool allowEoaOwner = _flag("ALLOW_EOA_OWNER");
         require(
-            to.code.length > 0 || vm.envOr("ALLOW_EOA_OWNER", false),
+            to.code.length > 0 || allowEoaOwner,
             "WireLZ: NEW_OWNER has no code on this chain (multisig or timelock expected)"
         );
 
