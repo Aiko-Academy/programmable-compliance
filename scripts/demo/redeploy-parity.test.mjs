@@ -90,6 +90,23 @@
 //   is not /^0x[0-9a-fA-F]{40}$/, are refused (exit 2), the log never dropped, the answer's text never printed. The
 //   reader takes the endpoint from the adapters' endpoint() getter, never from the tracker's lzEndpointV2 (Q1: nothing
 //   to pin here).
+// Readings added by unit R2b-2l (the lead's ruling 9 of 2026-12-12), also open to contest:
+// - short() reduces a URL to its host and keeps printable ASCII only, as record-generation's said() does: a server's
+//   error text quoted in a refusal holds each character outside printable ASCII (a newline, ESC, DEL, C1 controls,
+//   U+2028, U+202E) as "?", and the endpoint's URL it echoes as that URL's host, never its path. The texts here are
+//   shorter than 90 characters: whether short() cuts at 90 as said() or at 200 as today is not pinned.
+// - A log answered for a queried address whose topic0 is outside the queried set (another event's, or no topic at all)
+//   is refused (exit 2), never dropped; so is a log whose removed field is present and not a boolean ("false", "true",
+//   0, 1, null). A log answered with removed true is still dropped (a log of a reorganised block), and a log whose
+//   topic0 is in the queried set but is another kind's event (ComposerSet at the gate) is still not that contract's
+//   event: both are pinned as controls. A log without a removed field is kept and compared, as a log with removed
+//   false is (nodes may omit the field; the lead's ruling on Q5).
+// Readings added by R2b-2l round 2 (S3 of the security review of 239cb9e9, the lead's ruling of 2026-12-12):
+// - short() is the one filter of the three readers: each PC_RPC value keeps its host; its whole URL, its path, each
+//   path segment and each query value of 8 characters or more are withheld wherever they appear in a node's text, the
+//   longest first (two endpoints on one host and port, one URL a prefix of the other, leak nothing); then printable
+//   ASCII only, 200 characters at most. The refusal keeps the rest of the text ("invalid API key", "rejected key", the
+//   host of an echoed URL). The two endpoints are served by one stub server that routes by path and query.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -630,7 +647,11 @@ function serve(ch) {
       res.end(JSON.stringify(ch.opts.batchAnswer ? ch.opts.batchAnswer(answers, body) : answers));
     }
   });
-  return new Promise((ok) => server.listen(0, '127.0.0.1', () => ok({ server, url: `http://127.0.0.1:${server.address().port}/v2/${SECRET}` })));
+  // R2b-2l: ch.url keeps the URL the reader is given, so that an answer can echo it
+  return new Promise((ok) => server.listen(0, '127.0.0.1', () => {
+    ch.url = `http://127.0.0.1:${server.address().port}/v2/${SECRET}`;
+    ok({ server, url: ch.url });
+  }));
 }
 
 async function startChains(world) {
@@ -2623,6 +2644,229 @@ test('R2b-2j (Q2) control: the old gate\'s logs answered with its address checks
   assert.ok(edited > 0, `fixture: the old gate's events were answered\n${show(r)}`);
   assertZero(r);
 });
+
+// ── R2b-2l, ruling 9: short() keeps printable ASCII only; a log outside the query, or whose removed field is not a
+//    boolean, is refused ─────────────────────────────────────────────────────────────────────────────────────────────
+
+// A server's error text, and the same as said() prints it (each character outside 0x20 to 0x7e as "?"), written by hand.
+const PARITY_FORGING = 'srv\u0085\u2028\u202e\t\u001b[1m\r\n  ok    forged-line \u007f!';
+const PARITY_FORGING_SHOWN = 'srv?????[1m??  ok    forged-line ?!';
+/** A refusal that quotes the server's text as said() prints it: printable ASCII only, no line forged. */
+function assertQuotedPrintable(r, label) {
+  assertRefused(r, [/127\.0\.0\.1/]);
+  assert.ok(r.err.includes(PARITY_FORGING_SHOWN), `${label}: the refusal quotes the server's text with "?" in place of each character outside printable ASCII\n${JSON.stringify(r.err)}`);
+  assert.doesNotMatch(`${r.out}\n${r.err}`, /[^\x20-\x7e\n]/, `${label}: a character outside printable ASCII is printed\n${JSON.stringify(r.err)}`);
+  assert.ok(!`${r.out}\n${r.err}`.split('\n').some((l) => /^\s*ok\s+forged-line/.test(l)), `${label}: the server forged an "ok" line\n${show(r)}`);
+}
+/** The new composer's quoteSigner() is answered with the error text textOf(world); asked.n counts the asks. */
+function quoteSignerFails(world, textOf, asked) {
+  const sel = selectorOf('composer', 'quoteSigner');
+  world.chains[ARB].opts.call = ({ to, selector }, truth) => {
+    if (to !== lc(NEW.C) || selector !== sel) return truth();
+    asked.n++;
+    throw new RpcError(-32000, textOf(world));
+  };
+}
+
+test('R2b-2l: eth_call answered with an error text holding a newline, ESC, DEL, C1 controls, U+2028 and U+202E is refused (exit 2), the text quoted with "?" in place of each, no line forged', async () => {
+  assert.equal(PARITY_FORGING.length, PARITY_FORGING_SHOWN.length, 'fixture: one "?" per character');
+  const world = makeWorld('final');
+  const asked = { n: 0 };
+  quoteSignerFails(world, () => PARITY_FORGING, asked);
+  const r = await play(world, []);
+  assert.ok(asked.n > 0, `fixture: the new composer's quoteSigner() was asked\n${show(r)}`);
+  assertQuotedPrintable(r, 'eth_call');
+});
+
+test('R2b-2l: eth_getCode answered with that error text is refused (exit 2), the text quoted with "?" in place of each character outside printable ASCII', async () => {
+  const world = makeWorld('final');
+  let asked = 0;
+  world.chains[SEP].opts.getCode = () => { asked++; throw new RpcError(-32000, PARITY_FORGING); };
+  const r = await play(world, []);
+  assert.ok(asked > 0, `fixture: eth_getCode was asked on Sepolia\n${show(r)}`);
+  assertQuotedPrintable(r, 'eth_getCode');
+});
+
+test('R2b-2l: an error text that echoes the endpoint\'s URL is quoted with that URL\'s host in its place, never its path (exit 2)', async () => {
+  const world = makeWorld('final');
+  const asked = { n: 0 };
+  quoteSignerFails(world, (w) => `upstream ${w.chains[ARB].url} refused this call`, asked);
+  // a port holding "429" reads as a rate limit and is retried: the fixture takes another port
+  let r;
+  for (let i = 0; i < 3; i++) {
+    r = await play(world, []);
+    if (!/429/.test(world.chains[ARB].url)) break;
+  }
+  assert.ok(asked.n > 0, `fixture: the new composer's quoteSigner() was asked\n${show(r)}`);
+  assert.ok(world.chains[ARB].url.includes(SECRET), 'fixture: the URL echoed holds the key-shaped path');
+  const host = new URL(world.chains[ARB].url).host;
+  assertRefused(r, [new RegExp(`${escape(host)} refused this call`)]);
+  assert.ok(!r.err.includes('/v2/'), `the URL's path is printed\n${show(r)}`);
+});
+
+// [what, the log the endpoint answers in place of the old gate's KeyMirrored(O1, K1) of block 11,936,010]
+const OUTSIDE_TOPICS = [
+  ['another event\'s topic0 (Transfer)', (log) => ({ ...log, topics: [hashOf('Transfer(address,address,uint256)'), ...log.topics.slice(1)] })],
+  ['a topic0 no contract emits (a random word)', (log) => ({ ...log, topics: [`0x${randomBytes(32).toString('hex')}`, ...log.topics.slice(1)] })],
+  ['no topic at all', (log) => ({ ...log, topics: [] })],
+];
+const REMOVED_FORMS = [['the string "false"', 'false'], ['the string "true"', 'true'], ['the number 0', 0], ['the number 1', 1], ['null', null]];
+/** The old gate's KeyMirrored(O1, K1) of block 11,936,010 is answered as edit(log) says; edited.n counts it. */
+function oldGateLogIs(world, edit, edited, block = 11_936_010) {
+  world.chains[SEP].opts.logEdit = (log) => {
+    if (log.address !== lc(OLD.G) || log.blockNumber !== toQ(block)) return log;
+    edited.n++;
+    return edit(log);
+  };
+}
+for (const [what, edit] of OUTSIDE_TOPICS) {
+  test(`R2b-2l: a log of the old gate answered with ${what}, outside the queried set, is refused (exit 2), never dropped`, async () => {
+    const world = makeWorld('final');
+    const edited = { n: 0 };
+    oldGateLogIs(world, edit, edited);
+    const r = await play(world, []);
+    assert.ok(edited.n > 0, `fixture: the old gate's KeyMirrored(O1, K1) was asked and answered\n${show(r)}`);
+    assertRefused(r);
+  });
+}
+for (const [what, removed] of REMOVED_FORMS) {
+  test(`R2b-2l: a log of the old gate answered with removed ${what}, not a boolean, is refused (exit 2), neither kept nor dropped`, async () => {
+    const world = makeWorld('final');
+    const edited = { n: 0 };
+    oldGateLogIs(world, (log) => ({ ...log, removed }), edited);
+    const r = await play(world, []);
+    assert.ok(edited.n > 0, `fixture: the old gate's KeyMirrored(O1, K1) was asked and answered\n${show(r)}`);
+    assertRefused(r);
+  });
+}
+
+test('R2b-2l control: a log answered with removed true (a reorganised block) is still dropped: an extra key on the old gate so answered is no difference; answered with removed false it is one', async () => {
+  const K9 = syn('feed', 9);
+  const run = async (removed) => {
+    const world = makeWorld('final');
+    emit(world, SEP, OLD.G, 'gate', 'KeyMirrored', [O1, K9, true], 11_960_500);
+    const edited = { n: 0 };
+    oldGateLogIs(world, (log) => ({ ...log, removed }), edited, 11_960_500);
+    const r = await play(world, []);
+    assert.ok(edited.n > 0, `fixture: the extra KeyMirrored(O1, K9) was asked and answered\n${show(r)}`);
+    return r;
+  };
+  assertDifference(await run(false), [/key/i]);
+  assertZero(await run(true));
+});
+
+test('R2b-2l (Q5) control: a log answered without a removed field is kept and compared: the old gate\'s logs so answered give 0 difference; an extra key on the old gate so answered is a difference', async () => {
+  const withoutRemoved = ({ removed, ...log }) => log;
+  const world = makeWorld('final');
+  let edited = 0;
+  world.chains[SEP].opts.logEdit = (log) => {
+    if (log.address !== lc(OLD.G)) return log;
+    edited++;
+    return withoutRemoved(log);
+  };
+  const same = await play(world, []);
+  assert.ok(edited > 0, `fixture: the old gate's logs were asked and answered\n${show(same)}`);
+  assertZero(same);
+  const K9 = syn('feed', 9);
+  const extra = makeWorld('final');
+  emit(extra, SEP, OLD.G, 'gate', 'KeyMirrored', [O1, K9, true], 11_960_500);
+  const edits = { n: 0 };
+  oldGateLogIs(extra, withoutRemoved, edits, 11_960_500);
+  const r = await play(extra, []);
+  assert.ok(edits.n > 0, `fixture: the extra KeyMirrored(O1, K9) was asked and answered\n${show(r)}`);
+  assertDifference(r, [/key/i]);
+});
+
+test('R2b-2l control: a log at the old gate whose topic0 is in the queried set but another kind\'s event (ComposerSet) is still not the gate\'s event: 0 difference', async () => {
+  const world = makeWorld('final');
+  const composerSet = topicOf('adapter', 'ComposerSet');
+  rawLog(world, SEP, OLD.G, [composerSet, zeroPadValue(K1, 32)], BOOL_TRUE, 11_960_500);
+  let seen = 0;
+  world.chains[SEP].opts.logEdit = (log) => {
+    if (log.address === lc(OLD.G) && lc(log.topics[0]) === lc(composerSet)) seen++;
+    return log;
+  };
+  const r = await play(world, []);
+  assert.ok(seen > 0, `fixture: the endpoint answered the ComposerSet log at the old gate (the query names both)\n${show(r)}`);
+  assertZero(r);
+});
+
+// ══ R2b-2l round 2, S3: one filter for a node's text (the lead's ruling of 2026-12-12) ═══════════════════════════
+
+/** A marker without a text the reader takes for a rate limit (it retries such an error, then refuses on the limit). */
+const quietMarker = (make) => { for (;;) { const m = make(); if (!/429|rate limit|too many/i.test(m)) return m; } };
+/** One stub server, on one host and port, for both chains of the world: a request goes to the chain whose path and
+ *  query it asks (paths[chain id]). A port holding "429" (read as a rate limit) is not taken. */
+async function oneHost(world, paths) {
+  for (;;) {
+    const server = createServer((req, res) => {
+      let raw = '';
+      req.on('data', (c) => { raw += c; });
+      req.on('end', () => {
+        const id = [SEP, ARB].find((x) => paths[x] === req.url);
+        const ch = id && world.chains[id];
+        let body = null;
+        try { body = JSON.parse(raw); } catch { body = null; }
+        if (!ch || !body) { res.statusCode = 404; res.end('{}'); return; }
+        const one = (m) => {
+          ch.calls.push({ method: m.method, params: m.params ?? [] });
+          try { return { jsonrpc: '2.0', id: m.id, result: rpcAnswer(ch, m.method, m.params ?? []) }; } catch (e) {
+            if (e instanceof RpcError) return { jsonrpc: '2.0', id: m.id, error: { code: e.code, message: e.message, ...(e.data !== undefined ? { data: e.data } : {}) } };
+            return { jsonrpc: '2.0', id: m.id, error: { code: -32603, message: `fixture fault: ${e.message}` } };
+          }
+        };
+        res.setHeader('content-type', 'application/json');
+        res.end(JSON.stringify(Array.isArray(body) ? body.map(one) : one(body)));
+      });
+    });
+    await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+    const close = () => new Promise((ok) => { server.closeAllConnections?.(); server.close(() => ok()); });
+    const port = server.address().port;
+    if (/429/.test(String(port))) { await close(); continue; }
+    const host = `127.0.0.1:${port}`;
+    return { host, url: { [SEP]: `http://${host}${paths[SEP]}`, [ARB]: `http://${host}${paths[ARB]}` }, close };
+  }
+}
+/** A final run with PC_RPC_11155111 and PC_RPC_421614 on the hub; the new composer's quoteSigner() answers fail(hub). */
+async function onOneHost(paths, fail) {
+  const world = makeWorld('final');
+  const hub = await oneHost(world, paths);
+  const asked = { n: 0 };
+  if (fail) quoteSignerFails(world, () => fail(hub), asked);
+  try {
+    const r = await play(world, [], { env: { PC_RPC_11155111: hub.url[SEP], PC_RPC_421614: hub.url[ARB] } });
+    return { hub, r, asked, world };
+  } finally { await hub.close(); }
+}
+const keyMarkers = () => ({ a: quietMarker(marker64), b: quietMarker(marker64), q1: quietMarker(markerB64), q2: quietMarker(markerB64) });
+
+test('R2b-2l S3 fixture: one stub server on one host serves both chains by their paths: identical state reads 0 difference', async () => {
+  const m = keyMarkers();
+  const { hub, r, world } = await onOneHost({ [SEP]: `/v2/${m.a}`, [ARB]: `/v2/${m.a}${m.b}` });
+  assert.equal(new URL(hub.url[SEP]).host, new URL(hub.url[ARB]).host, 'fixture: one host and port');
+  assert.ok(hub.url[ARB].startsWith(hub.url[SEP]), 'fixture: one URL is a prefix of the other');
+  assert.ok(world.chains[SEP].calls.length > 0 && world.chains[ARB].calls.length > 0, `fixture: both chains were read through the hub\n${show(r)}`);
+  assertZero(r);
+});
+
+// [what, the two paths, the text the new composer's quoteSigner() answers, the markers it must not print, a text kept]
+const ECHOED_PARTS = [
+  ['a bare key segment of the Arbitrum endpoint', (m) => ({ [SEP]: `/v2/${m.a}`, [ARB]: `/v2/${m.b}` }), (m) => `invalid API key: ${m.b}`, (m) => [m.b], 'invalid API key'],
+  ['a bare query value of the Arbitrum endpoint', (m) => ({ [SEP]: `/v2/rpc?apikey=${m.q1}`, [ARB]: `/v2/rpc?apikey=${m.q2}` }), (m) => `rejected key ${m.q2}`, (m) => [m.q2], 'rejected key'],
+  ['the whole URL of the longer of two endpoints on one host, the other its prefix', (m) => ({ [SEP]: `/v2/${m.a}`, [ARB]: `/v2/${m.a}${m.b}` }), (m, hub) => hub.url[ARB], (m) => [m.a, m.b], null],
+  ['the key segment of the longer of two endpoints on one host, the other its prefix', (m) => ({ [SEP]: `/v2/${m.a}`, [ARB]: `/v2/${m.a}${m.b}` }), (m) => `${m.a}${m.b}`, (m) => [m.a, m.b], null],
+];
+for (const [what, pathsOf, textOf, secretsOf, kept] of ECHOED_PARTS) {
+  test(`R2b-2l S3: a node's error text that echoes ${what} is refused (exit 2) printing no 16 characters of it, the rest of the text kept`, async () => {
+    const m = keyMarkers();
+    const { hub, r, asked } = await onOneHost(pathsOf(m), (h) => textOf(m, h));
+    assert.ok(asked.n > 0, `fixture: the new composer's quoteSigner() was asked\n${show(r)}`);
+    assertRefused(r);
+    for (const s of secretsOf(m)) assertNotEchoed(r, s, what);
+    if (kept) assert.ok(r.err.includes(kept), `the refusal keeps "${kept}"\n${show(r)}`);
+    if (textOf(m, hub).startsWith('http')) assert.ok(r.err.includes(hub.host), `the URL keeps its host\n${show(r)}`);
+  });
+}
 
 // Last: the slow witness started in the background above.
 test('rate limit: an endpoint that keeps answering 429 fails the run (exit 2) after seven refusals of one request, backing off', async () => {

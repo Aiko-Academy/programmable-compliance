@@ -27,7 +27,9 @@
 // error, never an empty set. An eth_getCode answer that is not hex is an RPC error, and the bisection trusts a "no code"
 // only where the LayerZero endpoint, older than the corridor, has code; its three witnesses go out in one JSON-RPC
 // batch, the answers matched by id. A log of a queried event that does not decode is an error, never dropped, and so is
-// a log whose address is not 0x and 40 hex digits (not printed).
+// a log whose address is not 0x and 40 hex digits (not printed), a log whose topic0 is outside the queried set (or that
+// has none), and a log whose removed field is present and not a boolean. A log with removed true (a reorganised block)
+// is dropped; a log without the field is kept and compared.
 // An eth_call result that is not hex data of whole bytes is an RPC error (not printed), never a revert; "0x" means "no such getter" only where the
 // address has code at the block read. An eth_getStorageAt answer other than a word of 64 hex digits is an RPC error.
 // Hex data that does not decode to the getter's return type is an RPC error too, naming the chain, the contract and the
@@ -42,7 +44,11 @@
 //
 // Files: the tree of PC_ROOT, else this repository. RPCs: PC_RPC_11155111 and PC_RPC_421614, else the public endpoints of
 // scripts/check-bytecode-corridor.mjs; each chain id is checked first, every state read of a chain is made at one block,
-// and an endpoint is named by its host only. No transaction, no signature, no key.
+// and an endpoint is named by its host only. A node's text quoted in a refusal goes through the one filter of the demo
+// readers (scripts/demo/server-text.mjs): each endpoint's URL becomes its host, its path, query, path segments and
+// query values of 8 characters or more are withheld wherever they appear, then each character outside printable ASCII
+// is "?", 200 characters at most.
+// No transaction, no signature, no key.
 // Exit 0: no difference (or the file written); 1: a difference, or a discovery stopped; 2: an RPC, file or usage error
 // (a silent RPC is not a pass).
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
@@ -50,6 +56,7 @@ import { join, dirname, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Interface, keccak256, toUtf8Bytes, toBeHex } from 'ethers';
 import { shownPath } from '../../examples/corridor-fx/shown.mjs';
+import { textFilter } from './server-text.mjs';
 
 const NAME = 'redeploy-parity';
 const HERE = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -169,15 +176,17 @@ const hex = (n) => '0x' + BigInt(n).toString(16);
 const rel = (p) => relative(ROOT, p) || p;
 const PRUNED = /prun|histor|archive|not available|missing trie/i;
 
-// An endpoint is named by its host only: a keyed provider carries its key in the URL path or query.
+// An endpoint is named by its host only: a keyed provider carries its key in the URL path or query. A node's text goes
+// through the one filter of the demo readers (server-text.mjs), told each endpoint this run opens: its URL becomes its
+// host, its path, query, segments and query values of 8 characters or more are withheld; a node's text quoted in a
+// refusal is then printable ASCII only (a newline, ESC, a C1 control, U+2028, a bidi override as "?"), 200 characters
+// at most.
 const hostOf = (url) => { try { return new URL(url).host; } catch { return 'an unparsable URL'; } };
-const URLS = new Set();
-const scrub = (s) => {
-  let t = String(s ?? '');
-  for (const u of URLS) t = t.split(u).join(hostOf(u));
-  return t.replace(/https?:\/\/\S+/g, (u) => hostOf(u));
-};
-const short = (s) => scrub(s).slice(0, 200);
+const FILTER = textFilter();
+// both endpoints (each PC_RPC value, or the default in its place) before any call: a node may echo the other's URL
+for (const id of [SEP, ARB]) FILTER.add(process.env[`PC_RPC_${id}`] || DEFAULT_RPC[id]);
+const scrub = (s) => FILTER.scrub(s);
+const short = (s) => FILTER.printable(s, 200);
 
 // ── arguments and files ─────────────────────────────────────────────────────────────────────────────────────────────
 const USAGE = `usage: node scripts/demo/${NAME}.mjs [--partial] | --discover --out <file> | --snapshot <file> | --against <file>`
@@ -398,7 +407,6 @@ const historyRefusal = (ch, e) => new Refusal(`history unavailable on ${ch.host}
 
 async function openChain(id) {
   const url = process.env[`PC_RPC_${id}`] || DEFAULT_RPC[id];
-  URLS.add(url);
   const ch = { id, url, host: hostOf(url), busy: 0, waiting: [], limit: IN_FLIGHT, pausedUntil: 0, answers: 0, timer: null };
   const said = toInt(await rpc(ch, 'eth_chainId', []), `chain id from ${ch.host}`);
   if (said !== id) throw new Refusal(`the RPC for chain ${id} (${ch.host}) answers chain ${said}`);
@@ -540,13 +548,22 @@ async function scanLogs(ch, addresses, topics, from) {
       return;
     }
     if (!Array.isArray(got)) throw new Refusal(`RPC ${ch.host} (chain ${ch.id}) answered eth_getLogs without a list`);
-    // a log's address picks the contract it belongs to: one that is not an address is refused, never dropped
+    // a log's address picks the contract it belongs to: one that is not an address is refused, never dropped; so is a
+    // log whose topic0 is outside the queried set (or that has none), and one whose removed field is present and not a
+    // boolean. A log with removed true (a reorganised block) is dropped; one without the field is kept.
+    const queried = new Set(topics.map(lc));
     for (const l of got) {
       if (!l || typeof l !== 'object' || typeof l.address !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(l.address)) {
         throw new Refusal(`RPC ${ch.host} (chain ${ch.id}) answered eth_getLogs with a log whose address is not an address (not printed)`);
       }
+      if (!Array.isArray(l.topics) || typeof l.topics[0] !== 'string' || !queried.has(lc(l.topics[0]))) {
+        throw new Refusal(`RPC ${ch.host} (chain ${ch.id}) answered eth_getLogs with a log of ${l.address} whose topic0 is outside the queried set (not printed)`);
+      }
+      if (Object.hasOwn(l, 'removed') && typeof l.removed !== 'boolean') {
+        throw new Refusal(`RPC ${ch.host} (chain ${ch.id}) answered eth_getLogs with a log of ${l.address} whose removed field is not a boolean (not printed)`);
+      }
     }
-    logs.push(...got.filter((l) => !l.removed));
+    logs.push(...got.filter((l) => l.removed !== true));
   };
   const pages = [];
   for (let a = from; a <= ch.block; a += PAGE) pages.push([a, Math.min(a + PAGE - 1, ch.block)]);

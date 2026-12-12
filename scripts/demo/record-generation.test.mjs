@@ -80,6 +80,17 @@
 // - The lead's rulings on the tester's questions: the public tracker's lzEndpointV2 has the shape of an address, else
 //   refused naming lzEndpointV2 (Q1); an address of a node's answer that the script prints or compares, a
 //   transaction's from, is /^0x[0-9a-fA-F]{40}$/, else refused on one line, its text never printed (Q2).
+// Readings of unit R2b-2l round 2 (the security review of 239cb9e9 and the folded R2b-2n items; the lead's rulings of
+// 2026-12-12), open to contest:
+// - S1: a successor's eth_getCode answer /^0xef0100[0-9a-fA-F]{40}$/ (an EIP-7702 delegation designator) is no code:
+//   refused (exit 2), the successor named, nothing written.
+// - R2b-2n 4: a successor's eth_getCode answer is hex data of whole bytes: "0x600" (an odd number of digits) is a failed
+//   read, refused (exit 2), the successor named, nothing written; never read as code.
+// - S3: said() is the one filter of the three readers: each PC_RPC value keeps its host; its whole URL, its path, each
+//   path segment and each query value of 8 characters or more are withheld wherever they appear in a node's text, the
+//   longest first (two endpoints on one host and port, one URL a prefix of the other, leak nothing); then printable
+//   ASCII only, 90 characters at most. The refusal keeps the rest of the text ("invalid API key", "rejected key", the
+//   host of an echoed URL). The two endpoints are served by one stub server that routes by path and query.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -339,7 +350,9 @@ function rpcAnswer(ch, method, params) {
     }
     case 'eth_getCode': {
       const c = ch.contracts.get(lc(params[0]));
-      return c && c.created <= at(params[1]) ? FAKE_CODE : '0x';
+      const truth = c && c.created <= at(params[1]) ? FAKE_CODE : '0x';
+      // R2b-2l: ch.opts.getCode(address, truth) gives the code the node answers in its place
+      return ch.opts.getCode ? ch.opts.getCode(lc(params[0]), truth) : truth;
     }
     case 'eth_getBalance': return '0x0';
     case 'eth_getTransactionCount': {
@@ -2359,3 +2372,109 @@ test('R2b-2j (Q2): record-generation refuses a transaction whose from is not an 
     assert.equal(ok.status, 0, `the accepted control (every from the signer's): ${ok.out}`);
   });
 });
+
+// ══ R2b-2l round 2: S1, R2b-2n 4 and S3 (the lead's rulings of 2026-12-12) ═══════════════════════════════════════
+
+// ── S1 and R2b-2n 4: a successor's eth_getCode answer, a delegation designator or not whole bytes ────────────────
+
+// [what, the code the node answers for the return receiver (a successor on Sepolia)]
+const SUCCESSOR_CODES = [
+  ['an EIP-7702 delegation designator (0xef0100 and a delegate address)', `0xef0100${lc(STRANGER).slice(2)}`],
+  ['a delegation designator, its address in upper-case hex digits', `0xef0100${STRANGER.slice(2).toUpperCase()}`],
+  ['"0x600" (an odd number of hex digits)', '0x600'],
+  ['"0x6080604" (an odd number of hex digits)', '0x6080604'],
+];
+for (const [what, code] of SUCCESSOR_CODES) {
+  test(`R2b-2l: record-generation refuses a successor whose eth_getCode answer is ${what}: no code, or a failed read, never code; it names the successor and writes nothing`, async () => {
+    await refused({
+      mutateWorld: (w) => { w.chains[SEP].opts.getCode = (address, truth) => (address === lc(NEW.RETURN_RECEIVER) ? code : truth); },
+      witness: async (urls) => assert.equal(await rpcCall(urls[SEP], 'eth_getCode', [NEW.RETURN_RECEIVER, 'latest']), code, `fixture: the node answers ${what}`),
+    }, what, ['RETURN_RECEIVER', NEW.RETURN_RECEIVER]);
+  });
+}
+
+// ── S3: one filter for a node's text ──────────────────────────────────────────────────────────────────────────────
+
+/** A marker without a text the reader takes for a rate limit. */
+const quietMarker = (make) => { for (;;) { const m = make(); if (!/429|rate limit|too many/i.test(m)) return m; } };
+const hex64 = () => randomBytes(32).toString('hex');
+const b64Marker = () => { for (;;) { const m = randomBytes(32).toString('base64url'); if (/^[A-Za-z]/.test(m)) return m; } };
+/** One stub server, on one host and port, for both chains of the world: a request goes to the chain whose path and
+ *  query it asks (paths[chain id]); ch.opts.errorFor applies as on the chain's own server. */
+async function oneHost(world, paths) {
+  const server = createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c) => { raw += c; });
+    req.on('end', () => {
+      const id = [SEP, ARB].find((x) => paths[x] === req.url);
+      const ch = id && world.chains[id];
+      let body = null;
+      try { body = JSON.parse(raw); } catch { body = null; }
+      if (!ch || !body) { res.statusCode = 404; res.end('{}'); return; }
+      const one = (m) => {
+        ch.calls.push({ method: m.method, params: m.params ?? [] });
+        const failed = ch.opts.errorFor?.(m.method, m.params ?? []);
+        if (failed !== undefined) return { jsonrpc: '2.0', id: m.id, error: { code: -32000, message: failed } };
+        try { return { jsonrpc: '2.0', id: m.id, result: rpcAnswer(ch, m.method, m.params ?? []) }; } catch (e) {
+          if (e instanceof RpcError) return { jsonrpc: '2.0', id: m.id, error: { code: e.code, message: e.message, ...(e.data !== undefined ? { data: e.data } : {}) } };
+          return { jsonrpc: '2.0', id: m.id, error: { code: -32603, message: `fixture fault: ${e.message}` } };
+        }
+      };
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify(Array.isArray(body) ? body.map(one) : one(body)));
+    });
+  });
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  const host = `127.0.0.1:${server.address().port}`;
+  return { host, url: { [SEP]: `http://${host}${paths[SEP]}`, [ARB]: `http://${host}${paths[ARB]}` },
+    close: () => new Promise((ok) => { server.closeAllConnections?.(); server.close(() => ok()); }) };
+}
+const keyMarkers = () => ({ a: quietMarker(hex64), b: quietMarker(hex64), q1: quietMarker(b64Marker), q2: quietMarker(b64Marker) });
+/** Neither the marker nor any run of 16 of its characters is printed, in either letter case. */
+function assertNoRun(r, marker, label) {
+  const all = lc(r.out);
+  for (let i = 0; i + 16 <= marker.length; i++) {
+    assert.ok(!all.includes(lc(marker.slice(i, i + 16))), `${label}: 16 characters of the value are printed: ${r.out}`);
+  }
+}
+
+test('R2b-2l S3 fixture: one stub server on one host serves both chains by their paths: the record runs (exit 0 on a dry run)', async () => {
+  const m = keyMarkers();
+  await withWorld({}, async ({ world, tree }) => {
+    const hub = await oneHost(world, { [SEP]: `/v2/${m.a}`, [ARB]: `/v2/${m.a}${m.b}` });
+    try {
+      assert.ok(hub.url[ARB].startsWith(hub.url[SEP]), 'fixture: one URL is a prefix of the other');
+      const r = await record(tree, hub.url);
+      assert.equal(r.status, 0, `both chains are served through one host: ${r.out}`);
+      assert.ok(world.chains[SEP].calls.length > 0 && world.chains[ARB].calls.length > 0, 'fixture: both chains were read through the hub');
+    } finally { await hub.close(); }
+  });
+});
+
+// [what, the two paths, the text every Sepolia eth_call answers, the markers it must not print, a text kept]
+const ECHOED_PARTS = [
+  ['a bare key segment of the Arbitrum endpoint', (m) => ({ [SEP]: `/v2/${m.a}`, [ARB]: `/v2/${m.b}` }), (m) => `invalid API key: ${m.b}`, (m) => [m.b], 'invalid API key'],
+  ['a bare query value of the Arbitrum endpoint', (m) => ({ [SEP]: `/v2/rpc?apikey=${m.q1}`, [ARB]: `/v2/rpc?apikey=${m.q2}` }), (m) => `rejected key ${m.q2}`, (m) => [m.q2], 'rejected key'],
+  ['the whole URL of the longer of two endpoints on one host, the other its prefix', (m) => ({ [SEP]: `/v2/${m.a}`, [ARB]: `/v2/${m.a}${m.b}` }), (m, hub) => hub.url[ARB], (m) => [m.a, m.b], null],
+  ['the key segment of the longer of two endpoints on one host, the other its prefix', (m) => ({ [SEP]: `/v2/${m.a}`, [ARB]: `/v2/${m.a}${m.b}` }), (m) => `${m.a}${m.b}`, (m) => [m.a, m.b], null],
+];
+for (const [what, pathsOf, textOf, secretsOf, kept] of ECHOED_PARTS) {
+  test(`R2b-2l S3: record-generation refuses a node's error text that echoes ${what} printing no 16 characters of it, the rest kept; nothing written`, async () => {
+    const m = keyMarkers();
+    await withWorld({}, async ({ world, tree }) => {
+      const before = snapshot(tree);
+      const hub = await oneHost(world, pathsOf(m));
+      try {
+        const text = textOf(m, hub);
+        world.chains[SEP].opts.errorFor = (method) => (method === 'eth_call' ? text : undefined);
+        const r = await record(tree, hub.url, ['--execute']);
+        assert.equal(r.status, 2, `exit 2: ${r.out}`);
+        assert.match(r.out, REFUSED, r.out);
+        for (const s of secretsOf(m)) assertNoRun(r, s, what);
+        if (kept) assert.ok(r.out.includes(kept), `the refusal keeps "${kept}": ${r.out}`);
+        if (text.startsWith('http')) assert.ok(r.out.includes(hub.host), `the URL keeps its host: ${r.out}`);
+        assertNothingWritten(before, tree, what);
+      } finally { await hub.close(); }
+    });
+  });
+}

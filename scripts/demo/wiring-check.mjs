@@ -11,9 +11,9 @@
 // answers the zero word, which the peer check would read as equal to it.
 //
 // It also DISCOVERS which composers are registered on each adapter (it replays the `ComposerSet` events from
-// `composersFromBlock`) and requires that set to EQUAL the announced list: a registered composer that is not
-// announced, or an announced one that is not registered, is a difference. A composer that is removed must leave
-// the announced list, not stay "registered" in the documentation.
+// `composersFromBlock`, a field each side carries) and requires that set to EQUAL the announced list: a registered
+// composer that is not announced, or an announced one that is not registered, is a difference. A composer that is
+// removed must leave the announced list, not stay "registered" in the documentation.
 //
 // It reads the RAW values set by the application (getAppUlnConfig, executorConfigs), not the merged
 // "effective" value, because only the raw value tells a pinned setting from an inherited default.
@@ -40,42 +40,72 @@
 //                          the flag without a value exits 2 before any RPC call. The refusal of an absent key names
 //                          it through shown() (a key typed by mistake, or expanded by the shell, must not reach a
 //                          log) and lists the generation keys the tracker holds, or says it holds none.
-//   --require-contract-owner   fail when the adapter owner (which is also its delegate) is an EOA. The owner can
-//                          replace the DVN set or the peer, so in production it is a multisig or a timelock.
-//                          Without the flag an EOA owner is reported as a warning (acceptable on a demo).
+//   --require-contract-owner   fail when the adapter owner (which is also its delegate) is an EOA, an EOA with an
+//                          EIP-7702 delegation included. The owner can replace the DVN set or the peer, so in
+//                          production it is a multisig or a timelock. It proves that the owner has code, not which
+//                          contract it is. Without the flag an EOA owner is reported as a warning (acceptable on a
+//                          demo).
 //   --check-dvn-metadata   read LayerZero's public DVN metadata (testnet) and fail when a required DVN is unknown,
 //                          deprecated, or flagged lzReadCompatible (the lzRead variant of a DVN is not the one
 //                          a message pathway uses). Needs network access to metadata.layerzero-api.com; if that
-//                          call fails the run fails, a silent source is not a pass.
+//                          call fails the run fails, a silent source is not a pass. A body that is not JSON, or JSON
+//                          that is not an object, is refused (exit 2) without the parser's text or the body's, and so
+//                          is a required DVN's entry that is not an object. Each DVN's canonicalName and version are
+//                          printed as a server's text is (below).
 // Any other argument, an "=" form of an option included (--rpc-sepolia=<url>), is refused as an unknown argument,
-// named through shown(); so is an option that takes a value given last or followed by another "--" argument. Both exit
-// 2 before any read.
+// named through shown(); so is an option that takes a value given last or followed by another "--" argument, and an
+// option that takes a value given twice (the same value or another), named, neither value printed. Each exits 2 before
+// any read. A flag given twice is read once.
 //
 // Before any network call (exit 2 otherwise): the tracker is a readable JSON object (a refusal names it by its file
 // name through shownPath() and the reason by its code or as "not JSON", never its folder nor the parser's text); a
 // generation given by --generation is an object; lzEndpointV2 and every address field of the block that a read uses
 // (adapter, remoteAdapter, sendLibrary, receiveLibrary, executor, each of requiredDVNs, optionalDVNs and composers) are
-// 0x and 40 hex digits. A generation key is printed as typed when it has the shape /^[A-Za-z][A-Za-z0-9_]{0,63}$/,
-// else as its JSON string. Each side's remoteEid must be the other side's eid in the same block: a mismatch is a
-// difference.
+// 0x and 40 hex digits; each side carries chainId and eid, integers, and composersFromBlock, a non-negative integer
+// (safe integers: a JSON number past 2^53 is not exact); maxMessageSize, when present, is an integer (absent, the
+// executor line differs); requiredDVNNames, optional, is a list of strings of printable ASCII (absent, no DVN name is
+// printed). A refusal names the field path, never the value. A generation key is printed
+// as typed when it has the shape /^[A-Za-z][A-Za-z0-9_]{0,63}$/, else as its JSON string with each character that
+// JSON.stringify leaves raw outside printable ASCII written \uXXXX (a C1 control, U+2028, a bidi override cannot break
+// or reorder a line); the keys an absent-key refusal lists are written the same way. Each side's remoteEid must be the
+// other side's eid in the same block: a mismatch is a difference.
 //
-// What a server says is read at the boundary: an eth_call result is hex data of whole bytes and an address read from
-// an answer (an owner word, a DVN of a ULN config, a composer topic of a ComposerSet log) is 0x and 40 hex digits, else
-// the read fails without printing it; a server's error text is printed with each character outside printable ASCII as
-// "?", 90 characters at most, so that it cannot start a line of its own.
+// What a server says is read at the boundary, and anything else is a failed read ("read failed", exit 1), never
+// printed, never dropped, never read as a number:
+//   - an eth_call result is hex data of whole bytes; an address word of an answer (an owner, a delegate, a library, the
+//     executor, a DVN of a ULN config) is 12 zero bytes, then the address; isDefaultSendLibrary() is exactly the word 0
+//     or 1;
+//   - the owner's eth_getCode answer is hex data of whole bytes: "0x" or zero bytes only is no code (an EOA), and so is
+//     an EIP-7702 delegation designator, 0xef0100 and exactly 20 bytes (an EOA with a delegation: a WARN line, or a
+//     difference under --require-contract-owner); any other byte is code; "0x0" is not whole bytes;
+//   - eth_blockNumber, and each log's blockNumber and logIndex, are quantities (0x and hex digits), and the head is not
+//     below composersFromBlock (a replay of nothing is a failed read); an eth_getLogs answer is a list; each ComposerSet
+//     log has ComposerSet's topic0, the adapter's address (letter case aside), a topics[1] of 12 zero bytes then an
+//     address, and data of one 32-byte word equal to 0 or 1.
+// A server's error text is printed through the one filter of the demo readers, scripts/demo/server-text.mjs, told the
+// two endpoints of the run (each --rpc value, or the default in its place): each endpoint's URL becomes its host; its
+// path, its query, and each path segment and query value of 8 characters or more are withheld wherever they appear,
+// the longest first; any other URL becomes its host. Then each character outside printable ASCII is "?", 90 characters
+// at most, so that the text cannot start a line of its own. The filter does not catch a part shorter than 8 characters
+// echoed alone, the name of a query parameter that has a value, nor a key the server echoes in another encoding or
+// split.
 
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { shown, shownPath } from '../../examples/corridor-fx/shown.mjs';
+import { textFilter } from './server-text.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 const HEX_DATA = /^0x(?:[0-9a-fA-F]{2})*$/;
+const QUANTITY = /^0x[0-9a-fA-F]+$/;
+const NOT_PRINTABLE = /[^\x20-\x7e]/g;
 const isAddress = (v) => typeof v === 'string' && ADDRESS.test(v);
 const refuse = (text) => { console.error(`wiring-check: ${text}`); process.exit(2); };
 
-// The options that take a value (with what they take), and the flags: the header's list. The first value given wins.
+// The options that take a value (with what they take), and the flags: the header's list. A value option given twice is
+// refused, neither value printed; a flag given twice is read once.
 const VALUE = { '--rpc-sepolia': 'a URL', '--rpc-arbitrum': 'a URL', '--tracker': 'a file', '--generation': 'a key (for example neutral_tag)' };
 const FLAGS = new Set(['--require-contract-owner', '--check-dvn-metadata']);
 const given = {};
@@ -86,7 +116,8 @@ for (let i = 0; i < argv.length; i++) {
   if (Object.hasOwn(VALUE, a)) {
     const v = argv[++i];
     if (v === undefined || v.startsWith('--')) refuse(`${a} needs ${VALUE[a]}`);
-    if (!Object.hasOwn(given, a)) given[a] = v;
+    if (Object.hasOwn(given, a)) refuse(`${a} is given twice (neither value is printed): give it once`);
+    given[a] = v;
   } else if (FLAGS.has(a)) flags.add(a);
   else refuse(`unknown argument ${shown(a)}`);
 }
@@ -102,15 +133,17 @@ let tracker;
 try { tracker = JSON.parse(trackerText); } catch { refuse(`the tracker ${shownPath(trackerFile)} is not JSON`); }
 if (!tracker || typeof tracker !== 'object' || Array.isArray(tracker)) refuse(`the tracker ${shownPath(trackerFile)} is not an object`);
 
-// A generation key held by the tracker is printed as typed only when it is name-shaped, else as its JSON string.
-const keyShown = (k) => (/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(k) ? k : JSON.stringify(k));
+// A generation key held by the tracker is printed as typed only when it is name-shaped, else as its JSON string, each
+// character JSON.stringify leaves raw outside printable ASCII written \uXXXX (its short escapes, \n or \t, stay).
+const jsonShown = (k) => JSON.stringify(k).replace(NOT_PRINTABLE, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+const keyShown = (k) => (/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(k) ? k : jsonShown(k));
 let wiring = tracker.wiring;
 let blockName = 'wiring';
 if (Object.hasOwn(given, '--generation')) {
   const key = opt('--generation');
   const generations = tracker.generations && typeof tracker.generations === 'object' && !Array.isArray(tracker.generations) ? tracker.generations : {};
   if (!Object.hasOwn(generations, key)) {
-    const held = Object.keys(generations).map((k) => JSON.stringify(k));
+    const held = Object.keys(generations).map(jsonShown);
     refuse(`the generation given by --generation, ${shown(key)}, is absent from ${shownPath(trackerFile)}, which holds ${held.length ? `the generations ${held.join(', ')}` : 'none'}`);
   }
   const gen = generations[key];
@@ -146,6 +179,20 @@ for (const side of ['source', 'destination']) {
     if (!Array.isArray(list)) refuse(`${blockName}.${side}.${field} is not a list of addresses`);
     list.forEach((v, i) => { if (!isAddress(v)) refuse(`${blockName}.${side}.${field}[${i}] is not an address (0x and 40 hex digits)`); });
   }
+  // The fields read as numbers, each required: an absent composersFromBlock would skip the composer replay. The value
+  // is never printed (a field typed by mistake may hold anything).
+  const numbers = [['chainId', p.chainId, 'an integer'], ['eid', p.eid, 'an integer'], ['composersFromBlock', p.composersFromBlock, 'a non-negative integer']];
+  for (const [field, v, form] of numbers) {
+    if (v === undefined) refuse(`${blockName}.${side}.${field} is absent: each side carries it, ${form}`);
+    if (!Number.isSafeInteger(v) || (field === 'composersFromBlock' && v < 0)) refuse(`${blockName}.${side}.${field} is not ${form}`);
+  }
+  // maxMessageSize is printed and compared: absent, the executor line differs as before; present, an integer.
+  if (p.maxMessageSize !== undefined && !Number.isSafeInteger(p.maxMessageSize)) refuse(`${blockName}.${side}.maxMessageSize is not an integer`);
+  // The DVN names are printed: optional, and when present a list of strings of printable ASCII.
+  const names = p.requiredDVNNames;
+  if (names !== undefined && !(Array.isArray(names) && names.every((n) => typeof n === 'string' && /^[\x20-\x7e]*$/.test(n)))) {
+    refuse(`${blockName}.${side}.requiredDVNNames is not a list of names of printable ASCII`);
+  }
 }
 
 const CHAINS = [
@@ -165,14 +212,23 @@ const COMPOSER_SET = '0xf187b99b31c88b74fa21e883dccac0126dd2610a75243cf016e9d953
 const word = (hex) => hex.replace(/^0x/, '').toLowerCase().padStart(64, '0');
 const num = (n) => BigInt(n).toString(16).padStart(64, '0');
 const lc = (a) => String(a).toLowerCase();
-// The address in the low 20 bytes of an answer's word; an answer too short to hold one is a failed read.
+// The address of an answer's word: 12 zero bytes, then the address. Any other word, or none (an answer too short to
+// hold one), is a failed read.
 const addrOf = (w) => {
-  const a = '0x' + String(w).slice(24);
-  if (!isAddress(a)) throw new Error('an answer holds no address where one is due (not printed)');
-  return a;
+  if (typeof w !== 'string' || !/^0{24}[0-9a-fA-F]{40}$/.test(w)) throw new Error('an answer holds no address where one is due (not printed)');
+  return '0x' + w.slice(24);
 };
-// A server's text, as printed: each character outside printable ASCII is "?", 90 characters at most.
-const printable = (s) => String(s).replace(/[^\x20-\x7e]/g, '?').slice(0, 90);
+// A quantity as JSON-RPC writes one, 0x and hex digits; anything else is a failed read, never read as a number.
+const quantity = (v, what) => {
+  if (typeof v !== 'string' || !QUANTITY.test(v)) throw new Error(`${what} is not a quantity (not printed)`);
+  return BigInt(v);
+};
+
+// A server's text, as printed: through the one filter of the demo readers (server-text.mjs), told the endpoints this
+// run uses, then 90 characters at most.
+const FILTER = textFilter();
+for (const c of CHAINS) FILTER.add(c.rpc);
+const printable = (s) => FILTER.printable(s, 90);
 
 // fetch's own error message carries the URL it was given, whole: it is never kept. The failure is named by its kind,
 // the value through shown(), and the error passes ethCall and the chain's "read failed" line unchanged.
@@ -234,41 +290,63 @@ function decodeBytes(hex) {
 const sameList = (a, b) => a.length === b.length && a.every((x, i) => lc(x) === lc(b[i]));
 
 
+// One log of the adapter's ComposerSet query, read strictly: a log that is not that event of that adapter, or whose
+// fields have another form, is a failed read, never dropped.
+function composerLog(l, adapter) {
+  const malformed = (what) => new Error(`a ComposerSet log ${what} (not printed)`);
+  if (!l || typeof l !== 'object' || Array.isArray(l)) throw malformed('is not an object');
+  if (typeof l.address !== 'string' || lc(l.address) !== lc(adapter)) throw malformed('is not at the adapter');
+  const t = l.topics;
+  if (!Array.isArray(t) || typeof t[0] !== 'string' || lc(t[0]) !== COMPOSER_SET) throw malformed('has another topic0');
+  if (typeof t[1] !== 'string' || !/^0x0{24}[0-9a-fA-F]{40}$/.test(t[1])) throw malformed('carries no composer address');
+  if (typeof l.data !== 'string' || !/^0x0{63}[01]$/.test(l.data)) throw malformed('carries no word 0 or 1');
+  return {
+    block: quantity(l.blockNumber, 'a ComposerSet log\'s blockNumber'), index: quantity(l.logIndex, 'a ComposerSet log\'s logIndex'),
+    composer: '0x' + t[1].slice(26).toLowerCase(), on: l.data.endsWith('1'),
+  };
+}
+
 // Replays `ComposerSet` from `from` to the head. Public RPCs cap the block range of a log query, so the range is
 // paged and halved on a range error; an RPC that has pruned the history is an ERROR, never a silent empty set.
 async function discoverComposers(rpc, adapter, from) {
-  const head = Number(BigInt(await rpcCall(rpc, 'eth_blockNumber', [])));
+  const head = Number(quantity(await rpcCall(rpc, 'eth_blockNumber', []), 'the eth_blockNumber answer'));
+  // a start above the head (a value from the other chain, a digit too many, or a node behind) would replay nothing
+  if (from > head) throw new Error(`composersFromBlock ${from} is above the chain head ${head}: nothing would be replayed`);
   const events = [];
   let page = 5_000_000;
   for (let a = from; a <= head;) {
     const b = Math.min(a + page - 1, head);
+    let logs;
     try {
-      const logs = await rpcCall(rpc, 'eth_getLogs', [{ address: adapter, topics: [COMPOSER_SET], fromBlock: '0x' + a.toString(16), toBlock: '0x' + b.toString(16) }]);
-      events.push(...logs);
-      a = b + 1;
+      logs = await rpcCall(rpc, 'eth_getLogs', [{ address: adapter, topics: [COMPOSER_SET], fromBlock: '0x' + a.toString(16), toBlock: '0x' + b.toString(16) }]);
     } catch (e) {
       if (/pruned|history/i.test(e.message)) throw new Error(`history unavailable on this RPC (${e.message}); pass an archive endpoint`);
       if (page <= 2_000) throw e;
       page = Math.floor(page / 4); // "range too large" or "too many results": smaller pages
+      continue;
     }
+    if (!Array.isArray(logs)) throw new Error('the eth_getLogs answer is not a list (not printed)');
+    for (const l of logs) events.push(composerLog(l, adapter));
+    a = b + 1;
   }
-  events.sort((x, y) => Number(BigInt(x.blockNumber) - BigInt(y.blockNumber)) || Number(BigInt(x.logIndex) - BigInt(y.logIndex)));
+  events.sort((x, y) => (x.block === y.block ? Number(x.index - y.index) : Number(x.block - y.block)));
   const state = new Map();
-  for (const e of events) {
-    const composer = '0x' + String(e.topics?.[1]).slice(26).toLowerCase();
-    if (!isAddress(composer)) throw new Error('a ComposerSet log carries no composer address (not printed)');
-    state.set(composer, BigInt(e.data) === 1n);
-  }
+  for (const e of events) state.set(e.composer, e.on);
   return [...state].filter(([, on]) => on).map(([a]) => a).sort();
 }
 
+// LayerZero's DVN metadata: a body that is not JSON, or JSON that is not an object, is refused without the parser's
+// text or the body's; a failed fetch is named by its code.
 let dvnMetadata = null;
 if (flag('--check-dvn-metadata')) {
-  try {
-    const r = await fetch('https://metadata.layerzero-api.com/v1/metadata/dvns?environment=testnet');
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    dvnMetadata = await r.json();
-  } catch (e) { console.error(`DVN metadata unreadable (${e.message}); a silent source is not a pass`); process.exit(2); }
+  const unreadable = (why) => refuse(`DVN metadata unreadable (${why}); a silent source is not a pass`);
+  let res;
+  try { res = await fetch('https://metadata.layerzero-api.com/v1/metadata/dvns?environment=testnet'); } catch (e) { unreadable(`could not be fetched (${codeOf(e?.cause)})`); }
+  if (!res.ok) unreadable(`HTTP ${res.status}`);
+  let text;
+  try { text = await res.text(); } catch (e) { unreadable(`its body could not be read (${codeOf(e?.cause ?? e)})`); }
+  try { dvnMetadata = JSON.parse(text); } catch { unreadable('not JSON'); }
+  if (!dvnMetadata || typeof dvnMetadata !== 'object' || Array.isArray(dvnMetadata)) unreadable('not an object');
 }
 
 let bad = 0;
@@ -289,15 +367,24 @@ for (const c of CHAINS) {
     const owner = addrOf(words(await ethCall(c.rpc, adapter, SEL.owner))[0]);
     const delegate = addrOf(words(await ethCall(c.rpc, ENDPOINT, SEL.delegates + word(adapter)))[0]);
     say(lc(owner) === lc(delegate), 'adapter delegate equals adapter owner');
-    const ownerIsContract = (await rpcCall(c.rpc, 'eth_getCode', [owner, 'latest'])).length > 2;
-    if (flag('--require-contract-owner')) say(ownerIsContract, `owner ${owner} is a contract (multisig or timelock)`);
-    else console.log(`  ${ownerIsContract ? 'info' : 'WARN'}  owner ${owner} is ${ownerIsContract ? 'a contract' : 'an EOA: acceptable on a demo, not in production'}`);
+    // whole bytes, else a failed read ("0x0" included); "0x" or zero bytes only is no code, and an EIP-7702 delegation
+    // designator (0xef0100 and exactly 20 bytes) is an EOA that delegates its execution, never a contract
+    const code = await rpcCall(c.rpc, 'eth_getCode', [owner, 'latest']);
+    if (typeof code !== 'string' || !HEX_DATA.test(code)) throw new Error('the eth_getCode answer for the owner is not hex data of whole bytes (not printed)');
+    const delegated = /^0xef0100[0-9a-fA-F]{40}$/.test(code);
+    const ownerIsContract = !delegated && !/^0x(?:00)*$/.test(code);
+    const eoa = delegated ? 'an EOA with an EIP-7702 delegation' : 'an EOA';
+    if (flag('--require-contract-owner')) say(ownerIsContract, `owner ${owner} is a contract (multisig or timelock)${ownerIsContract ? '' : `: it is ${eoa}`}`);
+    else console.log(`  ${ownerIsContract ? 'info' : 'WARN'}  owner ${owner} is ${ownerIsContract ? 'a contract' : `${eoa}: acceptable on a demo, not in production`}`);
 
     const peer = words(await ethCall(c.rpc, adapter, SEL.peers + num(p.remoteEid)))[0];
     // the whole word: high bytes that are not zero make another peer
     say(peer !== undefined && lc(peer) === word(String(p.remoteAdapter)), `peer(${p.remoteEid}) is the remote adapter`);
 
-    const isDefSend = BigInt('0x' + words(await ethCall(c.rpc, ENDPOINT, SEL.isDefaultSendLibrary + word(adapter) + num(p.remoteEid)))[0]) === 1n;
+    // a bool: exactly the word 0 or 1, else a failed read (any other word must not read as "pinned")
+    const defWord = words(await ethCall(c.rpc, ENDPOINT, SEL.isDefaultSendLibrary + word(adapter) + num(p.remoteEid)))[0];
+    if (typeof defWord !== 'string' || !/^0{63}[01]$/.test(defWord)) throw new Error('isDefaultSendLibrary() answered no word 0 or 1 (not printed)');
+    const isDefSend = defWord.endsWith('1');
     const sendLib = addrOf(words(await ethCall(c.rpc, ENDPOINT, SEL.getSendLibrary + word(adapter) + num(p.remoteEid)))[0]);
     say(!isDefSend, 'send library is pinned (not the default)');
     say(lc(sendLib) === lc(p.sendLibrary), `send library is ${p.sendLibrary}`);
@@ -310,21 +397,29 @@ for (const c of CHAINS) {
     // at the block's receiveOptionalDVNCount, 255 when absent: 0 records a live receive side that inherits LayerZero's
     // default (ruled on 2026-12-12). Any value other than the number 0 or 255 was refused above, before any read.
     const receiveOptional = p.receiveOptionalDVNCount ?? 255;
+    // the DVN names are optional (checked above): absent, none is printed
+    const names = p.requiredDVNNames;
     for (const [label, lib, optional] of [['send', p.sendLibrary, 255], ['receive', p.receiveLibrary, receiveOptional]]) {
       const u = decodeUln(await ethCall(c.rpc, lib, SEL.getAppUlnConfig + word(adapter) + num(p.remoteEid)));
       const ok = u.confirmations === p.confirmations && u.requiredCount === p.requiredDVNs.length && u.optionalCount === optional
         && u.threshold === 0 && sameList(u.required, p.requiredDVNs) && sameList(u.optional, p.optionalDVNs);
-      say(ok, `${label} ULN: ${u.confirmations} confirmations, required DVN ${u.required.join(',')} (${p.requiredDVNNames.join(',')}), `
+      say(ok, `${label} ULN: ${u.confirmations} confirmations, required DVN ${u.required.join(',')}${names ? ` (${names.join(',')})` : ''}, `
         + (optional === 255 ? 'no optional DVN (explicit)' : `optional DVN count ${u.optionalCount}, expected ${optional} (inherits LayerZero's default)`));
     }
 
     if (dvnMetadata) {
       const known = dvnMetadata[c.meta]?.dvns ?? {};
       for (const [i, d] of p.requiredDVNs.entries()) {
-        const m = Object.entries(known).find(([a]) => lc(a) === lc(d))?.[1];
-        const name = p.requiredDVNNames[i] ?? d;
+        const entry = Object.entries(known).find(([a]) => lc(a) === lc(d));
+        // an entry that is not an object is refused, as a body that is not an object is: never read as known
+        if (entry && (!entry[1] || typeof entry[1] !== 'object' || Array.isArray(entry[1]))) {
+          refuse(`DVN metadata unreadable (the entry of ${d} is not an object); a silent source is not a pass`);
+        }
+        const m = entry?.[1];
+        const name = names?.[i] === undefined ? '' : `${names[i]} `;
+        // the metadata's own words go through the filter of a server's text
         say(!!m && !m.deprecated && !m.lzReadCompatible,
-          `DVN ${name} ${d}: ${m ? `${m.canonicalName} v${m.version}${m.deprecated ? ', DEPRECATED' : ''}${m.lzReadCompatible ? ', lzReadCompatible (not the message pathway variant)' : ', message variant'}` : 'NOT in the testnet metadata'}`);
+          `DVN ${name}${d}: ${m ? `${printable(m.canonicalName)} v${printable(m.version)}${m.deprecated ? ', DEPRECATED' : ''}${m.lzReadCompatible ? ', lzReadCompatible (not the message pathway variant)' : ', message variant'}` : 'NOT in the testnet metadata'}`);
       }
     }
 
@@ -335,14 +430,13 @@ for (const c of CHAINS) {
       const reg = BigInt('0x' + words(await ethCall(c.rpc, adapter, SEL.composers + word(comp)))[0]) === 1n;
       say(reg, `composer ${comp} is registered on the adapter`);
     }
-    if (p.composersFromBlock !== undefined) {
-      const found = await discoverComposers(c.rpc, adapter, p.composersFromBlock);
-      const announced = (p.composers || []).map(lc).sort();
-      const extra = found.filter((x) => !announced.includes(x));
-      const missing = announced.filter((x) => !found.includes(x));
-      say(extra.length === 0 && missing.length === 0,
-        `registered composers (replayed from block ${p.composersFromBlock}) equal the announced list: ${found.length} registered, ${announced.length} announced${extra.length ? `; registered but NOT announced: ${extra.join(',')}` : ''}${missing.length ? `; announced but NOT registered: ${missing.join(',')}` : ''}`);
-    }
+    // composersFromBlock is required (checked above): the replay always runs
+    const found = await discoverComposers(c.rpc, adapter, p.composersFromBlock);
+    const announced = (p.composers || []).map(lc).sort();
+    const extra = found.filter((x) => !announced.includes(x));
+    const missing = announced.filter((x) => !found.includes(x));
+    say(extra.length === 0 && missing.length === 0,
+      `registered composers (replayed from block ${p.composersFromBlock}) equal the announced list: ${found.length} registered, ${announced.length} announced${extra.length ? `; registered but NOT announced: ${extra.join(',')}` : ''}${missing.length ? `; announced but NOT registered: ${missing.join(',')}` : ''}`);
 
     for (const [label, type] of [['SEND', 1], ['SEND_AND_CALL', 2]]) {
       const got = decodeBytes(await ethCall(c.rpc, adapter, SEL.enforcedOptions + num(p.remoteEid) + num(type)));

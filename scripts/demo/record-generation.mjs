@@ -11,7 +11,8 @@
 // update-tracker-set confirmed), the public tracker, deployments/corridor-reference.json and
 // vlei/sorties/config-verificateur.json (the new root's AID). Before anything is written, each of the ten successors is
 // confirmed on chain, at one block per chain:
-//   - code is present;
+//   - code is present: eth_getCode answers hex data of whole bytes, neither empty, nor zero bytes only, nor an EIP-7702
+//     delegation designator (0xef0100 and exactly 20 bytes, an EOA that delegates);
 //   - its control getter answers the signer S (owner(); relayer() for the mirror gate; operator() and complianceAdmin()
 //     for the composer). S is the signer the private tracker records, and it must own the reused policy manager of each
 //     chain. The two new adapters only may instead be held, owner and endpoint delegate both, by the holder of the
@@ -22,7 +23,9 @@
 //     string "0x1", as update-tracker-set reads it (a reverted transaction, or any other status, is refused, named by
 //     its hash and its index in its entry's txs[], the status itself never printed); the one that created the
 //     successor gives its creation block.
-// A node's error text is printed with each character outside printable ASCII as "?", 90 characters at most, and a
+// A node's error text is printed through the one filter of the demo readers (scripts/demo/server-text.mjs): each
+// PC_RPC value's URL becomes its host, its path, query, path segments and query values of 8 characters or more are
+// withheld wherever they appear, then each character outside printable ASCII is "?", 90 characters at most. A
 // transaction's from that is not 0x and 40 hex digits is refused without printing it: neither can start a line.
 //
 // With --execute it writes two files and only those: the target addresses of corridor-reference.json, and
@@ -46,6 +49,7 @@ import { join, dirname, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Interface, getAddress, getCreateAddress, id, isAddress, keccak256, toUtf8Bytes } from 'ethers';
 import { STEPS, PINNED, GENERATION } from '../../examples/corridor-fx/update-tracker-set.mjs';
+import { textFilter } from './server-text.mjs';
 
 const NAME = 'record-generation';
 const KEY = 'neutral_tag'; // the generation's key in the public tracker
@@ -103,17 +107,17 @@ const COMMIT = /^[0-9a-f]{40}$/;
 const rel = (p) => relative(ROOT, p) || p;
 const isCount = (n) => Number.isSafeInteger(n) && n >= 0;
 
-// An endpoint is named by its host only: a keyed provider carries its key in the URL path or query.
+// An endpoint is named by its host only: a keyed provider carries its key in the URL path or query. A node's text goes
+// through the one filter of the demo readers (server-text.mjs), told each endpoint this run opens: its URL becomes its
+// host, its path, query, segments and query values of 8 characters or more are withheld, then printable ASCII only.
 const hostOf = (url) => { try { return new URL(url).host; } catch { return 'an unparsable URL'; } };
-const URLS = new Set();
-const scrub = (s) => {
-  let t = String(s ?? '');
-  for (const u of URLS) t = t.split(u).join(hostOf(u));
-  return t.replace(/https?:\/\/\S+/g, (u) => hostOf(u));
-};
-const short = (s) => scrub(s).slice(0, 200);
-// A node's error text, as printed: each character outside printable ASCII is "?", 90 characters at most.
-const said = (s) => scrub(s).replace(/[^\x20-\x7e]/g, '?').slice(0, 90);
+const FILTER = textFilter();
+// both endpoints before any call: a node may echo the other chain's URL
+for (const c of CHAINS) FILTER.add(process.env[`PC_RPC_${c}`]);
+const scrub = (s) => FILTER.scrub(s);
+const short = (s) => FILTER.printable(s, 200);
+// A node's error text, as printed: filtered, 90 characters at most.
+const said = (s) => FILTER.printable(s, 90);
 
 // ── arguments and files ─────────────────────────────────────────────────────────────────────────────────────────────
 const USAGE = `usage: node scripts/demo/${NAME}.mjs [--execute]`;
@@ -264,7 +268,6 @@ const quantity = (v, what) => {
 async function openChain(id) {
   const url = process.env[`PC_RPC_${id}`];
   if (!url) refuse(`PC_RPC_${id} is unset: the RPC of chain ${id} has no default`);
-  URLS.add(url);
   const ch = { id, url, host: hostOf(url) };
   const said = quantity(await rpc(ch, 'eth_chainId', []), `the chain id from ${ch.host}`);
   if (said !== id) refuse(`the RPC for chain ${id} (${ch.host}) answers chain ${said}`);
@@ -308,8 +311,10 @@ async function confirm(plan, pin, pub, chains) {
   // code first, for all ten
   for (const e of ENTRIES) {
     const code = await rpc(chains[e.chain], 'eth_getCode', [e.succ, chains[e.chain].tag]);
-    if (typeof code !== 'string' || !/^0x[0-9a-fA-F]*$/.test(code)) refuse(`${label(e)}: eth_getCode answered no code string`);
+    if (typeof code !== 'string' || !/^0x(?:[0-9a-fA-F]{2})*$/.test(code)) refuse(`${label(e)}: eth_getCode answered no hex data of whole bytes (not printed)`);
     if (/^0x0*$/.test(code)) refuse(`no code at ${label(e)}`);
+    // an EIP-7702 delegation designator (0xef0100 and exactly 20 bytes) is an EOA that delegates, never a contract
+    if (/^0xef0100[0-9a-fA-F]{40}$/.test(code)) refuse(`no code at ${label(e)}: it answers an EIP-7702 delegation designator (an EOA)`);
   }
 
   // control: the signer, or for the two adapters the holder of the predecessor adapter
