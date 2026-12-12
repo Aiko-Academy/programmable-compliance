@@ -15,8 +15,10 @@
 //                 trust rule F: PC_STEP_LOG_DIR walked from / (scripts/with-key.mjs cheminSur), the user's, mode 700,
 //                 outside this tree; the log in it, not a link, the user's, mode 600, its first line run-step's header
 //                 of this step with its run token, its last the footer of a run that exited 0 with the same token, and
-//                 no RUN-STEP line between them but `RUN-STEP exit= token=` of that run. The header carries step=,
-//                 chain=, mode=, head=, source=, signer=, nonce=, block= and token=; its other fields are never read.
+//                 every line between them that starts with RUN-STEP exactly `RUN-STEP exit=<digits> token=` of that
+//                 run, its exit the footer's. A sim or check log is refused as one before its form is read. The header
+//                 carries step=, chain=, mode=, head=, source=, signer=, nonce=, block= and token=, each key matching
+//                 [a-z][a-z0-9_]* and none twice; its other fields are never read.
 //                 Only the POSE names the step expects are read. Before anything is written, the address is confirmed
 //                 on chain (PC_RPC_<chainId>): created by the log's signer at a nonce of the log's range, code present,
 //                 the control getter (owner(), or relayer(), operator() where there is no owner) equal to the signer,
@@ -202,17 +204,18 @@ const MAX_RANGE = 32;
 // its footer last. HEADER lists the fields a header must carry; its other fields (forge=, files=, env=) are allowed and
 // never read. The run token, drawn for each run, ties the footer to the header: forge prints what it likes, never it.
 const HEADER = ['step', 'chain', 'mode', 'head', 'source', 'signer', 'nonce', 'block', 'token'];
-const EXIT = ['exit', 'token'];
 const FOOTER = ['exit', 'nonce_after', 'block_after', 'token'];
 const TOKEN = /^[0-9a-f]{32}$/;
+const EXIT_LINE = /^RUN-STEP exit=([0-9]+) token=(\S+)$/;
 
-/** The fields of a line `RUN-STEP k=v k=v ...`; null when the line is not one, has a word without `=` or a key twice. */
+/** The fields of a line `RUN-STEP k=v k=v ...`; null when the line is not one, has a word that is not k=v with k
+ *  matching [a-z][a-z0-9_]*, or a key twice. */
 function runStepFields(line) {
   const words = line.split(' ');
   if (words[0] !== 'RUN-STEP') return null;
   const o = Object.create(null);
   for (const w of words.slice(1)) {
-    const m = /^([a-z_]+)=(.*)$/.exec(w);
+    const m = /^([a-z][a-z0-9_]*)=(.*)$/.exec(w);
     if (!m || m[1] in o) return null;
     o[m[1]] = m[2];
   }
@@ -224,9 +227,12 @@ const exactly = (o, keys) => o !== null && Object.keys(o).length === keys.length
 function readRun(text, step, s, sourceCommit) {
   const lines = text.split('\n').map((l) => l.replace(/\r$/, ''));
   while (lines.length && lines.at(-1).trim() === '') lines.pop();
+  // a simulation's log is refused as one, before its form is read: any mode= word of the first line but mode=broadcast
+  const first = (lines[0] ?? '').split(' ');
+  if (first[0] === 'RUN-STEP') {
+    for (const w of first) if (w.startsWith('mode=') && w !== 'mode=broadcast') refuse(`the log is a ${w.slice(5)} log: a tracker is written from a broadcast only`);
+  }
   const h = runStepFields(lines[0] ?? '');
-  // a simulation's log is refused as one, before its form is read
-  if (h?.mode !== undefined && h.mode !== 'broadcast') refuse(`the log is a ${h.mode} log: a tracker is written from a broadcast only`);
   if (!h || !('step' in h)) refuse('the first line of the log is not a RUN-STEP header');
   for (const k of HEADER) if (!(k in h)) refuse(`the log header has no ${k}=`);
   if (!TOKEN.test(h.token)) refuse('the log header token is not a run token (32 hex digits)');
@@ -235,11 +241,14 @@ function readRun(text, step, s, sourceCommit) {
   if (f.token !== h.token) refuse('the log footer does not carry the header\'s token: it is not the footer of this run');
   if (!exactly(f, FOOTER)) refuse(`the log footer is not RUN-STEP ${FOOTER.map((k) => `${k}=`).join(' ')}`);
   const body = lines.slice(1, -1);
+  // every body line that starts with RUN-STEP, whatever follows it (a space, a tab, nothing), is this run's exit line
   for (const l of body) {
-    if (l.split(' ')[0] !== 'RUN-STEP') continue;
+    if (!l.startsWith('RUN-STEP')) continue;
     const m = runStepFields(l);
     if (m && 'step' in m) refuse('the log holds two RUN-STEP headers');
-    if (!exactly(m, EXIT) || m.token !== h.token) refuse('a RUN-STEP line between the header and the footer is not this run\'s RUN-STEP exit= token=');
+    const x = EXIT_LINE.exec(l);
+    if (!x || x[2] !== h.token) refuse('a RUN-STEP line between the header and the footer is not this run\'s RUN-STEP exit=<digits> token=');
+    if (x[1] !== f.exit) refuse('a RUN-STEP exit= line between the header and the footer disagrees with the footer\'s exit=');
   }
   if (h.step !== step) refuse(`the log header is for step ${h.step}, not ${step}`);
   if (h.chain !== String(s.chain)) refuse(`the log header names chain ${h.chain}, step ${step} runs on ${s.chain}`);
@@ -378,6 +387,21 @@ async function record(step, s, { pin: pin0, tracker: tracker0, log, logDir, broa
   return { pin, tracker };
 }
 
+const LONG_HEX = /[0-9a-fA-F]{16}/;
+/** How a refusal names a word it was given, the rule of corridor-env.mjs's shown() mirrored: as typed only when it can
+ *  hold no secret (a bare word without a run of 16 hex digits, or a pair whose value is empty or an address); else the
+ *  part before "=" with the value withheld, or "a bare argument". A part before "=" that holds such a run is withheld
+ *  too. A key typed by mistake must not reach stderr. */
+function shown(a) {
+  const eq = a.indexOf('=');
+  if (eq < 0) return LONG_HEX.test(a) ? 'a bare argument holding a run of 16 or more hex digits (withheld)' : JSON.stringify(a);
+  const k = a.slice(0, eq);
+  const val = a.slice(eq + 1);
+  if (LONG_HEX.test(k)) return 'an argument whose part before "=" holds a run of 16 or more hex digits (withheld)';
+  if (val === '' || ADDRESS.test(val)) return JSON.stringify(a);
+  return k === '' ? 'an argument with nothing before "=" (its value withheld)' : `${JSON.stringify(k)}=<value withheld>`;
+}
+
 /** The logic without the command line. step: 'pin', 'seal-source' or a redeploy step; pin: the pin's JSON or null;
  *  tracker: the private tracker's JSON; head: the commit seal-source records; log, logDir, broadcast, rpc: what a
  *  redeploy step reads (rpc maps a chain id to its URL). Returns new { pin, tracker }, writes nothing, throws a Refusal. */
@@ -386,7 +410,7 @@ export async function apply(input) {
   if (step === 'pin') return pinFrom(input);
   if (step === 'seal-source') return seal(input);
   if (typeof step !== 'string' || !Object.hasOwn(STEPS, step)) {
-    refuse(`unknown step ${JSON.stringify(step)}; steps: pin, seal-source, ${Object.keys(STEPS).join(', ')}`);
+    refuse(`unknown step ${typeof step === 'string' ? shown(step) : JSON.stringify(step)}; steps: pin, seal-source, ${Object.keys(STEPS).join(', ')}`);
   }
   return record(step, STEPS[step], input);
 }
@@ -461,14 +485,16 @@ function head() {
   return r.stdout.trim();
 }
 
+/** The options and the other words; `at` holds each word's position, the words after the script's name counted from 1.
+ *  An unknown option is named as shown() names it: whole when it can hold no secret, else its value withheld. */
 function options(argv) {
-  const o = { execute: false, broadcast: null, rest: [] };
+  const o = { execute: false, broadcast: null, rest: [], at: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--execute') o.execute = true;
     else if (a === '--broadcast') { if (argv[i + 1] === undefined) refuse('--broadcast needs a file'); o.broadcast = argv[++i]; }
-    else if (a.startsWith('-')) refuse(`unknown option ${a}`);
-    else o.rest.push(a);
+    else if (a.startsWith('-')) refuse(`unknown option ${shown(a)}`);
+    else { o.rest.push(a); o.at.push(i + 1); }
   }
   return o;
 }
@@ -479,14 +505,16 @@ async function main(argv) {
   const o = options(argv);
   const [step, log, ...extra] = o.rest;
   if (!step) refuse(USAGE);
-  if (extra.length) refuse(`unexpected argument ${extra[0]}`);
+  // a stray argument is named by its position, never echoed: a key typed by mistake must not reach stderr
+  const stray = (n) => refuse(`unexpected argument at position ${o.at[n]} (its value withheld)`);
+  if (extra.length) stray(2);
   if (Object.hasOwn(LEGACY, step)) {
     if (o.broadcast !== null) refuse('--broadcast applies to a redeploy step only');
     if (!log) refuse(`step ${step} needs its log`);
     return legacy(step, log, o.execute);
   }
   if (step === 'pin' || step === 'seal-source') {
-    if (log !== undefined) refuse(`unexpected argument ${log}`);
+    if (log !== undefined) stray(1);
     if (o.broadcast !== null) refuse('--broadcast applies to a redeploy step only');
     const pin = readPin();
     if (step === 'seal-source' && !pin) refuse(`no pin file ${rel(PIN)}: run "pin --execute" first`);
@@ -500,7 +528,7 @@ async function main(argv) {
     console.log(`${rel(PIN)} written`);
     return 0;
   }
-  if (!Object.hasOwn(STEPS, step)) refuse(`unknown step ${JSON.stringify(step)}; ${USAGE}`);
+  if (!Object.hasOwn(STEPS, step)) refuse(`unknown step ${shown(step)}; ${USAGE}`);
   const s = STEPS[step];
   const logDir = process.env.PC_STEP_LOG_DIR;
   if (!logDir) refuse('PC_STEP_LOG_DIR is unset: the log directory has no default');

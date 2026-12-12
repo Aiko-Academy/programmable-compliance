@@ -1664,3 +1664,388 @@ test('corridor-env\'s header shows the usage out=$(node examples/corridor-fx/cor
     `the header shows out=$(node examples/corridor-fx/corridor-env.mjs ...) && eval "$out"\n--- header\n${header}`);
   assert.ok(!header.includes('eval "$(node'), `the header still shows eval "$(node ...)", which runs on after a refusal\n--- header\n${header}`);
 });
+
+// ------------------------------------------------------------ R2b-12b: the log reader's form (R2b-1b's four minors)
+// The contract (plan R2b-12, section 3, U2), in readRun:
+// - a sim or check log is refused as one before its form is read;
+// - every body line that starts with RUN-STEP, whatever follows (a tab included), is exactly this run's
+//   `RUN-STEP exit=<n> token=<the header's token>`, or the log is refused;
+// - header keys match [a-z][a-z0-9_]* and none repeats;
+// - the footer is exactly exit=, nonce_after=, block_after= and token=;
+// - STEPS is exported unchanged.
+// Each refusal test opens with the accepted control (eachRefused, control()): the same step's log as run-step writes it
+// is recorded, so a refusal is the form under test, never a reader that refuses every log. A test whose title opens
+// with "control" passed before R2b-12b and pins what the reader already refused.
+
+const NBSP = String.fromCodePoint(0xa0);
+/** Log options: `line` inserted just before run-step's exit line, the body's last line. */
+const beforeExit = (line, o = {}) => ({ ...o, edit: (lines) => [...lines.slice(0, -2), line, ...lines.slice(-2)] });
+/** Log options: run-step's exit line replaced by `line`. */
+const asExitLine = (line, o = {}) => ({ ...o, edit: (lines) => [...lines.slice(0, -2), line, lines.at(-1)] });
+/** Log options: the header with `field` added before its token= field. */
+const headerWith = (field, o = {}) => ({ ...o, edit: (lines) => [lines[0].replace(' token=', ` ${field} token=`), ...lines.slice(1)] });
+/** Log options: the footer replaced by edit(footer). */
+const footerAs = (edit, o = {}) => ({ ...o, edit: (lines) => [...lines.slice(0, -1), edit(lines.at(-1))] });
+/** Log options: forge= holding a path with a space, as a run-step that did not encode it would write: a word without "=". */
+const forgePathWithSpace = (o = {}) => ({ ...o, edit: (lines) => [lines[0].replace(/ forge=\S+/, ' forge=/Users/fixture user/.foundry/bin/forge'), ...lines.slice(1)] });
+const BODY_LINE = [/RUN-STEP/, /between/i];
+
+test('a body line that starts with RUN-STEP and a tab, or any other character than a space, is refused, nothing written (R2b-1b: RUN-STEP<TAB> passed the reader)', async () => {
+  await eachRefused([
+    ['RUN-STEP, a tab, then this run\'s exit= and token=, beside the exit line run-step wrote', (w) => beforeExit(`RUN-STEP\texit=0 token=${w.T}`), BODY_LINE],
+    ['run-step\'s exit line itself written with a tab after RUN-STEP', (w) => asExitLine(`RUN-STEP\texit=0 token=${w.T}`), BODY_LINE],
+    ['RUN-STEP and tabs between every field', (w) => beforeExit(`RUN-STEP\texit=0\ttoken=${w.T}`), BODY_LINE],
+    ['RUN-STEP followed by a no-break space', (w) => beforeExit(`RUN-STEP${NBSP}exit=0 token=${w.T}`), BODY_LINE],
+    ['RUN-STEP followed directly by its first field', (w) => beforeExit(`RUN-STEPexit=0 token=${w.T}`), BODY_LINE],
+    ['RUN-STEP followed by a colon', () => beforeExit('RUN-STEP: forge finished'), BODY_LINE],
+  ]);
+});
+
+test('an exit line that is not exactly RUN-STEP exit=<n> token=<this run\'s token> is refused, nothing written: exit= empty, exit= a word, token= before exit=', async () => {
+  await eachRefused([
+    ['exit= empty', (w) => asExitLine(`RUN-STEP exit= token=${w.T}`), BODY_LINE],
+    ['exit= a word, not a number', (w) => asExitLine(`RUN-STEP exit=ok token=${w.T}`), BODY_LINE],
+    ['token= before exit=', (w) => asExitLine(`RUN-STEP token=${w.T} exit=0`), BODY_LINE],
+  ]);
+});
+
+test('control: any other RUN-STEP line between the header and the footer is refused, nothing written (R2b-1b\'s ruling, untested until now)', async () => {
+  await eachRefused([
+    ['RUN-STEP foo=bar', () => beforeExit('RUN-STEP foo=bar'), BODY_LINE],
+    ['RUN-STEP alone', () => beforeExit('RUN-STEP'), BODY_LINE],
+    ['a second footer of this run, before the exit line', (w) => beforeExit(`RUN-STEP exit=0 nonce_after=${w.N + 1} block_after=${w.block + 2} token=${w.T}`), BODY_LINE],
+    ['the footer written twice at the end', { edit: (lines) => [...lines, lines.at(-1)] }, BODY_LINE],
+    ['an exit line carrying another run\'s token', () => asExitLine(`RUN-STEP exit=0 token=${otherToken()}`), BODY_LINE],
+    ['an exit line with a third field', (w) => asExitLine(`RUN-STEP exit=0 token=${w.T} extra=1`), BODY_LINE],
+  ]);
+});
+
+test('a header key with digits (rpc2=, l2_block=) is read as any other field run-step may add, and its value is never recorded', async () => {
+  await control();
+  const cases = [
+    ['rpc2=', 'rpc2', 'rpc-2.example.invalid'],
+    ['l2_block=', 'l2_block', String(230_000_000 + randomBytes(3).readUIntBE(0, 3))],
+  ];
+  for (const [what, key, value] of cases) {
+    const w = world('src-wrap');
+    const state = stateFor(w);
+    assertNoneIn(JSON.stringify(state), [value], `control: the pin and tracker given hold no ${what} value`);
+    const r = await attempt(w, { state, log: headerWith(`${key}=${value}`) });
+    assertRecorded(r, w, `a header carrying ${what}`);
+    assertNoneIn(JSON.stringify(r.result.pin), [value], `${what}: the pin returned`);
+    assertNoneIn(JSON.stringify(r.result.tracker), [value], `${what}: the tracker returned`);
+  }
+});
+
+test('a header key outside [a-z][a-z0-9_]* is refused, nothing written: a leading underscore, a leading digit, a capital, a hyphen, a word without =', async () => {
+  await eachRefused([
+    ['_extra= (a leading underscore)', headerWith('_extra=1'), /header/i],
+    ['2fa= (a leading digit)', headerWith('2fa=1'), /header/i],
+    ['Forge= (a capital)', headerWith('Forge=x'), /header/i],
+    ['rpc-host= (a hyphen)', headerWith('rpc-host=x'), /header/i],
+    ['forge= holding a path with a space (a word without =)', forgePathWithSpace(), /header/i],
+  ]);
+});
+
+test('control: a header with a key twice is refused, nothing written, whichever of its two tokens the footer carries', async () => {
+  await eachRefused([
+    ['env= twice, the same digest', (w) => headerWith(`env=${w.ENV}`), /header/i],
+    ['step= twice', (w) => headerWith(`step=${w.step}`), /header/i],
+    ['token= twice, the exit line and the footer carrying the last', () => headerWith(`token=${otherToken()}`), /header/i],
+    ['token= twice, the exit line and the footer carrying the first', () => ({ edit: (lines) => [`${lines[0]} token=${otherToken()}`, ...lines.slice(1)] }), /header/i],
+  ]);
+});
+
+test('control: a footer with a fifth field, or one of its four missing, is refused, nothing written', async () => {
+  await eachRefused([
+    ['a fifth field after token=', footerAs((f) => `${f} extra=1`), /footer/i],
+    ['a fifth field that is a header field (step=)', (w) => footerAs((f) => `${f} step=${w.step}`), /footer/i],
+    ['a fifth field whose key holds a digit (rpc2=)', footerAs((f) => `${f} rpc2=x`), /footer/i],
+    ['a fifth field between exit= and nonce_after=', footerAs((f) => f.replace(' nonce_after=', ' extra=1 nonce_after=')), /footer/i],
+    ['block_after= missing', footerAs((f) => withoutField(f, 'block_after')), /footer/i],
+  ]);
+});
+
+test('control: a sim or check log is refused as one, nothing written, whatever follows its header', async () => {
+  await eachRefused([
+    ['a sim log as run-step writes it', { mode: 'sim' }, /\bsim\b/],
+    ['a sim log stopped inside forge\'s output (no exit line, no footer)', { mode: 'sim', edit: (lines) => lines.slice(0, -2) }, /\bsim\b/],
+    ['a sim log whose header has no token=', { mode: 'sim', edit: (lines) => [withoutField(lines[0], 'token'), ...lines.slice(1)] }, /\bsim\b/],
+    ['a sim log whose body holds RUN-STEP and a tab', (w) => beforeExit(`RUN-STEP\texit=0 token=${w.T}`, { mode: 'sim' }), /\bsim\b/],
+    ['a sim log whose footer has a fifth field', footerAs((f) => `${f} extra=1`, { mode: 'sim' }), /\bsim\b/],
+    ['a check log written as run-step writes a sim log', { mode: 'check' }, /\bcheck\b/],
+    ['a check log without its footer', { mode: 'check', edit: (lines) => lines.slice(0, -1) }, /\bcheck\b/],
+  ]);
+});
+
+test('a sim log whose header is malformed is refused as a sim log, nothing written: the mode is read before the form (R2b-1b: no test pinned it)', async () => {
+  await eachRefused([
+    ['forge= holding a path with a space (a word without =)', forgePathWithSpace({ mode: 'sim' }), /\bsim\b/],
+    ['a key twice (env=)', (w) => headerWith(`env=${w.ENV}`, { mode: 'sim' }), /\bsim\b/],
+    ['a key with a hyphen', headerWith('rpc-host=x', { mode: 'sim' }), /\bsim\b/],
+    ['a key with a capital', headerWith('Forge=x', { mode: 'sim' }), /\bsim\b/],
+    ['a key with a leading underscore', headerWith('_extra=1', { mode: 'sim' }), /\bsim\b/],
+  ]);
+});
+
+test('a check log whose header is malformed is refused as a check log, nothing written', async () => {
+  await eachRefused([
+    ['forge= holding a path with a space (a word without =)', forgePathWithSpace({ mode: 'check' }), /\bcheck\b/],
+    ['a key twice (files=)', (w) => headerWith(`files=${w.FILES}`, { mode: 'check' }), /\bcheck\b/],
+    ['a key with a capital', headerWith('Forge=x', { mode: 'check' }), /\bcheck\b/],
+  ]);
+});
+
+test('command line: a step log holding RUN-STEP and a tab between its header and its footer is refused, exit 2, one refusal line, nothing written; the same run\'s log as run-step wrote it is then recorded', async () => {
+  const x = await wrapperSgdRun();
+  try {
+    const before = x.bytes();
+    const bad = writeLog(dirname(x.log), logName(x.w.step, ARBITRUM).replace('T170000', 'T170500'),
+      logText(x.w, beforeExit(`RUN-STEP\texit=0 token=${x.w.T}`)));
+    const r = await cliRun(x.tree, [x.w.step, bad, '--broadcast', x.own, '--execute'], x.env);
+    assert.equal(r.status, 2, `exit 2 (stdout: ${r.stdout.slice(0, 200)}; stderr: ${r.stderr})`);
+    assert.match(r.stderr, REFUSED);
+    assert.match(r.stderr, /RUN-STEP/, 'the refusal is about the RUN-STEP line');
+    assert.deepEqual(x.bytes(), before, 'refused: tracker and pin as they were');
+    const ok = await cliRun(x.tree, [x.w.step, x.log, '--broadcast', x.own, '--execute'], x.env);
+    assert.equal(ok.status, 0, `control: the log as run-step wrote it, exit 0 (stderr: ${ok.stderr})`);
+    eqAddr(JSON.parse(readFileSync(join(x.tree, PIN_REL), 'utf8')).successor[ARBITRUM].WRAP_SGD, x.w.NEW, 'control: the successor in the pin');
+  } finally { await x.done(); }
+});
+
+// An argument the command line does not expect is refused without echoing it (R2b-2e's rule, carried to
+// update-tracker-set's main()): a key typed by mistake, or expanded by the shell from a variable, must not reach stderr
+// and from there a log. The refusal names the argument's position, never its value. The position counts the words after
+// the script's name from 1 (the step is 1, its log 2); in the cases that check it, every option stands after the stray
+// argument, so counting the options or not gives the same number. The 64-hex values are drawn at run time.
+const STRAY_FORMS = [
+  ['0x and 64 hex digits', () => { const v = `0x${hexRun(32)}`; return [v, v]; }],
+  ['64 hex digits without 0x', () => { const v = hexRun(32); return [v, v]; }],
+  ['a lower-case name holding 0x and 64 hex digits', () => { const v = `0x${hexRun(32)}`; return [`${KEY_NAME}=${v}`, v]; }],
+];
+const ORDINAL = { 2: 'second', 3: 'third' };
+function assertStrayWithheld(r, args, value, position, what) {
+  const shown = `${what} ${JSON.stringify(args.map(masked))}`;
+  assert.equal(r.status, 2, `${shown}: exit 2 (stdout: ${masked(r.stdout).slice(0, 160)}; stderr: ${masked(r.stderr)})`);
+  assert.match(r.stderr, REFUSED, `${shown}: a refusal on stderr`);
+  for (const [stream, text] of [['stdout', r.stdout], ['stderr', r.stderr]]) {
+    const leaked = hexWindows(value).filter((x) => lc(text).includes(x));
+    assert.equal(leaked.length, 0, `${shown}: ${stream} holds ${leaked.length} run(s) of 16 hex digits of the stray argument: ${masked(text)}`);
+  }
+  if (position) {
+    const named = new RegExp(`\\b(?:${position}|${position}(?:nd|rd)|${ORDINAL[position]})\\b`, 'i');
+    assert.match(r.stderr, named, `${shown}: the refusal names the position ${position} (stderr: ${masked(r.stderr)})`);
+  }
+}
+
+test('command line: an argument after pin is refused without echoing it (exit 2, its position named, no run of 16 hex digits of it on stdout or stderr), no pin written; without it, pin --execute writes the pin', () => {
+  const tree = treeCopy();
+  try {
+    const pinPath = join(tree, PIN_REL), trackerBytes = readFileSync(join(tree, TRACKER_REL));
+    for (const [form, draw] of STRAY_FORMS) {
+      for (const tail of [['--execute'], []]) {
+        const [arg, value] = draw();
+        const args = ['pin', arg, ...tail];
+        assertStrayWithheld(cli(tree, args), args, value, 2, `pin, ${form}`);
+        assert.ok(!existsSync(pinPath), `pin, ${form}: no pin file written`);
+      }
+      const [arg, value] = draw();
+      const args = ['pin', '--execute', arg];
+      assertStrayWithheld(cli(tree, args), args, value, null, `pin, ${form} after --execute`);
+      assert.ok(!existsSync(pinPath), `pin, ${form} after --execute: no pin file written`);
+    }
+    assert.deepEqual(readFileSync(join(tree, TRACKER_REL)), trackerBytes, 'the tracker as it was');
+    const ok = cli(tree, ['pin', '--execute']);
+    assert.equal(ok.status, 0, `control: pin --execute, exit 0 (stderr: ${ok.stderr})`);
+    assert.ok(existsSync(pinPath), 'control: the pin file written');
+  } finally { rmSync(tree, { recursive: true, force: true }); }
+});
+
+test('command line: an argument after seal-source is refused without echoing it (exit 2, its position named, no run of 16 hex digits of it on stdout or stderr), the pin as it was; without it, seal-source --execute seals', () => {
+  const tree = treeCopy({ pin: pinFixture() });
+  try {
+    const pinPath = join(tree, PIN_REL), before = readFileSync(pinPath);
+    for (const [form, draw] of STRAY_FORMS) {
+      const [arg, value] = draw();
+      const args = ['seal-source', arg, '--execute'];
+      assertStrayWithheld(cli(tree, args), args, value, 2, `seal-source, ${form}`);
+      assert.deepEqual(readFileSync(pinPath), before, `seal-source, ${form}: the pin as it was`);
+    }
+    const ok = cli(tree, ['seal-source', '--execute']);
+    assert.equal(ok.status, 0, `control: seal-source --execute, exit 0 (stderr: ${ok.stderr})`);
+    assert.equal(JSON.parse(readFileSync(pinPath, 'utf8')).source_commit, git(tree, 'rev-parse', 'HEAD'), 'control: sealed at HEAD');
+  } finally { rmSync(tree, { recursive: true, force: true }); }
+});
+
+test('command line: a third argument to a step is refused without echoing it (exit 2, its position named, no run of 16 hex digits of it on stdout or stderr), nothing written; without it, the same run is recorded', async () => {
+  const x = await wrapperSgdRun();
+  try {
+    const before = x.bytes();
+    for (const [form, draw] of STRAY_FORMS) {
+      const runs = [
+        [3, (a) => [x.w.step, x.log, a, '--broadcast', x.own, '--execute']],
+        [3, (a) => ['dest', x.log, a, '--execute']], // a legacy step (LEGACY in the script)
+        [null, (a) => [x.w.step, x.log, '--broadcast', x.own, '--execute', a]],
+      ];
+      for (const [position, argsOf] of runs) {
+        const [arg, value] = draw();
+        const args = argsOf(arg);
+        assertStrayWithheld(await cliRun(x.tree, args, x.env), args, value, position, `${args[0]}, ${form}`);
+        assert.deepEqual(x.bytes(), before, `${args[0]}, ${form}: tracker and pin as they were`);
+      }
+    }
+    const ok = await cliRun(x.tree, [x.w.step, x.log, '--broadcast', x.own, '--execute'], x.env);
+    assert.equal(ok.status, 0, `control: the same run without the stray argument, exit 0 (stderr: ${ok.stderr})`);
+    eqAddr(JSON.parse(readFileSync(join(x.tree, PIN_REL), 'utf8')).successor[ARBITRUM].WRAP_SGD, x.w.NEW, 'control: the successor in the pin');
+  } finally { await x.done(); }
+});
+
+// STEPS as it stood at 41ef6fc, the tip R2b-12b starts from: U2 changes the reader, never the CREATE table.
+const STEPS_BEFORE_R2B12B = {
+  'dest-wrap-sgd': { chain: ARBITRUM, name: 'WRAP_SGD', pose: ['WRAP_SGD'], script: 'RedeployDest.s.sol', fn: 'wrapper', control: ['owner()'],
+    identity: [['underlying()', { model: 'underlying()' }, { pinned: 'SGDX_ARBITRUM' }]] },
+  'dest-wrap-eur': { chain: ARBITRUM, name: 'WRAP_EUR', pose: ['WRAP_EUR'], script: 'RedeployDest.s.sol', fn: 'wrapper', control: ['owner()'],
+    identity: [['underlying()', { model: 'underlying()' }, { pinned: 'EURX_ARBITRUM' }]] },
+  'dest-adapter': { chain: ARBITRUM, name: 'RECV_ADAPTER_EUR', pose: ['RECV_ADAPTER_EUR'], script: 'RedeployDest.s.sol', fn: 'adapter', control: ['owner()'],
+    identity: [['policyWrapper()', { successor: [ARBITRUM, 'WRAP_EUR'] }]] },
+  'src-wrap': { chain: SEPOLIA, name: 'WRAP_SRC', pose: ['WRAP_SRC'], script: 'RedeploySource.s.sol', fn: 'wrapper', control: ['owner()'],
+    identity: [['underlying()', { model: 'underlying()' }, { pinned: 'EURX_SEPOLIA' }]] },
+  'src-adapter': { chain: SEPOLIA, name: 'SRC_ADAPTER_FX', pose: ['SRC_ADAPTER_FX'], script: 'RedeploySource.s.sol', fn: 'adapter', control: ['owner()'],
+    identity: [['policyWrapper()', { successor: [SEPOLIA, 'WRAP_SRC'] }]] },
+  'src-receiver': { chain: SEPOLIA, name: 'RETURN_RECEIVER', pose: ['RETURN_RECEIVER'], script: 'RedeploySource.s.sol', fn: 'returnReceiver', control: ['owner()'],
+    identity: [['adapter()', { successor: [SEPOLIA, 'SRC_ADAPTER_FX'] }]] },
+  'src-mirror-gate': { chain: SEPOLIA, name: 'BENEFICIARY_GATE', pose: ['BENEFICIARY_GATE'], script: 'RedeploySource.s.sol', fn: 'mirrorGate', control: ['relayer()'],
+    identity: [['arrivalWrapper()', { successor: [ARBITRUM, 'WRAP_SGD'] }]] },
+  'dest-composer': { chain: ARBITRUM, name: 'COMPOSER_ARBITRUM_FX', pose: ['COMPOSER_ARBITRUM_FX'], script: 'RedeployDest.s.sol', fn: 'composer',
+    control: ['operator()', 'complianceAdmin()'],
+    identity: [['adapter()', { successor: [ARBITRUM, 'RECV_ADAPTER_EUR'] }], ['returnReceiver()', { successor: [SEPOLIA, 'RETURN_RECEIVER'] }]] },
+  'dest-vlei-deploy': { chain: ARBITRUM, name: 'VLEI_POLICY_DST', pose: ['VLEI_POLICY', 'VleiAttestationPolicy'], script: 'PoseVlei.s.sol', fn: 'deployPolicy',
+    control: ['owner()'], identity: [['policyManager()', { model: 'policyManager()' }, { pinned: 'MANAGER_DST' }]] },
+  'src-vlei-deploy': { chain: SEPOLIA, name: 'VLEI_POLICY_SRC', pose: ['VLEI_POLICY', 'VleiAttestationPolicy'], script: 'PoseVlei.s.sol', fn: 'deployPolicy',
+    control: ['owner()'], identity: [['policyManager()', { model: 'policyManager()' }, { pinned: 'MANAGER_SRC' }]] },
+};
+
+test('control: STEPS is exported unchanged, the ten CREATE steps in the same order with the same fields', async () => {
+  await api();
+  const { m } = await loading;
+  assert.deepEqual(Object.keys(m.STEPS), Object.keys(STEPS_BEFORE_R2B12B), 'the step ids, in order');
+  assert.deepEqual(m.STEPS, STEPS_BEFORE_R2B12B);
+});
+
+// Lead's ruling on the R2b-12b red report: an unknown option typed with a value is named by its part before "=" only,
+// as corridor-env.mjs names one; a bare unknown option is still named whole (the --exectue test above).
+test('command line: an unknown option carrying a value is refused naming its part before "=" only (exit 2, no run of 16 hex digits of the value on stdout or stderr), nothing written; a bare unknown option is still named whole, and pin --execute still writes the pin', () => {
+  const tree = treeCopy();
+  try {
+    const pinPath = join(tree, PIN_REL), trackerBytes = readFileSync(join(tree, TRACKER_REL));
+    const cases = [
+      [FORGE_FLAG, () => `0x${hexRun(32)}`], // forge's key flag typed by habit
+      ['--bogus', () => hexRun(32)], // 64 hex digits without 0x
+    ];
+    for (const [flag, draw] of cases) {
+      const runs = [
+        (opt) => ['pin', opt, '--execute'],
+        (opt) => ['pin', '--execute', opt],
+        (opt) => ['dest-wrap-sgd', join(tree, 'absent.log'), opt, '--execute'],
+      ];
+      for (const argsOf of runs) {
+        const value = draw();
+        const args = argsOf(`${flag}=${value}`);
+        const r = cli(tree, args);
+        assertStrayWithheld(r, args, value, null, `${flag}=<value>`);
+        assert.ok(r.stderr.includes(flag), `${flag}=<value>: the refusal names ${flag} (stderr: ${masked(r.stderr)})`);
+        assert.ok(!existsSync(pinPath), `${flag}=<value>: no pin file written`);
+        assert.deepEqual(readFileSync(join(tree, TRACKER_REL)), trackerBytes, `${flag}=<value>: the tracker as it was`);
+      }
+    }
+    const bare = cli(tree, ['pin', '--bogus', '--execute']);
+    assert.equal(bare.status, 2, `control: a bare unknown option, exit 2 (stderr: ${bare.stderr})`);
+    assert.match(bare.stderr, REFUSED);
+    assert.ok(bare.stderr.includes('--bogus'), `control: a bare unknown option is named whole (stderr: ${bare.stderr})`);
+    assert.ok(!existsSync(pinPath), 'control: no pin file written');
+    const ok = cli(tree, ['pin', '--execute']);
+    assert.equal(ok.status, 0, `control: pin --execute, exit 0 (stderr: ${ok.stderr})`);
+    assert.ok(existsSync(pinPath), 'control: the pin file written');
+  } finally { rmSync(tree, { recursive: true, force: true }); }
+});
+
+// Lead's ruling on the R2b-12b red report: the exit code of the exit line (written as soon as forge ends) and the
+// footer's must agree; a log where they differ is refused, naming the disagreement. Footer field order stays unchecked.
+test('a body exit line whose exit= disagrees with the footer\'s is refused, the disagreement named, nothing written; both 0 is recorded', async () => {
+  await eachRefused([
+    ['the exit line exit=1, the footer exit=0', (w) => asExitLine(`RUN-STEP exit=1 token=${w.T}`), /exit/i],
+    ['an exit line exit=137 beside run-step\'s exit=0, the footer exit=0', (w) => beforeExit(`RUN-STEP exit=137 token=${w.T}`), /exit/i],
+  ]);
+});
+
+// Lead's ruling before the freeze, the same leak family: an unknown step, or a bare unknown option, that is not
+// name-shaped (short, lower-case letters, digits and hyphens) is refused without echoing it; a name-shaped one is still
+// named whole (the apply() test "an unknown step id is refused and named" and the --exectue test above stay as they are).
+const NOT_NAME_SHAPED_STEP = [
+  ['64 hex digits', () => { const v = hexRun(32); return [v, v]; }],
+  ['0x and 64 hex digits', () => { const v = `0x${hexRun(32)}`; return [v, v]; }],
+  ['a lower-case name holding 0x and 64 hex digits', () => { const v = `0x${hexRun(32)}`; return [`${KEY_NAME}=${v}`, v]; }],
+];
+const NOT_NAME_SHAPED_OPTION = [
+  ['--<64 hex digits>', () => { const v = hexRun(32); return [`--${v}`, v]; }],
+  ['-<64 hex digits>', () => { const v = hexRun(32); return [`-${v}`, v]; }],
+  ['--0x<64 hex digits>', () => { const v = `0x${hexRun(32)}`; return [`--${v}`, v]; }],
+];
+
+test('command line: an unknown step that is not name-shaped (64 hex digits, 0x and 64 hex digits, a name holding them) is refused without echoing it (exit 2, no run of 16 hex digits of it on stdout or stderr), with or without a log, nothing written; a name-shaped unknown step is still named whole, and seal-source still runs', () => {
+  const tree = treeCopy({ pin: pinFixture() });
+  try {
+    const bytes = () => ({ t: readFileSync(join(tree, TRACKER_REL)), p: readFileSync(join(tree, PIN_REL)) });
+    const before = bytes();
+    const log = join(tree, 'absent.log');
+    for (const [form, draw] of NOT_NAME_SHAPED_STEP) {
+      for (const argsOf of [(s) => [s], (s) => [s, '--execute'], (s) => [s, log, '--execute']]) {
+        const [step, value] = draw();
+        const args = argsOf(step);
+        assertStrayWithheld(cli(tree, args), args, value, null, `an unknown step, ${form}`);
+        assert.deepEqual(bytes(), before, `an unknown step, ${form}: tracker and pin as they were`);
+      }
+    }
+    for (const args of [['src-unknown'], ['src-unknown', log, '--execute']]) {
+      const r = cli(tree, args);
+      assert.equal(r.status, 2, `control: ${JSON.stringify(args)}, exit 2 (stderr: ${r.stderr})`);
+      assert.match(r.stderr, REFUSED);
+      assert.ok(r.stderr.includes('src-unknown'), `control: a name-shaped unknown step is named whole (stderr: ${r.stderr})`);
+      assert.deepEqual(bytes(), before, 'control: tracker and pin as they were');
+    }
+    const ok = cli(tree, ['seal-source']);
+    assert.equal(ok.status, 0, `control: seal-source without --execute, exit 0 (stderr: ${ok.stderr})`);
+    assert.deepEqual(bytes(), before, 'control: without --execute, nothing written');
+  } finally { rmSync(tree, { recursive: true, force: true }); }
+});
+
+test('command line: a bare unknown option that is not name-shaped (--<64 hex>, -<64 hex>, --0x<64 hex>) is refused without echoing it (exit 2, no run of 16 hex digits of it on stdout or stderr), nothing written; --bogus and --exectue are still named whole, and pin --execute still writes the pin', () => {
+  const tree = treeCopy();
+  try {
+    const pinPath = join(tree, PIN_REL), trackerBytes = readFileSync(join(tree, TRACKER_REL));
+    for (const [form, draw] of NOT_NAME_SHAPED_OPTION) {
+      const runs = [
+        (opt) => ['pin', opt, '--execute'],
+        (opt) => ['pin', '--execute', opt],
+        (opt) => ['dest-wrap-sgd', join(tree, 'absent.log'), opt, '--execute'],
+      ];
+      for (const argsOf of runs) {
+        const [opt, value] = draw();
+        const args = argsOf(opt);
+        assertStrayWithheld(cli(tree, args), args, value, null, `a bare unknown option, ${form}`);
+        assert.ok(!existsSync(pinPath), `a bare unknown option, ${form}: no pin file written`);
+        assert.deepEqual(readFileSync(join(tree, TRACKER_REL)), trackerBytes, `a bare unknown option, ${form}: the tracker as it was`);
+      }
+    }
+    for (const name of ['--bogus', '--exectue']) {
+      const r = cli(tree, ['pin', name, '--execute']);
+      assert.equal(r.status, 2, `control: ${name}, exit 2 (stderr: ${r.stderr})`);
+      assert.match(r.stderr, REFUSED);
+      assert.ok(r.stderr.includes(name), `control: ${name} is named whole (stderr: ${r.stderr})`);
+      assert.ok(!existsSync(pinPath), `control: ${name}, no pin file written`);
+    }
+    const ok = cli(tree, ['pin', '--execute']);
+    assert.equal(ok.status, 0, `control: pin --execute, exit 0 (stderr: ${ok.stderr})`);
+    assert.ok(existsSync(pinPath), 'control: the pin file written');
+  } finally { rmSync(tree, { recursive: true, force: true }); }
+});
