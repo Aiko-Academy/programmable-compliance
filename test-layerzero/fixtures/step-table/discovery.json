@@ -1,0 +1,163 @@
+{
+  "record": "discovery of what no getter gives (addresses only)",
+  "generation": "neutral-tag",
+  "read": {
+    "421614": {
+      "block": 337099410,
+      "host": "arbitrum-sepolia.rpc.example"
+    },
+    "11155111": {
+      "block": 9875410,
+      "host": "sepolia.rpc.example"
+    }
+  },
+  "probe": {
+    "candidates": 131,
+    "sources": [
+      "test-layerzero/deployments-leg/fx-corridor.json",
+      "deployments/fx-corridor.json",
+      "test-layerzero/deployments-leg/redeploy-neutral-tag.json"
+    ]
+  },
+  "chains": {
+    "421614": {
+      "mirror_gates": [],
+      "vlei_verifiers": [
+        {
+          "contract": "VLEI_POLICY_DST",
+          "policy": "0x4172b03746b6c480278ad0394b2a9790181c8b78",
+          "verifiers": [
+            "0x3a345992395512b5d43bf4f1cbbee225f3163032",
+            "0xb1cdd4da22d9e2a4231691ed015b60de5a2424b8"
+          ]
+        }
+      ],
+      "adapter_composers": [
+        {
+          "contract": "RECV_ADAPTER_EUR",
+          "adapter": "0xbc2060be78e637e16cd09a856df2ee2534a59a80",
+          "composers": [
+            "0x36145dd3e3b8f5dfa4b4044b1d80ee5c5b9f356a"
+          ]
+        }
+      ],
+      "wrapper_restrictions": [
+        {
+          "contract": "WRAP_EUR",
+          "wrapper": "0x85711d76479fcb145fa98de4322ca361b129bae0",
+          "restricted": [],
+          "frozen": []
+        },
+        {
+          "contract": "WRAP_SGD",
+          "wrapper": "0xd8b0f8795141a0b2736bef452726a39d55638f40",
+          "restricted": [],
+          "frozen": []
+        }
+      ],
+      "conduits": [
+        {
+          "role": "sanctions",
+          "policy": "0xf06e68b2ba0596b6b5aceaf14a73e2df46d51057",
+          "subject": "0x85711d76479fcb145fa98de4322ca361b129bae0",
+          "subject_contract": "WRAP_EUR",
+          "conduits": [
+            "0xbc2060be78e637e16cd09a856df2ee2534a59a80"
+          ],
+          "count": 1
+        },
+        {
+          "role": "sanctions",
+          "policy": "0xf06e68b2ba0596b6b5aceaf14a73e2df46d51057",
+          "subject": "0xd8b0f8795141a0b2736bef452726a39d55638f40",
+          "subject_contract": "WRAP_SGD",
+          "conduits": [
+            "0x36145dd3e3b8f5dfa4b4044b1d80ee5c5b9f356a"
+          ],
+          "count": 1
+        },
+        {
+          "role": "vlei",
+          "policy": "0x4172b03746b6c480278ad0394b2a9790181c8b78",
+          "subject": "0xd8b0f8795141a0b2736bef452726a39d55638f40",
+          "subject_contract": "WRAP_SGD",
+          "conduits": [],
+          "count": 0
+        }
+      ]
+    },
+    "11155111": {
+      "mirror_gates": [
+        {
+          "contract": "BENEFICIARY_GATE",
+          "address": "0xe833f363abb0f601ea3d0fcbb871c1cc589f236b",
+          "keys": [
+            {
+              "orgId": "0x1ee468e17f5d2455789e795fadd79233b34bccbb02518db3992e908933e223b8",
+              "key": "0x1ee904b6a2ed7ba152113e49298d98e71717ca0c"
+            },
+            {
+              "orgId": "0x0fb76afc7b9d27a57b49e26e7fc740ca50d49d07534d09d0b93851e61d13572f",
+              "key": "0x486a97711a15844d93bf639c9d0f3d79fd8e2490"
+            }
+          ],
+          "thresholds": [
+            {
+              "orgId": "0x1ee468e17f5d2455789e795fadd79233b34bccbb02518db3992e908933e223b8",
+              "threshold": "2"
+            }
+          ]
+        }
+      ],
+      "vlei_verifiers": [
+        {
+          "contract": "VLEI_POLICY_SRC",
+          "policy": "0x76d62740b6109b7f45249053aa70d51ef83d5280",
+          "verifiers": [
+            "0x1009f06e2bec1c497e1bfc10b9ad814670da34e8"
+          ]
+        }
+      ],
+      "adapter_composers": [
+        {
+          "contract": "SRC_ADAPTER_FX",
+          "adapter": "0x6ad8f75cfef4ba21499106ace487c3273902ed91",
+          "composers": [
+            "0xf17029e6129c3dac1de2663f3e8761ef45fe6cc4"
+          ]
+        }
+      ],
+      "wrapper_restrictions": [
+        {
+          "contract": "WRAP_SRC",
+          "wrapper": "0x738de4a03a18891e07ff001323ca4d150d4b2c84",
+          "restricted": [],
+          "frozen": []
+        }
+      ],
+      "conduits": [
+        {
+          "role": "sanctions",
+          "policy": "0xe01a715f3c9bf529f50d93561ec9ac369fe53376",
+          "subject": "0x738de4a03a18891e07ff001323ca4d150d4b2c84",
+          "subject_contract": "WRAP_SRC",
+          "conduits": [
+            "0x6ad8f75cfef4ba21499106ace487c3273902ed91",
+            "0xf17029e6129c3dac1de2663f3e8761ef45fe6cc4"
+          ],
+          "count": 2
+        },
+        {
+          "role": "vlei",
+          "policy": "0x76d62740b6109b7f45249053aa70d51ef83d5280",
+          "subject": "0x738de4a03a18891e07ff001323ca4d150d4b2c84",
+          "subject_contract": "WRAP_SRC",
+          "conduits": [
+            "0xf17029e6129c3dac1de2663f3e8761ef45fe6cc4"
+          ],
+          "count": 1
+        }
+      ]
+    }
+  }
+}

@@ -78,3 +78,9 @@ jobs:
         run: FOUNDRY_PROFILE=lz forge build && FOUNDRY_PROFILE=lz forge test --no-match-path 'test-layerzero/fork/*'
       - name: Tests of the fetch script and the bytecode check
         run: node --test scripts/fetch-corridor-deps.test.mjs scripts/check-bytecode-corridor.test.mjs
+      - name: Install the pinned node packages
+        # package-lock.json pins every package by version and integrity; no install script runs
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Tests of the redeploy step table
+        # reads the compiled scripts with forge inspect under FOUNDRY_PROFILE=lz: after the build above
+        run: node --test test-layerzero/run-step-table.test.mjs

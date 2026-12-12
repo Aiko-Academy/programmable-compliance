@@ -1,0 +1,81 @@
+{
+  "lzEndpointV2": "0x6EDCE65403992e310A62460808c4b910D972f10f",
+  "wiring": {
+    "read_on": "2026-10-20",
+    "source": {
+      "chainId": 11155111,
+      "eid": 40161,
+      "adapter": "0x6ad8F75cfef4BA21499106acE487c3273902eD91",
+      "remoteEid": 40231,
+      "remoteAdapter": "0xbC2060BE78E637E16cD09a856dF2eE2534A59a80",
+      "sendLibrary": "0xcc1ae8Cf5D3904Cef3360A9532B477529b177cCE",
+      "receiveLibrary": "0xdAf00F5eE2158dD58E0d3857851c432E34A3A851",
+      "executor": "0x718B92b5CB0a5552039B593faF724D182A881eDA",
+      "maxMessageSize": 10000,
+      "confirmations": 2,
+      "requiredDVNs": [
+        "0x843139c725c2FB9814dE6A12fB890D8dBf3e1698",
+        "0x8eebf8b423B73bFCa51a1Db4B7354AA0bFCA9193"
+      ],
+      "requiredDVNNames": [
+        "Horizen",
+        "LayerZero Labs"
+      ],
+      "optionalDVNs": [],
+      "enforcedOptions": {
+        "SEND": "0x0003010011010000000000000000000000000007a120",
+        "SEND_AND_CALL": "0x0003010011010000000000000000000000000007a1200100130300000000000000000000000000000044aa20"
+      },
+      "composers": [
+        "0xf17029e6129C3dAc1DE2663f3e8761ef45FE6Cc4"
+      ],
+      "composersFromBlock": 11935064,
+      "composersRetired": {
+        "on": "2026-10-18",
+        "composers": [
+          "0x4e6d56d8f40B06fE3dF48B271328Cbed1aeBF983"
+        ]
+      }
+    },
+    "destination": {
+      "chainId": 421614,
+      "eid": 40231,
+      "adapter": "0xbC2060BE78E637E16cD09a856dF2eE2534A59a80",
+      "remoteEid": 40161,
+      "remoteAdapter": "0x6ad8F75cfef4BA21499106acE487c3273902eD91",
+      "sendLibrary": "0x4f7cd4DA19ABB31b0eC98b9066B9e857B1bf9C0E",
+      "receiveLibrary": "0x75Db67CDab2824970131D5aa9CECfC9F69c69636",
+      "executor": "0x5Df3a1cEbBD9c8BA7F8dF51Fd632A9aef8308897",
+      "maxMessageSize": 10000,
+      "confirmations": 2,
+      "requiredDVNs": [
+        "0x53f488E93b4f1b60E8E83aa374dBe1780A1EE8a8",
+        "0xc6cec4e6b8F3DC87E676D06A24864081311EDa15"
+      ],
+      "requiredDVNNames": [
+        "LayerZero Labs",
+        "Horizen"
+      ],
+      "optionalDVNs": [],
+      "receiveOptionalDVNCount": 0,
+      "enforcedOptions": {
+        "SEND": "0x0003010011010000000000000000000000000007a120",
+        "SEND_AND_CALL": "0x"
+      },
+      "composers": [
+        "0x36145Dd3E3b8f5dFa4b4044B1d80Ee5c5b9f356a"
+      ],
+      "composersFromBlock": 320119792,
+      "composersRetired": {
+        "on": "2026-10-18",
+        "composers": [
+          "0xB017626c462D8e81e6512Ead7F2b30C3A1A2Fb92",
+          "0x6eAA1d03fb6D1E9AAC3524a88eB6BB34Beb275DF",
+          "0xd10E2bE83F8dAEb25d568E8f850Ec95222DE5511",
+          "0xe3A33643Eef095FB9894b2A7C600C5005cB392fa",
+          "0x0d3857608634A15a6c92b4947A9BE6e3e858fe9E"
+        ]
+      }
+    }
+  }
+}
