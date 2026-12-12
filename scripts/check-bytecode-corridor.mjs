@@ -15,12 +15,15 @@
 //   node scripts/check-bytecode-corridor.mjs [--reference <file>] [--out <dir>] [--no-build]
 //   RPCs: PC_RPC_11155111 and PC_RPC_421614, else a public endpoint. Exit 0 all as expected, 1 a difference, 2 an
 //   error in the reference, the build or an RPC.
+// A refusal never prints the value of --reference or --out: the reference is named through shownPath() of
+// examples/corridor-fx/shown.mjs, an artifact by its reference, a failed build by its exit status, never its command
+// line. --reference or --out given last, or followed by another "--" argument, is refused as needing a value.
 import { readFileSync, existsSync, lstatSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
-import { shown } from '../examples/corridor-fx/shown.mjs';
+import { shown, shownPath } from '../examples/corridor-fx/shown.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_RPC = {
@@ -36,7 +39,9 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--no-build') o.build = false;
-    else if (a === '--reference' && argv[i + 1]) o.reference = resolve(argv[++i]);
+    else if ((a === '--reference' || a === '--out') && (argv[i + 1] === undefined || argv[i + 1].startsWith('--'))) {
+      throw new Refusal(`${a} needs a value: it is given last or followed by another "--" argument, never taken as its value (withheld)`);
+    } else if (a === '--reference' && argv[i + 1]) o.reference = resolve(argv[++i]);
     else if (a === '--out' && argv[i + 1]) o.out = resolve(argv[++i]);
     else throw new Refusal(`unknown argument: ${shown(a)}`); // a key typed by mistake must not reach a log
   }
@@ -72,27 +77,35 @@ function refuseForeignSettings() {
   }
 }
 
-function build(out, runsSet) {
-  refuseForeignSettings();
-  const env = buildEnv();
-  try {
-    execFileSync('node', [join(ROOT, 'scripts', 'fetch-corridor-deps.mjs'), '--check'], { cwd: ROOT, stdio: 'inherit' });
-    execFileSync('forge', ['build', '--silent', '--out', out], { cwd: ROOT, env, stdio: 'inherit' });
-    for (const runs of runsSet) {
-      execFileSync('forge', ['build', '--silent', '--out', outFor(out, runs), '--cache-path', `cache-lz-runs${runs}`],
-        { cwd: ROOT, env: { ...env, FOUNDRY_OPTIMIZER_RUNS: String(runs) }, stdio: 'inherit' });
-    }
-  } catch (e) {
-    throw new Refusal(`build failed (${e.message.split('\n')[0]}); fetch the dependencies first: node scripts/fetch-corridor-deps.mjs`);
+// A failed command is named by what it is and its exit status, never by its command line, which holds the --out value.
+function runOrRefuse(what, file, args, options) {
+  try { execFileSync(file, args, options); } catch (e) {
+    const how = typeof e.status === 'number' ? `exited with status ${e.status}`
+      : e.signal ? `was stopped by ${e.signal}` : `did not start (${e.code ?? 'no code'})`;
+    throw new Refusal(`build failed: ${what} ${how}; fetch the dependencies first: node scripts/fetch-corridor-deps.mjs`);
   }
 }
 
-function loadArtifact(dir, ref) {
+function build(out, runsSet) {
+  refuseForeignSettings();
+  const env = buildEnv();
+  runOrRefuse('the dependency check (fetch-corridor-deps.mjs --check)', 'node', [join(ROOT, 'scripts', 'fetch-corridor-deps.mjs'), '--check'], { cwd: ROOT, stdio: 'inherit' });
+  runOrRefuse('forge build', 'forge', ['build', '--silent', '--out', out], { cwd: ROOT, env, stdio: 'inherit' });
+  for (const runs of runsSet) {
+    runOrRefuse(`forge build with optimizer runs ${runs}`, 'forge', ['build', '--silent', '--out', outFor(out, runs), '--cache-path', `cache-lz-runs${runs}`],
+      { cwd: ROOT, env: { ...env, FOUNDRY_OPTIMIZER_RUNS: String(runs) }, stdio: 'inherit' });
+  }
+}
+
+// The build folder is never named: it is the --out value, or that value with -runs<n>.
+function loadArtifact(dir, ref, runs) {
   const m = /^([A-Za-z0-9_.]+\.sol):([A-Za-z0-9_]+)$/.exec(ref ?? '');
   if (!m) throw new Refusal(`artifact ${JSON.stringify(ref)} is not File.sol:Contract`);
   const p = join(dir, m[1], `${m[2]}.json`);
-  if (!existsSync(p)) throw new Refusal(`artifact ${ref} not found in ${dir}`);
-  const a = JSON.parse(readFileSync(p, 'utf8'));
+  const where = `the build output${runs === undefined ? '' : ` of optimizer runs ${runs}`}`;
+  if (!existsSync(p)) throw new Refusal(`artifact ${ref} not found in ${where}`);
+  let a;
+  try { a = JSON.parse(readFileSync(p, 'utf8')); } catch (e) { throw new Refusal(`artifact ${ref} in ${where} cannot be read (${e.code ?? 'not JSON'})`); }
   const hex = a.deployedBytecode?.object ?? '';
   if (!/^0x[0-9a-fA-F]{4,}$/.test(hex)) throw new Refusal(`artifact ${ref} has no runtime code`);
   return { code: Buffer.from(hex.slice(2), 'hex'), immutables: a.deployedBytecode.immutableReferences ?? {} };
@@ -131,10 +144,20 @@ async function rpc(url, method, params) {
   return j.result;
 }
 
+/** The reference's entries; the file is named through shownPath() only, never its folder. */
+function readEntries(p) {
+  let text;
+  try { text = readFileSync(p, 'utf8'); } catch (e) { throw new Refusal(`the reference ${shownPath(p)} cannot be read (${e.code ?? 'no code'})`); }
+  let doc;
+  try { doc = JSON.parse(text); } catch { throw new Refusal(`the reference ${shownPath(p)} is not JSON`); }
+  const entries = doc?.entries;
+  if (!Array.isArray(entries) || entries.length === 0) throw new Refusal(`no entry in the reference ${shownPath(p)}`);
+  return entries;
+}
+
 async function main() {
   const o = parseArgs(process.argv.slice(2));
-  const entries = JSON.parse(readFileSync(o.reference, 'utf8')).entries;
-  if (!Array.isArray(entries) || entries.length === 0) throw new Refusal(`no entry in ${o.reference}`);
+  const entries = readEntries(o.reference);
   for (const e of entries) {
     if (!KINDS.has(e.kind)) throw new Refusal(`entry ${e.name}: unknown kind ${JSON.stringify(e.kind)}`);
     if (!DEFAULT_RPC[e.chain]) throw new Refusal(`entry ${e.name}: unknown chain ${e.chain}`);
@@ -147,7 +170,7 @@ async function main() {
   }
   const runsSet = [...new Set(entries.map((e) => e.optimizer_runs).filter((r) => r !== undefined))];
   if (o.build) build(o.out, runsSet);
-  const arts = entries.map((e) => loadArtifact(outFor(o.out, e.optimizer_runs), e.artifact));
+  const arts = entries.map((e) => loadArtifact(outFor(o.out, e.optimizer_runs), e.artifact, e.optimizer_runs));
 
   // One RPC per chain, its chain id checked, and one block per chain for every read. The block sits a few blocks
   // behind the head: a public endpoint is several nodes, and the one that answers the read may lag the one that gave

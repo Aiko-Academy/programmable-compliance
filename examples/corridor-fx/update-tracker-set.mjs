@@ -5,7 +5,6 @@
 //   node examples/corridor-fx/update-tracker-set.mjs pin [--execute]
 //   node examples/corridor-fx/update-tracker-set.mjs seal-source [--execute]
 //   node examples/corridor-fx/update-tracker-set.mjs <redeploy-step> <log> [--broadcast <file>] [--execute]
-//   node examples/corridor-fx/update-tracker-set.mjs source|dest|composeur|miroir|adaptateur <log> [--execute]
 //
 // pin             writes test-layerzero/deployments-leg/redeploy-neutral-tag.json once: generation neutral-tag, the
 //                 time of the call, source_commit null, the predecessor of each replaced contract and of the reused
@@ -27,13 +26,15 @@
 //                 each is read back by hash, from the signer, its nonce in [nonce, nonce_after), and the range is
 //                 covered with no gap. Each of them has a receipt on chain with status 1 (forge's receipts are leads
 //                 too); a refusal names it by its place, txs[i] in nonce order. The successor goes into the pin and the
-//                 tracker's contracts{}, the replaced value into generations[].
-// source|dest|... the PoseDurcie steps, as before: the addresses printed as `POSE NAME=0x...` replace the tracker's,
-//                 the replaced ones kept under generations[].
+//                 tracker's contracts{}, the replaced value into generations[]. A lead is lower-cased before duplicates
+//                 are removed: a hash cited in two letter cases is read once, recorded once, counted once.
+// Any other step is refused on the command line with one text, the step never echoed, nothing read or written: the
+// PoseDurcie steps are no longer recorded, and the redeploy steps record through chain reads.
 //
 // Without --execute: prints the change, writes nothing. A refusal prints `update-tracker-set: refused: <reason>` and
-// exits 2, nothing written. apply() is the logic without the command line: it reads, never writes. A refusal names a
-// step or an option by the rule of ./shown.mjs, and the log or forge's broadcast file only by a basename of their shape.
+// exits 2, nothing written. apply() is the logic without the command line: it reads, never writes. A refusal names an
+// option, and apply() an unknown step, by the rule of ./shown.mjs, and the log or forge's broadcast file only by a
+// basename of their shape.
 import {
   readFileSync, writeFileSync, renameSync, lstatSync, realpathSync, openSync, fstatSync, closeSync,
   statSync, rmSync, constants as fsc,
@@ -365,7 +366,8 @@ async function record(step, s, { pin: pin0, tracker: tracker0, log, logDir, broa
   // the transactions: forge's file gives leads, the chain confirms them
   if (!broadcast || !Array.isArray(broadcast.transactions)) refuse('no transaction list in forge\'s broadcast file');
   if (broadcast.chain !== undefined && Number(broadcast.chain) !== chain) refuse(`forge's broadcast file is for chain ${broadcast.chain}, not ${chain}`);
-  const leads = [...new Set(broadcast.transactions.map((t) => t?.hash))];
+  // a hash is lower-cased before duplicates are removed: the same transaction cited in two letter cases is one lead
+  const leads = [...new Set(broadcast.transactions.map((t) => (typeof t?.hash === 'string' ? lc(t.hash) : t?.hash)))];
   const txs = [];
   for (const h of leads) {
     if (typeof h !== 'string' || !HASH.test(h)) refuse(`forge's broadcast file holds a transaction hash that is not one: ${String(h).slice(0, 20)}`);
@@ -411,39 +413,6 @@ export async function apply(input) {
     refuse(`${typeof step === 'string' ? `unknown step ${shown(step)}` : 'a step that is not a string (withheld)'}; steps: pin, seal-source, ${Object.keys(STEPS).join(', ')}`);
   }
   return record(step, STEPS[step], input);
-}
-
-// --------------------------------------------------------------------------------------- the PoseDurcie steps
-
-const STACK = { IDS: 'AtelierIds', CREDS: 'AtelierCreds', SEAL: 'TestSeal', EXTRACTOR: 'ERC20TransferExtractor', MANAGER: 'AtelierPolicyManager',
-  REQUIRED: 'AtelierRequiredChecksPolicy', BINDING: 'AtelierEnvelopeBindingPolicy', VALIDATOR: 'TestAttestationValidatorPolicy' };
-const LEGACY = {
-  source: { side: 'source', names: { ...STACK, WRAP_SRC: 'wEURX_PolicyWrapper', SRC_ADAPTER_FX: 'SRC_ADAPTER_FX', RETURN_RECEIVER: 'RETURN_RECEIVER' } },
-  dest: { side: 'destination', names: { ...STACK, WRAP_DST: 'wSGDX_delivery_PolicyWrapper', WRAP_EUR: 'wEURX_reception_PolicyWrapper', RECV_ADAPTER_EUR: 'RECV_ADAPTER_EUR' } },
-  composeur: { side: 'destination', names: { COMPOSER_ARBITRUM_FX: 'COMPOSER_ARBITRUM_FX' } },
-  miroir: { side: 'source', names: { BENEFICIARY_GATE: 'BeneficiaryMirrorGate' } },
-  adaptateur: { side: 'source', names: { SRC_ADAPTER_FX: 'SRC_ADAPTER_FX', RETURN_RECEIVER: 'RETURN_RECEIVER' } },
-};
-
-/** The PoseDurcie steps, as before: returns the exit code. */
-function legacy(step, log, execute) {
-  const m = LEGACY[step];
-  const pose = {};
-  let text;
-  try { text = readFileSync(log, 'utf8'); } catch (e) { refuse(`the log ${shownPath(log)} cannot be read (${e.code ?? 'unreadable'})`); }
-  for (const l of text.split('\n')) { const x = l.match(/POSE ([A-Z_]+)=(0x[0-9a-fA-F]{40})/); if (x) pose[x[1]] = x[2]; }
-  const tr = JSON.parse(readFileSync(TRACKER, 'utf8'));
-  const c = tr[m.side].contracts;
-  const gen = { date: new Date().toISOString(), etape: step, remplace: {} };
-  for (const [k, name] of Object.entries(m.names)) {
-    if (!pose[k]) { console.error(`update-tracker-set: POSE ${k} absent from the log ${shownPath(log)}`); return 1; }
-    if (c[name] && c[name].toLowerCase() !== pose[k].toLowerCase()) gen.remplace[name] = c[name];
-    console.log(`${m.side}.${name}: ${c[name] || '(new)'} -> ${pose[k]}`);
-    c[name] = pose[k];
-  }
-  if (Object.keys(gen.remplace).length) (tr.generations ||= []).push(gen);
-  if (execute) { writeFileSync(TRACKER, JSON.stringify(tr, null, 2) + '\n'); console.log('tracker written'); } else console.log('--execute absent: tracker not written');
-  return 0;
 }
 
 // ------------------------------------------------------------------------------------------- the command line
@@ -501,19 +470,17 @@ function options(argv) {
 }
 
 const USAGE = `usage: pin | seal-source | <step> <log> [--broadcast <file>] [--execute]; steps: ${Object.keys(STEPS).join(', ')}`;
+// The one text for a step outside STEPS, whatever it is and whatever follows it: the step is never echoed.
+const OUTSIDE_STEPS = `a step outside pin, seal-source and the redeploy steps (withheld): the PoseDurcie steps are no longer recorded, and the redeploy steps record through chain reads; ${USAGE}`;
 
 async function main(argv) {
   const o = options(argv);
   const [step, log, ...extra] = o.rest;
   if (!step) refuse(USAGE);
+  if (step !== 'pin' && step !== 'seal-source' && !Object.hasOwn(STEPS, step)) refuse(OUTSIDE_STEPS);
   // a stray argument is named by its position, never echoed: a key typed by mistake must not reach stderr
   const stray = (n) => refuse(`unexpected argument at position ${o.at[n]} (its value withheld)`);
   if (extra.length) stray(2);
-  if (Object.hasOwn(LEGACY, step)) {
-    if (o.broadcast !== null) refuse('--broadcast applies to a redeploy step only');
-    if (!log) refuse(`step ${step} needs its log`);
-    return legacy(step, log, o.execute);
-  }
   if (step === 'pin' || step === 'seal-source') {
     if (log !== undefined) stray(1);
     if (o.broadcast !== null) refuse('--broadcast applies to a redeploy step only');
@@ -529,7 +496,6 @@ async function main(argv) {
     console.log(`${rel(PIN)} written`);
     return 0;
   }
-  if (!Object.hasOwn(STEPS, step)) refuse(`unknown step ${shown(step)}; ${USAGE}`);
   const s = STEPS[step];
   const logDir = process.env.PC_STEP_LOG_DIR;
   if (!logDir) refuse('PC_STEP_LOG_DIR is unset: the log directory has no default');

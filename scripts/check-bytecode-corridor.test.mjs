@@ -435,3 +435,229 @@ test('an empty argument is named as "" (R2b-2h, ruling 4): exit 2, "unknown argu
     assert.doesNotMatch(r.err, /withheld/i, `${JSON.stringify(args)}: nothing is withheld from an empty argument (stderr: ${r.err})`);
   }
 });
+
+// ------------------------------------------- R2b-2k, ruling 6: never print a --reference or --out value (N1)
+// N1 of the R2b-2h security review, measured on 83abb7d: a --reference value reached stderr through readFileSync's error
+// and its stack (absent: "ENOENT ... open '<the full path>'") and through "no entry in <the full path>"; a --out value
+// through execFileSync's "Command failed: forge build --silent --out <the full path>" and through "artifact <ref> not found
+// in <the full path>"; "--reference --no-build" took --no-build as the file. Lead's ruling 6: a reference file absent,
+// unreadable or not JSON is refused naming the file through shownPath() and a code or "not JSON"; "no entry in" names it
+// the same way; a build failure names forge's exit status, never the command line; a missing artifact names the artifact
+// reference, never the --out folder; an option given last or followed by another "--" argument is refused as needing a
+// value. Each option is driven with a 64-hex marker and a base64url marker as its value, both drawn at run time, and
+// neither may reach stdout or stderr, nor the folder the value resolves under. The script runs from a copy in its own
+// tree (ownTree() above), from a working folder of its own, with a stand-in forge first on PATH and both RPC variables at
+// a closed local port, so that no run reaches a network whatever the script does.
+const loadingShownPath = import('../examples/corridor-fx/shown.mjs').then((m) => m.shownPath);
+const hexMarker = () => randomBytes(32).toString('hex');
+/** A base64url key of 32 bytes that does not start with "-" (it would read as an option) and holds no run of 16 hex digits. */
+const base64urlMarker = () => noHexRun(() => { for (;;) { const v = randomBytes(32).toString('base64url'); if (!v.startsWith('-')) return v; } });
+const MARKERS = [['64 hex digits', hexMarker], ['a base64url key', base64urlMarker]];
+const DEAD_RPC = 'http://127.0.0.1:9/';
+const NEEDS_VALUE = /\b(?:needs?|requires?|needing|wants?) (?:a |its )?value\b|\bwithout (?:a |its )?value\b|\bmissing (?:a |its )?value\b|\bno value\b/i;
+const STACK_LINE = /^\s+at\s/m;
+
+/** ownTree() with a working folder holding two references of one entry (A.sol:A; ref-runs.json built with optimizer runs
+ *  200), and a stand-in forge that records each run and exits with the status written in forge-exit (forge-exit-runs for
+ *  a build with its own --cache-path), 0 without. */
+function valueTree() {
+  const t = ownTree();
+  const work = join(t.d, 'work');
+  mkdirSync(work);
+  const bin = join(t.d, 'bin');
+  writeFileSync(join(bin, 'forge'), [
+    '#!/bin/sh',
+    `echo "$*" >> "${t.log}"`,
+    `case "$*" in *--cache-path*) f="${join(t.d, 'forge-exit-runs')}";; *) f="${join(t.d, 'forge-exit')}";; esac`,
+    'if [ -f "$f" ]; then exit "$(cat "$f")"; fi',
+    'exit 0',
+    '',
+  ].join('\n'));
+  chmodSync(join(bin, 'forge'), 0o755);
+  const entry = { kind: 'reused', chain: 11155111, name: 'a', address: ADDR(1), artifact: 'A.sol:A' };
+  writeFileSync(join(work, 'ref.json'), JSON.stringify({ entries: [entry] }));
+  writeFileSync(join(work, 'ref-runs.json'), JSON.stringify({ entries: [{ ...entry, optimizer_runs: 200 }] }));
+  return {
+    ...t, work,
+    forgeExit: (status, runs = false) => writeFileSync(join(t.d, runs ? 'forge-exit-runs' : 'forge-exit'), `${status}\n`),
+    run: (args) => {
+      rmSync(t.log, { force: true });
+      return spawnSync(process.execPath, [join(t.d, 'scripts', 'check-bytecode-corridor.mjs'), ...args], {
+        cwd: work, encoding: 'utf8', timeout: 60000,
+        env: {
+          PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`, HOME: t.home, PC_RPC_11155111: DEAD_RPC, PC_RPC_421614: DEAD_RPC,
+          ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}),
+        },
+      });
+    },
+  };
+}
+const veiledAll = (text, markers, t) => markers.reduce((s, x) => veiled(s, x), String(text ?? '')).split(t.d).join('<the tree>');
+/** No part of any marker on stdout or stderr, and not the tree's folder: a value is never printed, nor the path it
+ *  resolves to. */
+function assertNoValue(r, markers, t, what) {
+  const out = `${r.stdout}${r.stderr}`;
+  for (const m of markers) {
+    const parts = partsOf(out, m);
+    assert.equal(parts.length, 0, `${what}: stdout or stderr shows ${parts.length} part(s) of a value: ${veiledAll(out, markers, t)}`);
+  }
+  assert.ok(!out.includes(t.d), `${what}: stdout or stderr shows a path under the tree, a resolved value: ${veiledAll(out, markers, t)}`);
+}
+
+test('a --reference file that is absent, a folder or unreadable is refused naming it through shownPath() and its code (ENOENT, EISDIR, EACCES), never its value nor its folder: a 64-hex and a base64url marker as the file or as its folder, with --no-build before or after it, or with a build and a marker as --out (R2b-2k, ruling 6)', async () => {
+  const shownPath = await loadingShownPath;
+  const t = valueTree();
+  try {
+    for (const [what, draw] of MARKERS) {
+      const m = draw();
+      const folder = draw();
+      mkdirSync(join(t.work, folder));
+      const unreadable = draw();
+      writeFileSync(join(t.work, unreadable), JSON.stringify({ entries: [] }));
+      chmodSync(join(t.work, unreadable), 0o000);
+      const cases = [
+        ['absent', m, /ENOENT/, [m]],
+        ['absent, under a folder named by the marker', join(m, 'corridor-reference.json'), /ENOENT/, [m]],
+        ['a folder', folder, /EISDIR/, [folder]],
+        ...(process.getuid?.() === 0 ? [] : [['unreadable (mode 000)', unreadable, /EACCES/, [unreadable]]]),
+      ];
+      for (const [kind, value, code, markers] of cases) {
+        const out = draw();
+        for (const [where, args, all] of [
+          ['', ['--reference', value, '--no-build'], markers],
+          [', after --no-build', ['--no-build', '--reference', value], markers],
+          [', with a build and a marker as --out', ['--reference', value, '--out', out], [...markers, out]],
+        ]) {
+          const label = `--reference ${what}, ${kind}${where}`;
+          const r = t.run(args);
+          assert.equal(r.status, 2, `${label}: exit 2 (stderr: ${veiledAll(r.stderr, all, t)})`);
+          assert.ok(r.stderr.includes(shownPath(value)), `${label}: the refusal names the file through shownPath(), as ${veiledAll(shownPath(value), all, t)} (stderr: ${veiledAll(r.stderr, all, t)})`);
+          assert.match(r.stderr, code, `${label}: the refusal gives the code ${code} (stderr: ${veiledAll(r.stderr, all, t)})`);
+          assertNoValue(r, all, t, label);
+          assert.doesNotMatch(r.stderr, STACK_LINE, `${label}: a refusal, not a stack trace (stderr: ${veiledAll(r.stderr, all, t)})`);
+          assert.ok(!t.forgeRan(), `${label}: refused before anything is built`);
+        }
+      }
+      chmodSync(join(t.work, unreadable), 0o600);
+    }
+  } finally { t.cleanup(); }
+});
+
+test('a --reference file that is not JSON is refused naming it through shownPath() and "not JSON"; one with no entry is refused as "no entry in", named the same way; a file name of the shape shownPath() names is named by its basename, never its folder (R2b-2k, ruling 6)', async () => {
+  const shownPath = await loadingShownPath;
+  const t = valueTree();
+  try {
+    const kinds = [
+      ['not JSON (cut short)', '{"entries": [', /not JSON/, 'ref-truncated.json'],
+      ['not JSON (a word)', 'entries\n', /not JSON/, 'ref-word.json'],
+      ['an empty entry list', JSON.stringify({ entries: [] }), /no entry in/, 'ref-empty.json'],
+      ['no entry list', JSON.stringify({}), /no entry in/, 'ref-none.json'],
+    ];
+    for (const [what, draw] of MARKERS) {
+      for (const [kind, text, reason, base] of kinds) {
+        const m = draw();
+        writeFileSync(join(t.work, m), text);
+        const sub = draw();
+        mkdirSync(join(t.work, sub));
+        writeFileSync(join(t.work, sub, base), text);
+        for (const [where, value, named, markers] of [
+          ['the file named by the marker', m, shownPath(m), [m]],
+          ['a file under a folder named by the marker', join(sub, base), base, [sub]],
+        ]) {
+          const label = `--reference ${kind}, ${where} (${what})`;
+          const r = t.run(['--reference', value, '--no-build']);
+          assert.equal(r.status, 2, `${label}: exit 2 (stderr: ${veiledAll(r.stderr, markers, t)})`);
+          assert.match(r.stderr, reason, `${label}: the refusal says ${reason} (stderr: ${veiledAll(r.stderr, markers, t)})`);
+          assert.ok(r.stderr.includes(named), `${label}: the refusal names the file as ${veiledAll(named, markers, t)} (stderr: ${veiledAll(r.stderr, markers, t)})`);
+          assertNoValue(r, markers, t, label);
+          assert.doesNotMatch(r.stderr, STACK_LINE, `${label}: a refusal, not a stack trace (stderr: ${veiledAll(r.stderr, markers, t)})`);
+        }
+      }
+    }
+  } finally { t.cleanup(); }
+});
+
+test('an artifact missing from --out is refused naming the artifact reference, never the --out folder: with --no-build, after a build, and for an entry built with its own optimizer runs; the markers as --out or as its folder (R2b-2k, ruling 6)', () => {
+  const t = valueTree();
+  try {
+    for (const [what, draw] of MARKERS) {
+      for (const [where, argsOf] of [
+        ['--no-build', (o) => ['--reference', 'ref.json', '--out', o, '--no-build']],
+        ['after a build', (o) => ['--reference', 'ref.json', '--out', o]],
+        ['--no-build, an entry built with optimizer runs 200', (o) => ['--reference', 'ref-runs.json', '--out', o, '--no-build']],
+        ['after a build, an entry built with optimizer runs 200', (o) => ['--out', o, '--reference', 'ref-runs.json']],
+        ['--out under a folder named by the marker, --no-build', (o) => ['--reference', 'ref.json', '--out', join(o, 'out-lz'), '--no-build']],
+      ]) {
+        const m = draw();
+        const label = `--out ${what}, ${where}`;
+        const r = t.run(argsOf(m));
+        assert.equal(r.status, 2, `${label}: exit 2 (stderr: ${veiledAll(r.stderr, [m], t)})`);
+        assert.ok(r.stderr.includes('A.sol:A'), `${label}: the refusal names the artifact reference A.sol:A (stderr: ${veiledAll(r.stderr, [m], t)})`);
+        assertNoValue(r, [m], t, label);
+        assert.ok(!r.stderr.includes('-runs200'), `${label}: the refusal names no build folder (stderr: ${veiledAll(r.stderr, [m], t)})`);
+      }
+    }
+  } finally { t.cleanup(); }
+});
+
+test('a build that fails names forge\'s exit status, never the command line nor the --out value: the profile\'s build (exit 37) and a build with its own optimizer runs (exit 41); the markers as --out (R2b-2k, ruling 6)', () => {
+  const t = valueTree();
+  try {
+    for (const [what, draw] of MARKERS) {
+      for (const [where, ref, status, runs] of [['the profile\'s build', 'ref.json', 37, false], ['the build with optimizer runs 200', 'ref-runs.json', 41, true]]) {
+        rmSync(join(t.d, 'forge-exit'), { force: true });
+        rmSync(join(t.d, 'forge-exit-runs'), { force: true });
+        t.forgeExit(status, runs);
+        const m = draw();
+        const label = `forge exits ${status} in ${where}, --out ${what}`;
+        const r = t.run(['--reference', ref, '--out', m]);
+        assert.ok(t.forgeRan(), `fixture: ${label}: the stand-in forge ran`);
+        assert.equal(r.status, 2, `${label}: exit 2 (stderr: ${veiledAll(r.stderr, [m], t)})`);
+        assert.match(r.stderr, /forge/i, `${label}: the refusal says forge failed (stderr: ${veiledAll(r.stderr, [m], t)})`);
+        assert.match(r.stderr, new RegExp(`\\b${status}\\b`), `${label}: the refusal names forge's exit status ${status} (stderr: ${veiledAll(r.stderr, [m], t)})`);
+        for (const word of [/Command failed/i, /--silent/, /--cache-path/, /cache-lz-runs/]) {
+          assert.doesNotMatch(r.stderr, word, `${label}: the refusal shows the command line (${word}) (stderr: ${veiledAll(r.stderr, [m], t)})`);
+        }
+        assertNoValue(r, [m], t, label);
+      }
+    }
+  } finally { t.cleanup(); }
+});
+
+test('--reference and --out given last, or followed by another "--" argument, are refused as needing a value, before anything is read or built: the option named, never as an unknown argument, the argument after it never shown (R2b-2k, ruling 6)', () => {
+  const t = valueTree();
+  try {
+    const [hex, key] = [hexMarker(), base64urlMarker()];
+    const cases = [
+      ['--reference', ['--reference']],
+      ['--reference', ['--no-build', '--reference']],
+      ['--reference', ['--reference', '--no-build']],
+      ['--reference', ['--reference', '--out', 'out-lz', '--no-build']],
+      ['--reference', ['--reference', `--${hex}`, '--no-build']],
+      ['--reference', ['--reference', `--${key}`]],
+      ['--out', ['--out']],
+      ['--out', ['--reference', 'ref.json', '--out']],
+      ['--out', ['--out', '--no-build']],
+      ['--out', ['--out', '--reference', 'ref.json', '--no-build']],
+      ['--out', ['--out', `--${key}`, '--no-build']],
+      ['--out', ['--reference', 'ref.json', '--out', `--${hex}`]],
+    ];
+    for (const [option, args] of cases) {
+      const label = JSON.stringify(args.map((a) => veiled(veiled(a, hex), key)));
+      const r = t.run(args);
+      assert.equal(r.status, 2, `${label}: exit 2 (stderr: ${veiledAll(r.stderr, [hex, key], t)})`);
+      assert.ok(r.stderr.includes(option), `${label}: the refusal names ${option} (stderr: ${veiledAll(r.stderr, [hex, key], t)})`);
+      assert.match(r.stderr, NEEDS_VALUE, `${label}: the refusal says ${option} needs a value (stderr: ${veiledAll(r.stderr, [hex, key], t)})`);
+      assert.doesNotMatch(r.stderr, /unknown argument/, `${label}: refused as needing a value, not as an unknown argument (stderr: ${veiledAll(r.stderr, [hex, key], t)})`);
+      assertNoValue(r, [hex, key], t, label);
+      assert.ok(!t.forgeRan(), `${label}: refused before anything is built`);
+    }
+  } finally { t.cleanup(); }
+});
+
+test('control: the options with their values still run: --reference <file> --out <folder> --no-build reads the reference and the artifacts and compares on chain (R2b-2k, ruling 6)', async () => {
+  const r = await scenario([{ kind: 'reused', chain: 11155111, name: 'a', address: ADDR(1), artifact: 'A.sol:A' }],
+    { [ADDR(1)]: onchainA('cd'.repeat(20)) }, {});
+  assert.equal(r.status, 0, r.out + r.err);
+  assert.match(r.out, /OK .*a .*0x0+1/);
+});

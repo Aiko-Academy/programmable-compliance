@@ -14,6 +14,10 @@
 //      letters only, 40 characters at most, no run of 16 hex digits; R2b-2h, S3: a short padded base64url is withheld
 //      whole); v is shown only when empty or an address. k name-shaped and v shown: the pair whole; k name-shaped and v
 //      not: "k"=<value withheld>; k empty and v an address: the pair whole; anything else is withheld whole;
+//      R2b-2k, ruling 1 (F1 of the R2b-2h reviews): a k that is name-shaped only through the mixed shape (not kebab, not
+//      an environment name, not one of the caller's own names) is named only before an address: with an empty value or
+//      a value that is not an address the argument is withheld whole, one constant text, so that a short padded
+//      base64url secret whose part before "=" is letters with single "-" or "_" separators is never shown;
 //   R3 a withheld argument holding a character outside ASCII says so ("holds a character outside ASCII letters, digits
 //      and punctuation: an en or em dash from a copied text?"); any other withheld argument says which shape it misses
 //      ("a bare argument that is not name-shaped", "an argument whose part before "=" is not name-shaped");
@@ -266,32 +270,37 @@ test('shown(): R1\'s kebab after R2b-2h: a word or flag holding one digit, a dou
   }
 });
 
+// R2b-2k, ruling 5: the legacy PoseDurcie step ids left this list, the script no longer taking them.
 test('control: every step and flag these scripts take is kebab without a digit and stays named (update-tracker-set, corridor-env, check-bytecode-corridor, fetch-corridor-deps)', async () => {
   const shown = await rule();
   // typed from the scripts' usage lines, not read from them
   const words = ['pin', 'seal-source', 'dest-wrap-sgd', 'dest-wrap-eur', 'dest-adapter', 'src-wrap', 'src-adapter', 'src-receiver',
-    'src-mirror-gate', 'dest-composer', 'dest-vlei-deploy', 'src-vlei-deploy', 'source', 'dest', 'composeur', 'miroir', 'adaptateur',
+    'src-mirror-gate', 'dest-composer', 'dest-vlei-deploy', 'src-vlei-deploy',
     '--execute', '--broadcast', '--redeploy', '--extra', '--check', '--pins', '--root', '--reference', '--out', '--no-build'];
   for (const word of words) named(shown, word, `the step or flag ${word}`);
 });
 
 // --------------------------------------------------------------------------------------------------------- pairs k=v
 
-test('shown(): a pair whose part before "=" is name-shaped (R1\'s shapes or the mixed shape) and whose value is empty or an address is named whole, as is "=" followed by an address', async () => {
+// R2b-2k, ruling 1: `${KEY_NAME}=`, 'Deployer_Key=' and `${mixed40}=` left this list (a key of the mixed shape only, with
+// an empty value, is withheld whole; the test of ruling 1 below); `src-unknown=` and `${kebab40}=` joined it.
+test('shown(): a pair whose part before "=" is name-shaped and whose value is an address is named whole (R1\'s shapes or the mixed shape), as is a pair of R1\'s shapes with an empty value and "=" followed by an address', async () => {
   const shown = await rule();
   const a = address();
   const [env40, mixed40, kebab40] = [envName(40), mixedName(40), kebab(40)];
   assert.equal(mixed40.length, 40, 'fixture: a mixed name of 40 characters');
   const pairs = [
     `RETURN_RECEIVER=${a}`, `RETURN_RECEIVER=0x${a.slice(2).toUpperCase()}`, 'RETURN_RECEIVER=', `${env40}=${a}`, `${env40}=`,
-    `EXTRA_2=${a}`, '--flag=', `--signer=${a}`, `-x=${a}`, `src-unknown=${a}`, `${kebab40}=${a}`,
-    `return_receiver=${a}`, `Return_Receiver=${a}`, `RETURN-RECEIVER=${a}`, `${KEY_NAME}=`, 'Deployer_Key=', `DEPLOYER-KEY=${a}`,
-    `${mixed40}=${a}`, `${mixed40}=`, `=${a}`,
+    `EXTRA_2=${a}`, '--flag=', `--signer=${a}`, `-x=${a}`, `src-unknown=${a}`, 'src-unknown=', `${kebab40}=${a}`, `${kebab40}=`,
+    `return_receiver=${a}`, `Return_Receiver=${a}`, `RETURN-RECEIVER=${a}`, `${KEY_NAME}=${a}`, `Deployer_Key=${a}`, `DEPLOYER-KEY=${a}`,
+    `${mixed40}=${a}`, `=${a}`,
   ];
   for (const pair of pairs) named(shown, pair, `the pair ${pair.length} characters long`);
 });
 
-test('shown(): a pair whose part before "=" is name-shaped and whose value is neither empty nor an address names that part as "k"=<value withheld>', async () => {
+// R2b-2k, ruling 1: KEY_NAME, 'Deployer_Key' and 'DEPLOYER-KEY' left this list (keys of the mixed shape only: such a
+// pair is withheld whole, the test of ruling 1 below); a kebab key and an environment key took their place.
+test('shown(): a pair whose part before "=" has one of R1\'s shapes and whose value is neither empty nor an address names that part as "k"=<value withheld>', async () => {
   const shown = await rule();
   const a = address();
   const cases = [
@@ -302,9 +311,9 @@ test('shown(): a pair whose part before "=" is name-shaped and whose value is ne
     ['SEED_PHRASE', mnemonic()],
     ['RPC_URL', keyedUrl()],
     ['--rpc-url', keyedUrl()],
-    [KEY_NAME, `0x${hex64()}`],
-    ['Deployer_Key', `0x${hex64().toUpperCase()}`],
-    ['DEPLOYER-KEY', hex64()],
+    ['deployer-key', `0x${hex64()}`],
+    ['DEPLOYER_KEY', `0x${hex64().toUpperCase()}`],
+    ['--deployer-key', hex64()],
     ['EXTRA_ONE', `${a} ${mnemonic()}`],
     ['EXTRA_ONE', `${a}${hex64()}`],
     ['EXTRA_ONE', `${a}\nexport PATH=/nowhere${hex64()}`],
@@ -377,16 +386,177 @@ test('shown(): a short padded base64url secret whose part before "=" has the mix
   }
 });
 
-test('shown(): a part before "=" of the mixed shape holding a digit in a segment is withheld whole (Deployer_Key2, Rpc-Url2, deployer_key2, Key_v2); letters-only segments and environment names with digits stay named', async () => {
+// R2b-2k, ruling 1: 'Deployer_Key=' and `${mixed40}=` left the named list (the test of ruling 1 below).
+test('shown(): a part before "=" of the mixed shape holding a digit in a segment is withheld whole (Deployer_Key2, Rpc-Url2, deployer_key2, Key_v2); letters-only segments before an address and environment names with digits stay named', async () => {
   const shown = await rule();
   const a = address();
   for (const k of ['Deployer_Key2', 'Rpc-Url2', 'deployer_key2', 'Key_v2', 'Seed_Phrase_12']) {
     for (const v of [a, '', `0x${hex64()}`]) assertWithheld(shown(`${k}=${v}`), `${k}=${v}`, `${k}=<${v === '' ? 'nothing' : `${v.length} characters`}>`, PAIR_REASON);
   }
   const mixed40 = mixedName(40);
-  for (const pair of [`Deployer_Key=${a}`, 'Deployer_Key=', `Return_Receiver=${a}`, `RETURN-RECEIVER=${a}`, `return_receiver=${a}`, `${mixed40}=`, `${mixed40}=${a}`,
+  for (const pair of [`Deployer_Key=${a}`, `Return_Receiver=${a}`, `RETURN-RECEIVER=${a}`, `return_receiver=${a}`, `${mixed40}=${a}`,
     `EXTRA_2=${a}`, 'A_1=', `LZ_ENDPOINT_V2=${a}`]) {
     named(shown, pair, `the pair ${pair.length} characters long`);
+  }
+});
+
+// ---------------------------------------------------------- R2b-2k, ruling 1: a key of the mixed shape only (F1)
+// Reviews of R2b-2h (6ce3b323, F1 in both): a padded base64url secret whose body is letters with single "-" or "_"
+// separators has the letters-only mixed shape, about 1 in 70 to 1 in 100 of 16-byte ones and 1 in 170 of 20-byte ones.
+// Measured on 83abb7d: with "==" its body was named, "<body>"=<value withheld>; with "=" it was printed whole, read as a
+// pair with an empty value. Lead's ruling 1: a part before "=" that is name-shaped only through the mixed shape (not
+// kebab, not an environment name, not one of the caller's own names) is named only before an address; with an empty
+// value or a value that is not an address the argument is withheld whole, one constant text. Kebab, environment and own
+// keys keep their rule.
+const LETTERS_MIXED = /^[A-Za-z]+(?:[_-][A-Za-z]+)+$/;
+const KEBAB_SHAPE = /^-{0,2}[a-z]+(?:-[a-z]+)*$/;
+const ENV_SHAPE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/;
+/** A padded base64url secret of `bytes` bytes whose part before "=" is letters with single "-" or "_" separators, of the
+ *  mixed shape only (neither kebab nor an environment name), without a run of 16 hex digits. */
+const lettersBase64url = (bytes) => {
+  for (;;) {
+    const body = randomBytes(bytes).toString('base64url');
+    if (body.length <= 40 && LETTERS_MIXED.test(body) && !KEBAB_SHAPE.test(body) && !ENV_SHAPE.test(body) && !/[0-9a-fA-F]{16}/.test(body)) {
+      return body + '='.repeat((3 - (bytes % 3)) % 3);
+    }
+  }
+};
+
+test('shown(): a short padded base64url secret whose part before "=" is letters with single "-" or "_" separators (16 and 22 bytes ending in "==", 20 and 29 bytes ending in "=") is withheld whole, one constant text, its part before "=" never shown (R2b-2k, ruling 1)', async () => {
+  const shown = await rule();
+  const outs = new Set();
+  for (const bytes of [16, 22, 20, 29]) {
+    const secret = lettersBase64url(bytes);
+    const before = secret.slice(0, secret.indexOf('='));
+    assert.match(secret, bytes % 3 === 1 ? /[^=]==$/ : /[^=]=$/, `fixture: ${bytes} bytes end in ${bytes % 3 === 1 ? '"=="' : '"="'}`);
+    const out = shown(secret);
+    assertWithheld(out, before, `${bytes} bytes of base64url, letters and separators before "="`);
+    assert.ok(!out.includes('<value withheld>'), `${bytes} bytes of base64url: withheld whole, not as "k"=<value withheld> (got ${veil(out, before)})`);
+    assert.notEqual(out, JSON.stringify(secret), `${bytes} bytes of base64url: not the argument as typed`);
+    outs.add(out);
+  }
+  assert.equal(outs.size, 1, `the four secrets give one constant text (got ${outs.size} texts)`);
+});
+
+test('shown(): a pair whose part before "=" is name-shaped only through the mixed shape (Deployer_Key, deployer_key, DEPLOYER-KEY, Return_Receiver, Rpc-Url, 40 letters) is named whole before an address; with an empty value or any value that is not an address it is withheld whole, one constant text, never "k"=<value withheld> (R2b-2k, ruling 1)', async () => {
+  const shown = await rule();
+  const a = address();
+  const keys = [KEY_NAME, 'Deployer_Key', 'DEPLOYER-KEY', 'Return_Receiver', 'return_receiver', 'RETURN-RECEIVER', 'Rpc-Url', 'Seed_Phrase', mixedName(40)];
+  for (const k of keys) {
+    assert.ok(LETTERS_MIXED.test(k) && !KEBAB_SHAPE.test(k) && !ENV_SHAPE.test(k), `fixture: ${k} has the mixed shape only`);
+    named(shown, `${k}=${a}`, `${k}=<an address>`);
+    named(shown, `${k}=0x${a.slice(2).toUpperCase()}`, `${k}=<an address in upper-case hex digits>`);
+  }
+  const values = [
+    ['nothing', () => ''],
+    ['0x and 64 hex digits', () => `0x${hex64()}`],
+    ['64 hex digits', hex64],
+    ['a padded base64', base64Padded],
+    ['a twelve-word mnemonic', () => mnemonic()],
+    ['a keyed URL', keyedUrl],
+    ['one letter', () => 'x'],
+    ['an address one hex digit short', () => a.slice(0, 41)],
+    ['an address and 64 hex digits', () => `${a}${hex64()}`],
+    ['"=" and an address', () => `=${a}`],
+  ];
+  const outs = new Set();
+  for (const k of keys) {
+    for (const [what, draw] of values) {
+      const v = draw();
+      const arg = `${k}=${v}`;
+      const out = shown(arg);
+      assertWithheld(out, arg, `${k}=<${what}>`);
+      if (v.length >= 12) assert.equal(partsShown(out, v).length, 0, `${k}=<${what}>: no part of the value shown (got ${veil(out, v)})`);
+      assert.ok(!out.includes('<value withheld>'), `${k}=<${what}>: withheld whole, not as "k"=<value withheld> (got ${veil(veil(out, v), k)})`);
+      assert.notEqual(out, JSON.stringify(arg), `${k}=<${what}>: not the argument as typed`);
+      outs.add(out);
+    }
+  }
+  assert.equal(outs.size, 1, `every such pair gives one constant text (got ${outs.size} texts)`);
+});
+
+test('control: a part before "=" that is kebab, an environment name or one of the caller\'s own names keeps its rule: named whole with an empty value or an address, "k"=<value withheld> with any other value (R2b-2k, ruling 1)', async () => {
+  const shown = await rule();
+  const a = address();
+  for (const [k, own] of [['--flag', []], ['src-unknown', []], ['--rpc-url', []], [FORGE_FLAG, []], [kebab(40), []], ['RETURN_RECEIVER', []],
+    ['DEPLOYER_KEY', []], [envName(40), []], ['PAYER', ['PAYER']], ['Deployer_Key', ['Deployer_Key']]]) {
+    for (const v of ['', a]) {
+      const out = shown(`${k}=${v}`, own);
+      assert.ok(out.includes(`${k}=${v}`), `${k}=${v === '' ? '' : '<an address>'}${own.length ? ' (own)' : ''}: named whole (got ${JSON.stringify(out)})`);
+    }
+    for (const v of [`0x${hex64()}`, base64Padded(), 'x']) {
+      const out = shown(`${k}=${v}`, own);
+      assert.ok(out.includes(`"${k}"=<value withheld>`), `${k}=<${v.length} characters>${own.length ? ' (own)' : ''}: named as "${k}"=<value withheld> (got ${veil(out, v)})`);
+      if (v.length >= 12) assert.equal(partsShown(out, v).length, 0, `${k}=<${v.length} characters>: no part of the value shown (got ${veil(out, v)})`);
+    }
+  }
+});
+
+// ------------------------------------------------- R2b-2k, ruling 2: the residual the header of shown.mjs states
+// F2 of the R2b-2h security review: a lower-case word of letters only (a passphrase, a base32 token without digits, the
+// first word of a mnemonic) is kebab and named. Lead's ruling 2: the header of shown.mjs states that residual, and this
+// test reads the sentence, so that it cannot be dropped.
+test('shown.mjs\'s header states the residual: a lower-case letters-only word (a passphrase, a base32 token without digits, a mnemonic word) is kebab and named (R2b-2k, ruling 2)', () => {
+  let src;
+  try { src = readFileSync(join(HERE, 'shown.mjs'), 'utf8'); } catch (e) { assert.fail(`examples/corridor-fx/shown.mjs cannot be read (${e.code})`); }
+  const lines = src.split('\n');
+  const header = lines.slice(0, lines.findIndex((l) => !/^\/\//.test(l))).map((l) => l.replace(/^\/\/\s?/, '')).join(' ');
+  assert.ok(header.length > 0, 'shown.mjs opens with a comment header');
+  const sentences = header.split(/\.(?:\s+|$)/);
+  const words = [/lower-case/i, /letters[- ]only|only letters|of letters only/i, /passphrase/i, /base32/i, /digit/i, /mnemonic/i, /\bkebab\b/i, /\bnamed\b/i];
+  const found = sentences.find((s) => words.every((w) => w.test(s)));
+  assert.ok(found, `one sentence of the header states the residual, naming ${words.map(String).join(', ')}\n--- header\n${header}`);
+});
+
+// ------------------------------------------ R2b-2k, ruling 3: the run of 16 hex digits on names of letters only
+// Test gap of the R2b-2h code review: the cases above draw their run with hex16(), which holds a digit but about once in
+// 1.5e-7 draws, so the digit rule withholds them and the hex-run check on letters-only names went untested (a change that
+// removed it from the mixed branch passed every test). These draw the run from a to f only.
+const afRun = () => drawFrom('abcdef', 16);
+
+test('shown(): a run of 16 hex digits drawn from a to f only (no digit), inside a kebab word or an environment name, bare, as a flag or before "=", is withheld, the run never shown (R2b-2k, ruling 3)', async () => {
+  const shown = await rule();
+  const a = address();
+  const cases = [
+    ['the run alone, a kebab word', (r) => [r, r]],
+    ['the run after a word and a hyphen', (r) => [`key-${r}`, r]],
+    ['the run inside a word', (r) => [`x${r}y`, r]],
+    ['an option holding the run', (r) => [`--key-${r}`, r]],
+    ['a flag holding the run', (r) => [`-${r}`, r]],
+    ['an environment name holding the run in upper case', (r) => [`KEY_${r.toUpperCase()}`, r]],
+    ['an environment name ending in the run', (r) => [`${r.toUpperCase()}_KEY`, r]],
+    ['a kebab key holding the run, before an address', (r) => [`key-${r}=${a}`, r]],
+    ['a kebab option holding the run, with an empty value', (r) => [`--key-${r}=`, r]],
+    ['an environment key holding the run, before an address', (r) => [`KEY_${r.toUpperCase()}=${a}`, r]],
+    ['an environment key holding the run, with an empty value', (r) => [`KEY_${r.toUpperCase()}=`, r]],
+  ];
+  for (const [what, make] of cases) {
+    const [arg, run] = make(afRun());
+    assert.ok(!/[0-9]/.test(arg.split('=')[0]), `fixture: ${what}: no digit before "="`);
+    const out = shown(arg);
+    assertWithheld(out, run, what);
+    assert.notEqual(out, JSON.stringify(arg), `${what}: not the argument as typed`);
+  }
+});
+
+test('shown(): a part before "=" of the mixed shape holding a run of 16 hex digits drawn from a to f only, before an address, is withheld whole, the run never shown (R2b-2k, ruling 3)', async () => {
+  const shown = await rule();
+  const a = address();
+  const cases = [
+    ['a mixed key ending in the run', (r) => `Key_${r}`],
+    ['a mixed key starting with the run', (r) => `${r}_Key`],
+    ['a mixed key holding the run in upper case', (r) => `Rpc-${r.toUpperCase()}`],
+    ['a mixed key holding the run in mixed case', (r) => `Seed_${r.slice(0, 8).toUpperCase()}${r.slice(8)}`],
+  ];
+  for (const [what, keyOf] of cases) {
+    const run = afRun();
+    const k = keyOf(run);
+    assert.ok(LETTERS_MIXED.test(k) && !KEBAB_SHAPE.test(k) && !ENV_SHAPE.test(k) && k.length <= 40, `fixture: ${what}: the mixed shape only, 40 characters at most`);
+    for (const v of [a, `0x${a.slice(2).toUpperCase()}`]) {
+      const out = shown(`${k}=${v}`);
+      assertWithheld(out, run, `${what}, before an address`);
+      assert.ok(!out.includes(`${k}=`), `${what}, before an address: not named (got ${veil(out, run)})`);
+    }
   }
 });
 
@@ -399,8 +569,9 @@ test('shown(): an empty argument is named as "" (it can hold nothing; R2b-2h, ru
   assert.doesNotMatch(out, /withheld/i, `shown(""): nothing is withheld from an empty argument (got ${JSON.stringify(out)})`);
 });
 
-// The edges the lead's ruling settled (R1 to R3), where the old rule and the first contract disagreed.
-test('shown(): the ruling\'s edges: RETURN_RECEIVER and EXTRA_TWO typed bare stay named, a lower-case or mixed-case environment name typed bare and a name without an underscore are withheld; deployer_key, Deployer_Key, DEPLOYER-KEY, return_receiver, Return_Receiver and RETURN-RECEIVER are name-shaped before "="; 1RETURN_RECEIVER and "RETURN RECEIVER" are not; "=" and an address is named whole', async () => {
+// The edges the lead's ruling settled (R1 to R3), where the old rule and the first contract disagreed. R2b-2k, ruling 1:
+// the six keys of the mixed shape only, before 64 hex digits, were named as "k"=<value withheld>; they are withheld whole.
+test('shown(): the ruling\'s edges: RETURN_RECEIVER and EXTRA_TWO typed bare stay named, a lower-case or mixed-case environment name typed bare and a name without an underscore are withheld; deployer_key, Deployer_Key, DEPLOYER-KEY, return_receiver, Return_Receiver and RETURN-RECEIVER are name-shaped before "=" and an address, and withheld whole before 64 hex digits; 1RETURN_RECEIVER and "RETURN RECEIVER" are not name-shaped; "=" and an address is named whole', async () => {
   const shown = await rule();
   for (const word of ['RETURN_RECEIVER', 'EXTRA_TWO']) named(shown, word, `the bare word ${word}`);
   for (const word of ['return_receiver', 'Return_Receiver', 'Extra_Two', 'PAYER', 'REDEPLOY']) {
@@ -413,8 +584,8 @@ test('shown(): the ruling\'s edges: RETURN_RECEIVER and EXTRA_TWO typed bare sta
     named(shown, `${k}=${a}`, `${k}=<an address>`);
     const v = `0x${hex64()}`;
     const out = shown(`${k}=${v}`);
-    assertWithheld(out, v, `${k}=<64 hex digits>`);
-    assert.ok(out.includes(`"${k}"=<value withheld>`), `${k}=<64 hex digits>: named as "${k}"=<value withheld> (got ${veil(out, v)})`);
+    assertWithheld(out, `${k}=${v}`, `${k}=<64 hex digits>`);
+    assert.ok(!out.includes('<value withheld>'), `${k}=<64 hex digits>: withheld whole, not as "k"=<value withheld> (got ${veil(out, v)})`);
   }
   for (const k of ['1RETURN_RECEIVER', 'RETURN RECEIVER']) {
     for (const v of [a, `0x${hex64()}`]) assertWithheld(shown(`${k}=${v}`), `${k}=${v}`, `${JSON.stringify(k)}=<value>`, PAIR_REASON);

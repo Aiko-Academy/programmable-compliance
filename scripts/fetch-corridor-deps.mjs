@@ -10,33 +10,56 @@
 //   node scripts/fetch-corridor-deps.mjs --check    read only: exit 1 when a dependency is missing or moved
 //   options: --pins <file> (default scripts/corridor-deps.json), --root <dir> (default the repository root)
 //
+// A refusal never prints the value of --pins or --root: the pins file is named through shownPath() of
+// examples/corridor-fx/shown.mjs, and a --root that is not an existing folder is refused with one text before the pins
+// file is read, so that no folder is created under it. --pins or --root given last, or followed by another "--"
+// argument, is refused as needing a value.
 // Then: FOUNDRY_PROFILE=lz forge build
-import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync, renameSync, readdirSync, lstatSync, mkdtempSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync, renameSync, readdirSync, lstatSync, mkdtempSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { join, dirname, resolve, relative, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { shown } from '../examples/corridor-fx/shown.mjs';
+import { shown, shownPath } from '../examples/corridor-fx/shown.mjs';
 
 const ROOT_DEFAULT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const MARKER = '.pin.json';
 
+const ROOT_TEXT = '--root is not an existing folder (its value withheld): nothing is created under a --root that does not exist';
+
 function parseArgs(argv) {
   const opts = { pins: null, root: ROOT_DEFAULT, check: false };
+  const refused = (text) => { console.error(text); process.exit(2); };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--check') opts.check = true;
-    else if (a === '--pins' && argv[i + 1]) opts.pins = argv[++i];
+    else if ((a === '--pins' || a === '--root') && (argv[i + 1] === undefined || argv[i + 1].startsWith('--'))) {
+      refused(`${a} needs a value: it is given last or followed by another "--" argument, never taken as its value (withheld)`);
+    } else if (a === '--pins' && argv[i + 1]) opts.pins = argv[++i];
     else if (a === '--root' && argv[i + 1]) opts.root = argv[++i];
     else { console.error(`unknown argument: ${shown(a)}`); process.exit(2); } // a key typed by mistake must not reach a log
   }
   opts.root = resolve(opts.root);
+  let root;
+  try { root = statSync(opts.root); } catch { /* absent or unreadable: refused below */ }
+  if (!root?.isDirectory()) refused(ROOT_TEXT);
   opts.pins = resolve(opts.pins ?? join(opts.root, 'scripts', 'corridor-deps.json'));
   return opts;
 }
 
 const fail = (msg) => { const e = new Error(msg); e.refusal = true; throw e; };
+
+/** The pins file's dependencies; the file is named through shownPath() only, never its folder. */
+function readPins(p) {
+  let text;
+  try { text = readFileSync(p, 'utf8'); } catch (e) { fail(`the pins file ${shownPath(p)} cannot be read (${e.code ?? 'no code'})`); }
+  let doc;
+  try { doc = JSON.parse(text); } catch { fail(`the pins file ${shownPath(p)} is not JSON`); }
+  const deps = doc?.dependencies;
+  if (!Array.isArray(deps) || deps.length === 0) fail(`no dependency in the pins file ${shownPath(p)}`);
+  return deps;
+}
 
 // A destination is one folder directly under lib/, named plainly: nothing else in the tree can be written.
 function checkDest(dep) {
@@ -173,8 +196,7 @@ function fetchGit(dep, staging) {
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
-  const deps = JSON.parse(readFileSync(opts.pins, 'utf8')).dependencies;
-  if (!Array.isArray(deps) || deps.length === 0) fail(`no dependency in ${opts.pins}`);
+  const deps = readPins(opts.pins);
   for (const dep of deps) { checkDest(dep); checkPin(dep); }
   let problems = 0;
   for (const dep of deps) {

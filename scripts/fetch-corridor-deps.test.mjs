@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync, execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, realpathSync, readdirSync, lstatSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, realpathSync, readdirSync, lstatSync, chmodSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join, dirname, relative, sep } from 'node:path';
@@ -409,4 +409,196 @@ test('an empty argument is named as "" (R2b-2h, ruling 4): exit 2, "unknown argu
     assert.ok(r.stderr.includes('""'), `${JSON.stringify(args)}: the empty argument is named as "" (stderr: ${r.stderr})`);
     assert.doesNotMatch(r.stderr, /withheld/i, `${JSON.stringify(args)}: nothing is withheld from an empty argument (stderr: ${r.stderr})`);
   }
+});
+
+// ------------------------------------------------ R2b-2k, ruling 7: never print a --pins or --root value (N1)
+// N1 of the R2b-2h security review, measured on 83abb7d: a --pins value reached stderr through readFileSync's error
+// ("ENOENT ... open '<the full path>'") and through "no dependency in <the full path>"; a --root value through the error
+// of the pins file under it; and a --root that did not exist was made a folder (mkdirSync of <root>/lib, recursive) before
+// the fetch failed. "--pins --check" and "--root --check" took --check as the value. Lead's ruling 7: a pins file absent,
+// unreadable or not JSON is refused through shownPath() and a code or "not JSON"; "no dependency in" the same; --root must
+// be an existing folder, refused otherwise with a constant text, and no folder is ever created under a --root that did
+// not exist; an option given last or followed by another "--" argument is refused as needing a value. Each option is
+// driven with a 64-hex marker and a base64url marker as its value, both drawn at run time, and neither may reach stdout or
+// stderr, nor the folder the value resolves under. The runs start in a working folder of the fixture, read only (--check)
+// or with pins whose sources are local files, so that no run reaches a network.
+const loadingShownPath = import('../examples/corridor-fx/shown.mjs').then((m) => m.shownPath);
+const hexMarker = () => randomBytes(32).toString('hex');
+/** A base64url key of 32 bytes that does not start with "-" (it would read as an option) and holds no run of 16 hex digits. */
+const base64urlMarker = () => noHexRun(() => { for (;;) { const v = randomBytes(32).toString('base64url'); if (!v.startsWith('-')) return v; } });
+const MARKERS = [['64 hex digits', hexMarker], ['a base64url key', base64urlMarker]];
+const NEEDS_VALUE = /\b(?:needs?|requires?|needing|wants?) (?:a |its )?value\b|\bwithout (?:a |its )?value\b|\bmissing (?:a |its )?value\b|\bno value\b/i;
+const STACK_LINE = /^\s+at\s/m;
+
+/** The fixture with a working folder; run(args) starts the script there. */
+function valueFixture() {
+  const f = fixture();
+  const work = join(f.d, 'work');
+  mkdirSync(work);
+  const run = (args) => spawnSync(process.execPath, [SCRIPT, ...args], {
+    cwd: work, encoding: 'utf8', timeout: 60000, env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+  });
+  return { ...f, work, run };
+}
+const veiledAll = (text, markers, f) => markers.reduce((s, x) => veiled(s, x), String(text ?? '')).split(f.d).join('<the fixture>');
+/** No part of any marker on stdout or stderr, and not the fixture's folder: a value is never printed, nor the path it
+ *  resolves to. */
+function assertNoValue(r, markers, f, what) {
+  const out = `${r.stdout}${r.stderr}`;
+  for (const m of markers) {
+    const parts = partsOf(out, m);
+    assert.equal(parts.length, 0, `${what}: stdout or stderr shows ${parts.length} part(s) of a value: ${veiledAll(out, markers, f)}`);
+  }
+  assert.ok(!out.includes(f.d), `${what}: stdout or stderr shows a path under the fixture, a resolved value: ${veiledAll(out, markers, f)}`);
+}
+
+test('a --pins file that is absent, a folder or unreadable is refused through shownPath() and its code (ENOENT, EISDIR, EACCES), never its value nor its folder: a 64-hex and a base64url marker as the file or as its folder, with and without --check (R2b-2k, ruling 7)', async () => {
+  const shownPath = await loadingShownPath;
+  const f = valueFixture();
+  try {
+    for (const [what, draw] of MARKERS) {
+      const m = draw();
+      const folder = draw();
+      mkdirSync(join(f.work, folder));
+      const unreadable = draw();
+      writeFileSync(join(f.work, unreadable), JSON.stringify(f.pins));
+      chmodSync(join(f.work, unreadable), 0o000);
+      const cases = [
+        ['absent', m, /ENOENT/, [m]],
+        ['absent, under a folder named by the marker', join(m, 'corridor-deps.json'), /ENOENT/, [m]],
+        ['a folder', folder, /EISDIR/, [folder]],
+        ...(process.getuid?.() === 0 ? [] : [['unreadable (mode 000)', unreadable, /EACCES/, [unreadable]]]),
+      ];
+      for (const [kind, value, code, markers] of cases) {
+        for (const [where, args] of [[', --check', ['--check', '--pins', value, '--root', f.proj]], ['', ['--pins', value, '--root', f.proj]]]) {
+          const label = `--pins ${what}, ${kind}${where}`;
+          const r = f.run(args);
+          assert.notEqual(r.status, 0, `${label}: refused, exit not 0 (stderr: ${veiledAll(r.stderr, markers, f)})`);
+          assert.ok(r.stderr.includes(shownPath(value)), `${label}: the refusal names the file through shownPath(), as ${veiledAll(shownPath(value), markers, f)} (stderr: ${veiledAll(r.stderr, markers, f)})`);
+          assert.match(r.stderr, code, `${label}: the refusal gives the code ${code} (stderr: ${veiledAll(r.stderr, markers, f)})`);
+          assertNoValue(r, markers, f, label);
+          assert.doesNotMatch(r.stderr, STACK_LINE, `${label}: a refusal, not a stack trace (stderr: ${veiledAll(r.stderr, markers, f)})`);
+          assert.ok(!existsSync(join(f.proj, 'lib')), `${label}: nothing fetched`);
+        }
+      }
+      chmodSync(join(f.work, unreadable), 0o600);
+    }
+  } finally { f.cleanup(); }
+});
+
+test('a --pins file that is not JSON is refused through shownPath() and "not JSON"; one with no dependency is refused as "no dependency in", named the same way; a file name of the shape shownPath() names is named by its basename, never its folder (R2b-2k, ruling 7)', async () => {
+  const shownPath = await loadingShownPath;
+  const f = valueFixture();
+  try {
+    const kinds = [
+      ['not JSON (cut short)', '{"dependencies": [', /not JSON/, 'pins-truncated.json'],
+      ['not JSON (a word)', 'dependencies\n', /not JSON/, 'pins-word.json'],
+      ['an empty dependency list', JSON.stringify({ dependencies: [] }), /no dependency in/, 'pins-empty.json'],
+      ['no dependency list', JSON.stringify({}), /no dependency in/, 'pins-none.json'],
+    ];
+    for (const [what, draw] of MARKERS) {
+      for (const [kind, text, reason, base] of kinds) {
+        const m = draw();
+        writeFileSync(join(f.work, m), text);
+        const sub = draw();
+        mkdirSync(join(f.work, sub));
+        writeFileSync(join(f.work, sub, base), text);
+        for (const [where, value, named, markers] of [
+          ['the file named by the marker', m, shownPath(m), [m]],
+          ['a file under a folder named by the marker', join(sub, base), base, [sub]],
+        ]) {
+          const label = `--pins ${kind}, ${where} (${what})`;
+          const r = f.run(['--pins', value, '--root', f.proj, '--check']);
+          assert.notEqual(r.status, 0, `${label}: refused, exit not 0 (stderr: ${veiledAll(r.stderr, markers, f)})`);
+          assert.match(r.stderr, reason, `${label}: the refusal says ${reason} (stderr: ${veiledAll(r.stderr, markers, f)})`);
+          assert.ok(r.stderr.includes(named), `${label}: the refusal names the file as ${veiledAll(named, markers, f)} (stderr: ${veiledAll(r.stderr, markers, f)})`);
+          assertNoValue(r, markers, f, label);
+          assert.doesNotMatch(r.stderr, STACK_LINE, `${label}: a refusal, not a stack trace (stderr: ${veiledAll(r.stderr, markers, f)})`);
+        }
+      }
+    }
+  } finally { f.cleanup(); }
+});
+
+test('a --root that is not an existing folder (absent, absent under a folder named by the marker, a file) is refused with one constant text, never its value, with or without --pins and --check, and no folder is created under it (R2b-2k, ruling 7)', () => {
+  const f = valueFixture();
+  try {
+    // pins whose sources are local files that do not exist: a fetch that ran would read nothing from a network
+    const localPins = join(f.work, 'local-pins.json');
+    writeFileSync(localPins, JSON.stringify({ dependencies: f.pins.dependencies.map((d) => ({ ...d, url: pathToFileURL(join(f.d, 'no-such-source', d.name)).href })) }));
+    const texts = new Set();
+    for (const [what, draw] of MARKERS) {
+      const file = draw();
+      writeFileSync(join(f.work, file), 'a file, not a folder\n');
+      const cases = [
+        ['absent', draw()],
+        ['absent, under a folder named by the marker', null],
+        ['a file', file],
+      ];
+      for (const [kind, given] of cases) {
+        const m = given ?? draw();
+        const root = kind.includes('under') ? join(m, 'proj') : m;
+        for (const [where, args] of [
+          ['with local pins, fetching', ['--pins', localPins, '--root', root]],
+          ['with local pins, --check', ['--check', '--pins', localPins, '--root', root]],
+          ['without --pins, --check', ['--root', root, '--check']],
+          ['the absolute path, with local pins, fetching', ['--root', join(f.work, root), '--pins', localPins]],
+        ]) {
+          const label = `--root ${what}, ${kind}, ${where}`;
+          const before = readdirSync(f.work).sort();
+          const r = f.run(args);
+          assert.notEqual(r.status, 0, `${label}: refused, exit not 0 (stderr: ${veiledAll(r.stderr, [m], f)})`);
+          assert.deepEqual(readdirSync(f.work).sort(), before, `${label}: no folder created in the working folder (now: ${veiledAll(readdirSync(f.work).join(', '), [m], f)})`);
+          if (kind === 'a file') assert.ok(lstatSync(join(f.work, file)).isFile(), `${label}: the file is still a file`);
+          assert.match(r.stderr, /--root/, `${label}: the refusal names --root (stderr: ${veiledAll(r.stderr, [m], f)})`);
+          assertNoValue(r, [m], f, label);
+          assert.doesNotMatch(r.stderr, STACK_LINE, `${label}: a refusal, not a stack trace (stderr: ${veiledAll(r.stderr, [m], f)})`);
+          texts.add(r.stderr);
+        }
+      }
+    }
+    assert.equal(texts.size, 1, `one constant text for every --root that is not an existing folder (got ${texts.size})`);
+  } finally { f.cleanup(); }
+});
+
+test('--pins and --root given last, or followed by another "--" argument, are refused as needing a value: the option named, never as an unknown argument, the argument after it never shown, nothing read or created (R2b-2k, ruling 7)', () => {
+  const f = valueFixture();
+  try {
+    const [hex, key] = [hexMarker(), base64urlMarker()];
+    const cases = [
+      ['--pins', ['--check', '--pins']],
+      ['--pins', ['--pins', '--check']],
+      ['--pins', ['--pins', '--root', f.proj, '--check']],
+      ['--pins', ['--pins', `--${hex}`, '--check']],
+      ['--pins', ['--check', '--pins', `--${key}`]],
+      ['--root', ['--check', '--root']],
+      ['--root', ['--root', '--check']],
+      ['--root', ['--root', '--pins', f.pinsFile, '--check']],
+      ['--root', ['--root', `--${key}`, '--check']],
+      ['--root', ['--pins', f.pinsFile, '--check', '--root', `--${hex}`]],
+    ];
+    for (const [option, args] of cases) {
+      const label = JSON.stringify(args.map((a) => veiled(veiled(a, hex), key).split(f.d).join('<the fixture>')));
+      const before = readdirSync(f.work).sort();
+      const r = f.run(args);
+      assert.notEqual(r.status, 0, `${label}: refused, exit not 0 (stderr: ${veiledAll(r.stderr, [hex, key], f)})`);
+      assert.ok(r.stderr.includes(option), `${label}: the refusal names ${option} (stderr: ${veiledAll(r.stderr, [hex, key], f)})`);
+      assert.match(r.stderr, NEEDS_VALUE, `${label}: the refusal says ${option} needs a value (stderr: ${veiledAll(r.stderr, [hex, key], f)})`);
+      assert.doesNotMatch(r.stderr, /unknown argument/, `${label}: refused as needing a value, not as an unknown argument (stderr: ${veiledAll(r.stderr, [hex, key], f)})`);
+      assertNoValue(r, [hex, key], f, label);
+      assert.deepEqual(readdirSync(f.work).sort(), before, `${label}: nothing created in the working folder`);
+      assert.ok(!existsSync(join(f.proj, 'lib')), `${label}: nothing fetched`);
+    }
+  } finally { f.cleanup(); }
+});
+
+test('control: --pins <file> and --root <an existing folder> still run from another working folder: the fetch, then --check (R2b-2k, ruling 7)', () => {
+  const f = valueFixture();
+  try {
+    const r = f.run(['--pins', f.pinsFile, '--root', f.proj]);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.ok(existsSync(join(f.proj, 'lib', 'thing', 'contracts', 'Thing.sol')), 'the tarball is unpacked under --root');
+    const check = f.run(['--check', '--pins', f.pinsFile, '--root', f.proj]);
+    assert.equal(check.status, 0, check.stdout + check.stderr);
+  } finally { f.cleanup(); }
 });
