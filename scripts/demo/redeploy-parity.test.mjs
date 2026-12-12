@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0
 // Witness of scripts/demo/redeploy-parity.mjs (unit R2b-2 of the plan, "parity reader and discovery", read only) for
 // the neutral-tag corridor generation. The two chains are stub JSON-RPC servers made by the test (no network, no local
 // chain). They answer the getters of the corridor sources (test-layerzero/, abi/), the LayerZero endpoint and message
@@ -82,6 +83,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -1547,9 +1549,10 @@ test('rate limit: at most eight requests are in flight at one endpoint', async (
 const PIN_REFUSALS = [
   ['a successor equal to its own predecessor', (p) => { p.successor[ARB].WRAP_SGD = OLD.W_SGD; }, [/WRAP_SGD/]],
   ['a successor equal to a reused contract, in another case', (p) => { p.successor[ARB].WRAP_SGD = lc(R.MGR_D); }, [/WRAP_SGD/]],
-  ['a successor equal to a predecessor of the other chain', (p) => { p.successor[SEP].WRAP_SRC = OLD.W_SGD; }, [/WRAP_SRC/]],
   ['two successors at one address on one chain', (p) => { p.successor[ARB].WRAP_EUR = p.successor[ARB].WRAP_SGD; }, [/WRAP_EUR/, /WRAP_SGD/]],
-  ['two successors at one address on two chains', (p) => { p.successor[SEP].WRAP_SRC = p.successor[ARB].WRAP_SGD.toUpperCase().replace('0X', '0x'); }, [/WRAP_SRC/, /WRAP_SGD/]],
+  // R2b-2f, the lead's ruling of 2026-12-12 (an address is per chain): the two cross-chain cases that stood here
+  // (a successor equal to a predecessor of the other chain; two successors at one address on two chains) are no longer
+  // refusals of the pin; see "one address on the two chains" below.
 ];
 for (const [what, edit, needles] of PIN_REFUSALS) {
   test(`the pin file is refused (exit 2), the entries named: ${what}`, async () => {
@@ -2185,6 +2188,167 @@ for (const [what, edit] of NOT_ARBITRUM) {
     const r = await play(world, []);
     assertDifference(r, RECV_ULN_D);
     assertNoException(r);
+  });
+}
+
+// ── R2b-2f: the findings carried from the review of R2b-2e ──────────────────────────────────────────────────────
+// Readings (unit R2b-2f), open to contest:
+// - A getUlnConfig that reverts grants no exception (the lead's ruling on R2b-2e). ReceiveUln302 reverts when the merged
+//   config holds no DVN at all; here the old destination adapter's effective receive config reverts while its raw
+//   configs and the tracker's field are those of the granted case: the receive side stays a named difference (exit 1)
+//   and no line names the exception. The stub reverts that config however it is asked (getUlnConfig on the receive
+//   library, or the endpoint's getConfig), for the old adapter on the Sepolia pathway only.
+// - A refusal of the command line never repeats the value it refuses: an argument typed by mistake may be a key the
+//   shell expanded. A malformed --after value and an unexpected argument, each holding a 64-hex marker, are refused
+//   (exit 2) with neither the marker nor any run of 16 of its digits on stdout or stderr. The --after refusal names
+//   --after; the refusal of an unexpected argument names its position, counted from 1 among the arguments after the
+//   script's path ("argument 2", "position 2", "2nd argument" or "second argument"), never its value.
+
+test('batch 19, effective config: a getUlnConfig that reverts on the old adapter grants no exception: a named difference (exit 1), no exception line; the same world without the revert is excepted', async () => {
+  // the accepted control: the batch-19 world as R2-c reads it in phase 9 grants the exception
+  const control = await play(batch19World(), []);
+  assertZero(control);
+  assertOneException(control);
+  const world = batch19World();
+  const rl = st(world, ARB, WIRE[ARB].recv);
+  let reverts = 0;
+  rl.effHook = (o, eid) => {
+    if (o === lc(OLD.A_D) && eid === EID[SEP]) { reverts++; throw reverted(); }
+    return undefined;
+  };
+  // witness of the stub: the old adapter's effective config reverts, the new adapter's still answers
+  const at = { block: HEAD[ARB] - 8 };
+  assert.throws(() => KIND.recvlib.getUlnConfig(rl, [OLD.A_D, EID[SEP]], at), /execution reverted/, 'fixture: getUlnConfig(old adapter) reverts');
+  assert.doesNotThrow(() => KIND.recvlib.getUlnConfig(rl, [NEW.A_D, EID[SEP]], at), 'fixture: getUlnConfig(new adapter) answers');
+  reverts = 0;
+  const r = await play(world, []);
+  assert.ok(reverts > 0, `fixture: the run read the old adapter's effective receive config and met the revert\n${show(r)}`);
+  assertDifference(r, RECV_ULN_D);
+  assertNoException(r);
+});
+
+const marker64 = () => randomBytes(32).toString('hex');
+/** Neither the marker nor any run of 16 of its hex digits is printed, in either case of letters. */
+function assertNotEchoed(r, marker, label) {
+  const all = lc(`${r.out}\n${r.err}`);
+  assert.ok(!all.includes(lc(marker)), `${label}: the refused value is printed\n${show(r)}`);
+  for (let i = 0; i + 16 <= marker.length; i++) {
+    assert.ok(!all.includes(lc(marker.slice(i, i + 16))), `${label}: 16 hex digits of the refused value are printed\n${show(r)}`);
+  }
+}
+const ORDINAL = { 1: ['1st', 'first'], 2: ['2nd', 'second'], 3: ['3rd', 'third'] };
+/** The text names the position n: "argument n", "argument #n", "position n", or "nth argument". */
+const namesPosition = (text, n) => new RegExp(
+  `\\b(?:argument|position)\\s*(?:#|no\\.\\s*|number\\s*)?${n}(?![\\w])|\\b(?:${ORDINAL[n].join('|')})\\s+argument\\b`, 'i').test(text);
+
+test('fixture: the position pattern names a position and not a value', () => {
+  for (const s of ['unexpected argument 2', 'the argument #2 is unexpected', 'position 2: unexpected', 'the 2nd argument is unexpected', 'the second argument'])
+    assert.ok(namesPosition(s, 2), `fixture: "${s}" names the position 2`);
+  for (const s of ['unexpected argument 2a8f', 'unexpected argument 12', 'unexpected argument 3', 'argument 20'])
+    assert.ok(!namesPosition(s, 2), `fixture: "${s}" does not name the position 2`);
+});
+
+test('control: a well-formed --after <chain id>:<block> at the read block is accepted (0 difference)', async () => {
+  assertZero(await play(makeWorld('final'), ['--after', `${ARB}:${HEAD[ARB] - 8}`]));
+});
+
+// [arguments, what the refusal must name, the position of the marker's argument when it is unexpected]
+const MARKED_ARGS = [
+  ['a malformed --after value that is the marker', (m) => ['--after', m], '--after'],
+  ['a malformed --after value <chain id>:<marker>', (m) => ['--after', `${ARB}:${m}`], '--after'],
+  ['a malformed --after value 0x<marker>, after --partial', (m) => ['--partial', '--after', `0x${m}`], '--after'],
+  ['an unexpected argument that is the marker', (m) => [m], 1],
+  ['an unexpected argument 0x<marker> after --partial', (m) => ['--partial', `0x${m}`], 2],
+  ['an unexpected --key=<marker>', (m) => [`--key=${m}`], 1],
+  ['an unexpected argument after a well-formed --after', (m) => ['--after', `${ARB}:${HEAD[ARB] - 8}`, m], 3],
+];
+for (const [what, argsOf, names] of MARKED_ARGS) {
+  test(`no value echoed: ${what} is refused (exit 2), the marker absent from stdout and stderr, the refusal naming ${typeof names === 'number' ? `the position ${names}` : names}`, async () => {
+    const m = marker64();
+    const r = await play(makeWorld('final'), argsOf(m));
+    assertRefused(r);
+    assert.match(r.err, new RegExp(`^${NAME}: refused: `, 'm'), `the refusal line\n${show(r)}`);
+    assertNotEchoed(r, m, what);
+    if (typeof names === 'number') assert.ok(namesPosition(r.err, names), `${what}: the refusal names the position ${names}\n${show(r)}`);
+    else assert.ok(r.err.includes(names), `${what}: the refusal names ${names}\n${show(r)}`);
+  });
+}
+
+// The lead's ruling of 2026-12-12 on the pin check (redeploy-parity.mjs, the successor and address checks of loadPin):
+// an address is per chain. A successor equal to a predecessor of its own chain, and two successors at one address on
+// one chain, stay refused (PIN_REFUSALS above). A successor equal to a predecessor of the other chain only, or two
+// successors at one address on the two chains, are accepted: when each chain holds its own contract at that address
+// and the new generation is the image of the old one, the run gives 0 difference. The signer deploys on both chains, so
+// its CREATE at nonce k has the same address on either chain.
+
+/** Deep copy of a stub state with the address `a` replaced by `b` wherever it appears: a value, a key, a set member. */
+function swapAddress(v, a, b) {
+  if (typeof v === 'string') return lc(v) === a ? b : v;
+  if (Array.isArray(v)) return v.map((x) => swapAddress(x, a, b));
+  if (v instanceof Set) return new Set([...v].map((x) => swapAddress(x, a, b)));
+  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [lc(k) === a ? b : k, swapAddress(x, a, b)]));
+  return v;
+}
+/** Moves the contract at `from` on chain `id` to the address `to`, with every reference to it on both chains (states,
+ *  event arguments and topics), so that the world stays consistent; the pin's successor `name` follows it. */
+function relocate(world, id, name, from, to) {
+  const [a, b] = [lc(from), lc(to)];
+  const ch = world.chains[id];
+  assert.ok(ch.contracts.has(a), `fixture: a contract at ${from} on chain ${id}`);
+  assert.ok(!ch.contracts.has(b), `fixture: no contract at ${to} on chain ${id} yet`);
+  const c = ch.contracts.get(a);
+  ch.contracts.delete(a);
+  ch.contracts.set(b, c);
+  for (const x of [SEP, ARB]) {
+    for (const k of world.chains[x].contracts.values()) k.s = swapAddress(k.s, a, b);
+    for (const e of world.chains[x].events) {
+      if (x === id && e.address === a) e.address = b;
+      e.args = swapAddress(e.args, a, b);
+      e.topics = e.topics.map((t) => t.replace(a.slice(2), b.slice(2)));
+      e.data = e.data.replace(a.slice(2), b.slice(2));
+    }
+  }
+  assert.equal(lc(world.pin.successor[id][name]), a, `fixture: the pin's successor ${id}.${name} is ${from}`);
+  world.pin.successor[id][name] = to;
+}
+
+test('one address on the two chains: an Arbitrum successor (WRAP_SGD) at the address of a Sepolia successor (WRAP_SRC), each chain holding its own wrapper there, is accepted: 0 difference', async () => {
+  const world = makeWorld('final');
+  relocate(world, ARB, 'WRAP_SGD', NEW.W_SGD, NEW.W_S);
+  // witness: one address, two wrappers, each the image of its own predecessor
+  assert.equal(st(world, SEP, NEW.W_S).underlying, lc(R.EURX_S), 'fixture: on Sepolia, the new EUR wrapper');
+  assert.equal(st(world, ARB, NEW.W_S).underlying, lc(R.SGDX), 'fixture: on Arbitrum, the new SGD wrapper');
+  assert.equal(st(world, SEP, NEW.G).arrivalWrapper, lc(NEW.W_S), 'fixture: the new gate guards the relocated SGD wrapper');
+  assert.equal(st(world, ARB, NEW.C).wrapperSgd, lc(NEW.W_S), 'fixture: the new composer delivers through it');
+  assertZero(await play(world, []));
+});
+
+test('one address on the two chains: a Sepolia successor (WRAP_SRC) at the address of an Arbitrum predecessor (IDS_DST, kept by the live generation), each chain holding its own contract there, is accepted: 0 difference', async () => {
+  const world = makeWorld('final');
+  assert.equal(lc(world.pin.predecessor[ARB].IDS_DST), lc(R.IDS_D), 'fixture: the pin\'s Arbitrum predecessor IDS_DST');
+  relocate(world, SEP, 'WRAP_SRC', NEW.W_S, R.IDS_D);
+  assert.equal(st(world, SEP, R.IDS_D).underlying, lc(R.EURX_S), 'fixture: on Sepolia, the new EUR wrapper');
+  assert.equal(world.chains[ARB].contracts.get(lc(R.IDS_D)).kind, 'generic', 'fixture: on Arbitrum, the reused IDS_DST');
+  assert.equal(st(world, SEP, NEW.A_S).wrapper, lc(R.IDS_D), 'fixture: the new source adapter wraps the relocated wrapper');
+  assertZero(await play(world, []));
+});
+
+// The near misses: the pin alone names such an address while Sepolia holds no successor there. Today the pin check
+// refuses them (exit 2); under the ruling they reach the chain, where the missing successor is a difference (exit 1).
+// Either way never a pass, and WRAP_SRC is named.
+const PIN_ALONE = [
+  ['a Sepolia successor at the address of an Arbitrum predecessor', (p) => { p.successor[SEP].WRAP_SRC = OLD.W_SGD; }],
+  ['a Sepolia successor at the address of an Arbitrum successor, in upper case', (p) => { p.successor[SEP].WRAP_SRC = p.successor[ARB].WRAP_SGD.toUpperCase().replace('0X', '0x'); }],
+];
+for (const [what, edit] of PIN_ALONE) {
+  test(`one address on the two chains, the pin alone: ${what}, with no successor there on Sepolia, is never a pass (exit 1 or 2), WRAP_SRC named`, async () => {
+    const world = makeWorld('final');
+    edit(world.pin);
+    const r = await play(world, []);
+    assert.ok(r.status === 1 || r.status === 2, `exit 1 or 2\n${show(r)}`);
+    assert.ok(!lastLine(r).startsWith(`${NAME}: 0`), `read as a pass\n${show(r)}`);
+    assert.match(`${r.out}\n${r.err}`, /WRAP_SRC/, `WRAP_SRC is named\n${show(r)}`);
+    assertNoSecret(r);
   });
 }
 

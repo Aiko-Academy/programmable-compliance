@@ -199,12 +199,13 @@ function parseArgs(argv) {
       const v = argv[++i];
       const m = /^(\d+):(\d+)$/.exec(v ?? '');
       const id = m ? Number(m[1]) : NaN;
+      // the value is never printed: an argument typed by mistake may be a key the shell expanded
       if (!m || (id !== SEP && id !== ARB) || !Number.isSafeInteger(Number(m[2]))) {
-        throw new Refusal(`--after needs <chain id>:<block> with the chain ${SEP} or ${ARB}, read ${v === undefined ? 'nothing' : JSON.stringify(v)}; ${USAGE}`);
+        throw new Refusal(`--after needs <chain id>:<block> with the chain ${SEP} or ${ARB}, ${v === undefined ? 'and none follows' : `and argument ${i + 1} is not of that form (its value is not printed)`}; ${USAGE}`);
       }
       if (id in o.after) throw new Refusal(`--after is given twice for chain ${id}; ${USAGE}`);
       o.after[id] = Number(m[2]);
-    } else throw new Refusal(`unexpected argument ${a}; ${USAGE}`);
+    } else throw new Refusal(`unexpected argument ${i + 1}, counted from 1 (its value is not printed); ${USAGE}`);
   }
   if (discover !== (o.out !== undefined)) throw new Refusal(`--discover and --out <file> go together; ${USAGE}`);
   const modes = [discover && 'discover', o.snapshot && 'snapshot', o.against && 'against'].filter(Boolean);
@@ -226,10 +227,11 @@ function readJson(path, what) {
 function loadPin() {
   const pin = readJson(FILES.pin, 'pin file');
   const where = `pin file ${rel(FILES.pin)}`;
-  const seen = new Map();
   for (const id of [SEP, ARB]) {
     const pred = pin?.predecessor?.[id];
     const succ = pin?.successor?.[id];
+    // an address is per chain: the two checks below compare the successors with their own chain only
+    const seen = new Map();
     if (!pred || typeof pred !== 'object' || !succ || typeof succ !== 'object') throw new Refusal(`${where}: no predecessor or successor block for chain ${id}`);
     for (const [k, v] of Object.entries(pred)) {
       if (typeof v !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(v)) throw new Refusal(`${where}: predecessor ${id}.${k} is not an address`);
@@ -238,8 +240,9 @@ function loadPin() {
       if (!REPLACED.some((r) => r.chain === id && r.name === k)) throw new Refusal(`${where}: successor ${id}.${k} is not one of the replaced contracts`);
       if (v === null) continue;
       if (typeof v !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(v)) throw new Refusal(`${where}: successor ${id}.${k} is not an address`);
-      // a successor that is a predecessor, or two successors at one address, would make the parity a tautology
-      if (Object.values(pin.predecessor).some((p) => Object.values(p ?? {}).some((x) => lc(x) === lc(v)))) throw new Refusal(`${where}: successor ${id}.${k} is a predecessor`);
+      // a successor that is a predecessor, or two successors at one address, on one chain, would make the parity a
+      // tautology; the same address on the two chains is two contracts
+      if (Object.values(pred).some((x) => lc(x) === lc(v))) throw new Refusal(`${where}: successor ${id}.${k} is a predecessor`);
       if (seen.has(lc(v))) throw new Refusal(`${where}: successors ${seen.get(lc(v))} and ${id}.${k} share one address`);
       seen.set(lc(v), `${id}.${k}`);
     }

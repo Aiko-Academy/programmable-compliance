@@ -7,7 +7,8 @@
 // executor, and the enforced options. The send side's optional DVN count is expected at 255 (explicitly none);
 // the receive side's at the block's receiveOptionalDVNCount, 255 when the field is absent (0 records a live
 // receive side that inherits LayerZero's default). That field is the number 0 or the number 255: any other value exits
-// 2 before any RPC call.
+// 2 before any RPC call. So does a remoteAdapter that is the zero address, on either side: an adapter with no peer
+// answers the zero word, which the peer check would read as equal to it.
 //
 // It also DISCOVERS which composers are registered on each adapter (it replays the `ComposerSet` events from
 // `composersFromBlock`) and requires that set to EQUAL the announced list: a registered composer that is not
@@ -70,6 +71,11 @@ for (const side of ['source', 'destination']) {
   if (p && typeof p === 'object' && Object.hasOwn(p, 'receiveOptionalDVNCount')
     && p.receiveOptionalDVNCount !== 0 && p.receiveOptionalDVNCount !== 255) {
     console.error(`wiring-check: ${blockName}.${side}.receiveOptionalDVNCount must be the number 0 (a receive side that inherits LayerZero's default) or the number 255 (explicitly none), or be absent (255)`);
+    process.exit(2);
+  }
+  // A zero remoteAdapter would read as equal to the peer of an adapter that has none (the zero word): refused too.
+  if (p && typeof p === 'object' && /^0x0{40}$/i.test(String(p.remoteAdapter))) {
+    console.error(`wiring-check: ${blockName}.${side}.remoteAdapter is the zero address: an adapter with no peer would read as peering it`);
     process.exit(2);
   }
 }

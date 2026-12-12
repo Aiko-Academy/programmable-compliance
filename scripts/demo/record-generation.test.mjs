@@ -71,6 +71,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import {
   mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, cpSync, copyFileSync, symlinkSync, readdirSync, lstatSync,
@@ -349,7 +350,7 @@ function rpcAnswer(ch, method, params) {
       const t = ch.txs.get(lc(params[0]));
       if (!t || t.pending) return null;
       return {
-        transactionHash: lc(params[0]), from: lc(t.from), to: null, contractAddress: t.contractAddress ? lc(t.contractAddress) : null, status: '0x1',
+        transactionHash: lc(params[0]), from: lc(t.from), to: null, contractAddress: t.contractAddress ? lc(t.contractAddress) : null, status: t.status ?? '0x1',
         blockNumber: toQ(t.block), blockHash: blockHash(ch.id, t.block), transactionIndex: '0x0', logs: [],
         logsBloom: '0x' + '00'.repeat(256), gasUsed: '0x1', cumulativeGasUsed: '0x1', effectiveGasPrice: '0x1', type: '0x0',
       };
@@ -1150,7 +1151,7 @@ const txOn = (world, step) => {
 const txByHash = (urls, step) => rpcCall(urls[STEPS.find((x) => x.step === step).chain], 'eth_getTransactionByHash', [TX(step)]);
 
 /** In one world and one tree: each case changes the chain or a data file; --execute is then refused (exit 2, the
- *  refusal names what it refuses) and writes nothing, and the case is undone. The accepted control beside them: the
+ *  refusal names one of c.named and, when given, every one of c.all) and writes nothing, and the case is undone. The accepted control beside them: the
  *  same world and tree with every case undone (and control.apply, a near miss, when given) are accepted and recorded. */
 async function refusalsBesideAControl(cases, control = {}) {
   await withWorld({}, async ({ world, urls, tree }) => {
@@ -1163,6 +1164,7 @@ async function refusalsBesideAControl(cases, control = {}) {
       assert.equal(r.status, 2, `${c.label}: exit 2: ${r.out}`);
       assert.match(r.out, REFUSED, `${c.label}: "${NAME}: refused: <reason>": ${r.out}`);
       assert.ok(c.named.some((n) => lc(r.out).includes(lc(n))), `${c.label}: the refusal names ${c.named.join(' or ')}: ${r.out}`);
+      for (const n of c.all ?? []) assert.ok(lc(r.out).includes(lc(n)), `${c.label}: the refusal names ${n}: ${r.out}`);
       assert.ok(!r.out.includes(SECRET), `${c.label}: an endpoint is named by its host only`);
       assertNothingWritten(before, tree, c.label);
       undo();
@@ -1781,5 +1783,347 @@ test('the record is not circular: a chain that drifted from the tracker is repor
     assert.equal(w.status, 1, `the drift is a difference: ${w.out}`);
     assert.match(w.out, /DIFF\s+executor /, `the executor line differs: ${w.out}`);
     assert.match(lastLine(w.stdout), /^wiring-check: 1 difference/, `one difference, the drifted one: ${w.out}`);
+  });
+});
+
+// ══ R2b-2f: the refusals the reviews of R2b-11 found untested, receipts, and no value echoed ═════════════════════
+//
+// Readings (unit R2b-2f), open to contest:
+// - A reference target of deployments/corridor-reference.json that already holds an address other than its successor
+//   (a hand-filled address, or the predecessor) is refused, naming the target and the address it holds, and --execute
+//   never overwrites it: the file keeps what it held. A target that already holds its successor (letter case aside) is
+//   accepted.
+// - A new vLEI policy enabled on none of the new wrappers of its chain (disabled on its wrapper, or enabled on an old
+//   wrapper only) is refused, naming the policy.
+// - In the pin, a successor equal to a predecessor (its own, or a contract the live generation keeps) is refused, naming
+//   the successor and saying it is a predecessor; two successors sharing one address are refused, naming both. Not
+//   asked here: two successors on different chains at one address (the signer's CREATE addresses coincide when its
+//   nonces do); today's check refuses that too, a question for the lead.
+// - A pin of another generation, or of none, is refused, naming the generation. A public tracker without an lzEndpointV2
+//   address (absent, null, or not an address) is refused, naming lzEndpointV2. A public tracker whose source or
+//   destination chainId is not its chain's id as a number (another chain, the id as a string, absent) is refused,
+//   naming the side and chainId; so is a wiring block's.
+// - Receipts (carried from the round-2 tester of R2b-11): the record cites every transaction of the private tracker's
+//   entries. A cited transaction whose receipt status is 0 (it reverted: a configuration call that did nothing, or a
+//   receipt that contradicts its CREATE) is refused, naming the step whose entry cites it and the transaction (its hash,
+//   or its index in that entry, txs[<i>]), and nothing is written. Measured on the code of 41ef6fc: no receipt is read.
+// - An unexpected argument holding a 64-hex marker is refused (exit 2) with neither the marker nor any run of 16 of its
+//   hex digits on stdout or stderr; the refusal names the argument's position, counted from 1 among the arguments after
+//   the script's path ("argument 2", "position 2", "2nd argument" or "second argument"), and nothing is written.
+
+const targetOf = (ref, chain, name) => {
+  const found = ref.entries.filter((e) => e?.kind === 'target' && e.chain === chain && e.name === name);
+  assert.equal(found.length, 1, `fixture: one reference target ${chain} ${name}`);
+  return found[0];
+};
+const HAND_FILLED = '0x5161000000000000000000000000000000000c0d'; // an address typed into a target by hand
+
+test('record-generation refuses a reference target that already holds another address and never overwrites it; a target that already holds its successor is accepted', async () => {
+  await refusalsBesideAControl([
+    {
+      label: 'the reference target 421614 COMPOSER_ARBITRUM_FX holds a hand-filled address',
+      apply: ({ tree }) => editJson(tree, REFERENCE, (r) => { targetOf(r, ARB, 'COMPOSER_ARBITRUM_FX').address = HAND_FILLED; }),
+      named: ['COMPOSER_ARBITRUM_FX'],
+      all: ['COMPOSER_ARBITRUM_FX', HAND_FILLED],
+    },
+    {
+      label: 'the reference target 11155111 wEURX_PolicyWrapper holds the predecessor',
+      apply: ({ tree }) => editJson(tree, REFERENCE, (r) => { targetOf(r, SEP, 'wEURX_PolicyWrapper').address = OLD.W_S; }),
+      named: ['wEURX_PolicyWrapper'],
+      all: ['wEURX_PolicyWrapper', OLD.W_S],
+    },
+  ], {
+    label: 'the target 421614 RECV_ADAPTER_EUR already holds its successor, in lower case',
+    apply: ({ tree }) => editJson(tree, REFERENCE, (r) => { targetOf(r, ARB, 'RECV_ADAPTER_EUR').address = lc(NEW.RECV_ADAPTER_EUR); }),
+  });
+});
+
+test('record-generation refuses a new vLEI policy enabled on none of the new wrappers of its chain, naming it, and accepts the policy enabled on its new wrapper', async () => {
+  const cfgOf = (world) => st(world, ARB, NEW.VLEI_POLICY_DST).cfg;
+  const enabledOn = async (urls, subject) => {
+    const out = await rpcCall(urls[ARB], 'eth_call', [{ to: NEW.VLEI_POLICY_DST, data: IFACE.vlei.encodeFunctionData('configOf', [subject]) }, 'latest']);
+    return IFACE.vlei.decodeFunctionResult('configOf', out)[0].enabled;
+  };
+  const newWrappers = STEPS.filter((s) => s.chain === ARB && /^WRAP_/.test(s.name)).map((s) => NEW[s.name]);
+  assert.equal(newWrappers.length, 2, 'fixture: two new wrappers on Arbitrum Sepolia');
+  await refusalsBesideAControl([
+    {
+      label: 'the new destination policy is disabled on the new SGD wrapper',
+      apply: ({ world }) => { const c = cfgOf(world)[lc(NEW.WRAP_SGD)]; c[0] = false; return () => { c[0] = true; }; },
+      witness: async (urls) => { for (const w of newWrappers) assert.equal(await enabledOn(urls, w), false, `fixture: disabled on ${w}`); },
+      named: ['VLEI_POLICY_DST', NEW.VLEI_POLICY_DST],
+    },
+    {
+      label: 'the new destination policy is enabled on the old SGD wrapper only',
+      apply: ({ world }) => {
+        const cfg = cfgOf(world);
+        const c = cfg[lc(NEW.WRAP_SGD)];
+        delete cfg[lc(NEW.WRAP_SGD)];
+        cfg[lc(OLD.W_SGD)] = c;
+        return () => { delete cfg[lc(OLD.W_SGD)]; cfg[lc(NEW.WRAP_SGD)] = c; };
+      },
+      witness: async (urls) => {
+        assert.equal(await enabledOn(urls, OLD.W_SGD), true, 'fixture: enabled on the old SGD wrapper');
+        for (const w of newWrappers) assert.equal(await enabledOn(urls, w), false, `fixture: disabled on ${w}`);
+      },
+      named: ['VLEI_POLICY_DST', NEW.VLEI_POLICY_DST],
+    },
+  ]);
+});
+
+test('record-generation refuses a pin whose successor is a predecessor, or whose two successors share one address, naming them, and accepts distinct new successors', async () => {
+  // fixture: IDS_DST is a contract the live generation keeps, which no getter of the house table and no other check reads
+  assert.ok(isAddr(readJson(ROOT, PIN).predecessor[ARB].IDS_DST), 'fixture: the pin carries the predecessor IDS_DST');
+  for (const h of Object.values(HOUSE_STEPS)) {
+    for (const [, ...sources] of h.identity) for (const src of sources) assert.notEqual(src.pinned, 'IDS_DST', 'fixture: no identity getter reads IDS_DST');
+  }
+  const pin = (fn) => ({ tree }) => editJson(tree, PIN, fn);
+  await refusalsBesideAControl([
+    {
+      label: 'the successor WRAP_EUR is its own predecessor (the old address copied)',
+      apply: pin((p) => { p.successor[ARB].WRAP_EUR = OLD.W_R; }),
+      named: ['WRAP_EUR'],
+      all: ['WRAP_EUR', 'predecessor'],
+    },
+    {
+      label: 'the successor WRAP_SGD is the pinned predecessor IDS_DST, a contract the live generation keeps',
+      apply: pin((p) => { p.predecessor[ARB].IDS_DST = NEW.WRAP_SGD; }),
+      named: ['WRAP_SGD'],
+      all: ['WRAP_SGD', 'predecessor'],
+    },
+    {
+      label: 'the successors WRAP_SGD and WRAP_EUR share one address',
+      apply: pin((p) => { p.successor[ARB].WRAP_EUR = NEW.WRAP_SGD; }),
+      named: ['WRAP_EUR'],
+      all: ['WRAP_SGD', 'WRAP_EUR'],
+    },
+  ]);
+});
+
+// The lead's ruling on the question above (2026-12-12): an address is per chain. A successor equal to a predecessor of
+// its OWN chain, and two successors at one address on ONE chain, stay refused (the test above); the same address on
+// the two chains is accepted: a Sepolia successor equal to an Arbitrum successor, or to an Arbitrum predecessor. The
+// signer S deploys on both chains, so its CREATE at nonce k has one address on either chain: in each world below the
+// shared address is S's CREATE on both chains, and every other check of the run (the private tracker, the creating
+// transaction, code, control, identity, the vLEI policies, the transactions) finds it consistent.
+test('record-generation accepts one address on the two chains: a Sepolia successor equal to an Arbitrum successor, or to an Arbitrum predecessor', async (t) => {
+  const sgd = STEPS.find((s) => s.step === 'dest-wrap-sgd');
+  const src = STEPS.find((s) => s.step === 'src-wrap');
+  const SHARED = NEW.WRAP_SRC; // S's CREATE at the nonce of src-wrap, on either chain
+  assert.equal(lc(getCreateAddress({ from: S, nonce: src.nonce })), lc(SHARED), 'fixture: the Sepolia wrapper is S\'s CREATE at nonce 200');
+  const codeAt = (urls, id, a) => rpcCall(urls[id], 'eth_getCode', [a, 'latest']);
+
+  await t.test('the Arbitrum successor WRAP_SGD is S\'s CREATE at nonce 200 there, the address of the Sepolia successor WRAP_SRC', async () => {
+    const SHARED_TX = keccak256(toUtf8Bytes('fixture-create-dest-wrap-sgd-at-nonce-200'));
+    await withWorld({
+      pin: (p) => { p.successor[ARB].WRAP_SGD = SHARED; },
+      // the SGD wrapper is created on Arbitrum at nonce 200 (not 300): its contract, its transaction and every getter or
+      // policy that names it move to that address
+      mutateWorld: (w) => {
+        const arb = w.chains[ARB];
+        const wrapper = arb.contracts.get(lc(NEW.WRAP_SGD));
+        arb.contracts.delete(lc(NEW.WRAP_SGD));
+        arb.contracts.set(lc(SHARED), wrapper);
+        arb.txs.delete(lc(TX(sgd.step)));
+        arb.txs.set(lc(SHARED_TX), { from: S, nonce: src.nonce, block: sgd.block, contractAddress: SHARED });
+        st(w, SEP, NEW.BENEFICIARY_GATE).arrivalWrapper = lc(SHARED);
+        st(w, ARB, NEW.COMPOSER_ARBITRUM_FX).wrapperSgd = lc(SHARED);
+        const cfg = st(w, ARB, NEW.VLEI_POLICY_DST).cfg;
+        cfg[lc(SHARED)] = cfg[lc(NEW.WRAP_SGD)];
+        delete cfg[lc(NEW.WRAP_SGD)];
+      },
+      witness: async (urls) => {
+        for (const id of [SEP, ARB]) assert.notEqual(await codeAt(urls, id, SHARED), '0x', `fixture: code at ${SHARED} on chain ${id}`);
+        assert.equal(await readWord(urls[ARB], SHARED, 'underlying()'), lc(R.SGDX), 'fixture: on Arbitrum it is the SGD wrapper');
+        assert.equal(await readWord(urls[SEP], SHARED, 'underlying()'), lc(R.EURX_S), 'fixture: on Sepolia it is the EUR wrapper');
+        const tx = await rpcCall(urls[ARB], 'eth_getTransactionByHash', [SHARED_TX]);
+        assert.equal(lc(tx.from), lc(S), 'fixture: S created it on Arbitrum');
+        assert.equal(Number(BigInt(tx.nonce)), src.nonce, 'fixture: at nonce 200');
+        assert.equal(await readWord(urls[SEP], NEW.BENEFICIARY_GATE, 'arrivalWrapper()'), lc(SHARED), 'fixture: the new gate guards it');
+      },
+    }, async ({ urls, tree }) => {
+      editJson(tree, PRIVATE, (p) => {
+        const g = entryOf(p, sgd.step);
+        g.successor = { 'destination.wSGDX_delivery_PolicyWrapper': SHARED };
+        g.txs = [{ tx: lc(SHARED_TX), nonce: src.nonce, block: sgd.block }];
+        p.destination.contracts.wSGDX_delivery_PolicyWrapper = SHARED;
+      });
+      const r = await record(tree, urls, ['--execute']);
+      assert.equal(r.status, 0, `one address on the two chains is two contracts, accepted: ${r.out}`);
+      const gen = readJson(tree, PUBLIC).generations?.neutral_tag;
+      assert.ok(gen, 'generations.neutral_tag is written');
+      assert.equal(lc(recordedAt(gen, sgd)), lc(SHARED), 'destination.contracts.wSGDX_delivery_PolicyWrapper is the shared address');
+      assert.equal(lc(recordedAt(gen, src)), lc(SHARED), 'source.contracts.wEURX_PolicyWrapper is the shared address');
+      const ref = readJson(tree, REFERENCE);
+      assert.equal(lc(targetOf(ref, ARB, 'wSGDX_delivery_PolicyWrapper').address), lc(SHARED), 'the Arbitrum target is filled');
+      assert.equal(lc(targetOf(ref, SEP, 'wEURX_PolicyWrapper').address), lc(SHARED), 'the Sepolia target is filled');
+      assert.ok(lc(JSON.stringify(gen.txs ?? gen)).includes(lc(SHARED_TX)), 'the Arbitrum CREATE at nonce 200 is recorded');
+    });
+  });
+
+  await t.test('the Sepolia successor WRAP_SRC is the address of the Arbitrum predecessor IDS_DST, which S created there at nonce 200 long ago', async () => {
+    await withWorld({
+      pin: (p) => { p.predecessor[ARB].IDS_DST = SHARED; },
+      mutateWorld: (w) => { w.chains[ARB].contracts.set(lc(SHARED), { kind: 'generic', created: 320_000_000, s: { owner: S } }); },
+      witness: async (urls) => {
+        for (const id of [SEP, ARB]) assert.notEqual(await codeAt(urls, id, SHARED), '0x', `fixture: code at ${SHARED} on chain ${id}`);
+        assert.equal(await readWord(urls[SEP], SHARED, 'underlying()'), lc(R.EURX_S), 'fixture: on Sepolia it is the new EUR wrapper');
+        await witnessWorld(urls, { predecessor: { ...readJson(ROOT, PIN).predecessor, [ARB]: { ...readJson(ROOT, PIN).predecessor[ARB], IDS_DST: SHARED } } });
+      },
+    }, async ({ urls, tree }) => {
+      const r = await record(tree, urls, ['--execute']);
+      assert.equal(r.status, 0, `a Sepolia successor at the address of an Arbitrum predecessor is accepted: ${r.out}`);
+      const gen = readJson(tree, PUBLIC).generations?.neutral_tag;
+      assert.ok(gen, 'generations.neutral_tag is written');
+      for (const s of STEPS) assert.equal(lc(recordedAt(gen, s)), lc(NEW[s.name]), `contracts ${SIDE[s.chain]}.${s.pubKey}`);
+    });
+  });
+});
+
+// The lead's second ruling (2026-12-12): a predecessor is replaced by its successor on its own chain only. In the
+// wiring copy, the fields of wiring.<side> are addresses of that side's chain, except remoteAdapter, which is the
+// remote chain's adapter and is replaced through the remote chain. A value of one side equal to a replaced predecessor
+// of the other chain is another contract at the same address: it is copied as it is. (The reference targets are filled
+// per chain and name; the cross-chain test above reads both.) Here the live block carries such values; record-generation
+// never reads them on chain, so the rest of the run is the consistent world of the other tests.
+test('record-generation --execute: the wiring copy replaces a predecessor on its own chain only; a value equal to a replaced predecessor of the other chain is copied as it is', async () => {
+  const CROSS = {
+    source: { executor: OLD.W_R, dvn: OLD.C }, // Arbitrum replaced predecessors (WRAP_EUR, COMPOSER_ARBITRUM_FX) as Sepolia addresses
+    destination: { sendLibrary: OLD.W_S }, // a Sepolia replaced predecessor (WRAP_SRC) as an Arbitrum address
+  };
+  await withWorld({}, async ({ urls, tree }) => {
+    editJson(tree, PUBLIC, (p) => {
+      p.wiring.source.executor = CROSS.source.executor;
+      p.wiring.source.requiredDVNs = [p.wiring.source.requiredDVNs[0], CROSS.source.dvn];
+      p.wiring.destination.sendLibrary = CROSS.destination.sendLibrary;
+    });
+    const pub = readJson(tree, PUBLIC);
+    const r = await record(tree, urls, ['--execute']);
+    assert.equal(r.status, 0, `exit 0: ${r.out}`);
+    const wiring = readJson(tree, PUBLIC).generations?.neutral_tag?.wiring;
+    assert.ok(wiring?.source && wiring?.destination, 'generations.neutral_tag.wiring has a source and a destination');
+    const got = {
+      'source.executor': lc(wiring.source.executor),
+      'source.requiredDVNs': (wiring.source.requiredDVNs ?? []).map(lc),
+      'destination.sendLibrary': lc(wiring.destination.sendLibrary),
+    };
+    const want = {
+      'source.executor': lc(CROSS.source.executor),
+      'source.requiredDVNs': [lc(pub.wiring.source.requiredDVNs[0]), lc(CROSS.source.dvn)],
+      'destination.sendLibrary': lc(CROSS.destination.sendLibrary),
+    };
+    assert.deepEqual(got, want, `the values equal to a replaced predecessor of the other chain are copied as they are, not replaced by that chain's successors (${lc(NEW.WRAP_EUR)}, ${lc(NEW.COMPOSER_ARBITRUM_FX)}, ${lc(NEW.WRAP_SRC)})`);
+    // the accepted control, in the same record: each side's adapter and composers are replaced on their own chain, the
+    // remote adapter on the remote chain
+    const mapped = {
+      'source.adapter': lc(wiring.source.adapter), 'source.remoteAdapter': lc(wiring.source.remoteAdapter), 'source.composers': (wiring.source.composers ?? []).map(lc),
+      'destination.adapter': lc(wiring.destination.adapter), 'destination.remoteAdapter': lc(wiring.destination.remoteAdapter), 'destination.composers': (wiring.destination.composers ?? []).map(lc),
+    };
+    assert.deepEqual(mapped, {
+      'source.adapter': lc(NEW.SRC_ADAPTER_FX), 'source.remoteAdapter': lc(NEW.RECV_ADAPTER_EUR), 'source.composers': [lc(NEW.RETURN_RECEIVER)],
+      'destination.adapter': lc(NEW.RECV_ADAPTER_EUR), 'destination.remoteAdapter': lc(NEW.SRC_ADAPTER_FX), 'destination.composers': [lc(NEW.COMPOSER_ARBITRUM_FX)],
+    }, 'the adapters and composers are still replaced by their successors');
+  });
+});
+
+test('record-generation refuses a pin of another generation, or of none, naming the generation, and accepts the pin of neutral-tag', async () => {
+  const pin = (fn) => ({ tree }) => editJson(tree, PIN, fn);
+  await refusalsBesideAControl([
+    { label: 'the pin is for generation other-tag', apply: pin((p) => { p.generation = 'other-tag'; }), named: ['generation'] },
+    { label: 'the pin names no generation', apply: pin((p) => { delete p.generation; }), named: ['generation'] },
+  ]);
+});
+
+test('record-generation refuses a public tracker without an lzEndpointV2 address, naming lzEndpointV2, and accepts the endpoint written in lower case', async () => {
+  const pub = (fn) => ({ tree }) => editJson(tree, PUBLIC, fn);
+  await refusalsBesideAControl([
+    { label: 'lzEndpointV2 is absent', apply: pub((p) => { delete p.lzEndpointV2; }), named: ['lzEndpointV2'] },
+    { label: 'lzEndpointV2 is null', apply: pub((p) => { p.lzEndpointV2 = null; }), named: ['lzEndpointV2'] },
+    { label: 'lzEndpointV2 is cut short', apply: pub((p) => { p.lzEndpointV2 = R.EP.slice(0, 22); }), named: ['lzEndpointV2'] },
+  ], { label: 'lzEndpointV2 in lower case', apply: pub((p) => { p.lzEndpointV2 = lc(R.EP); }) });
+});
+
+test('record-generation refuses a public tracker whose source, destination or wiring chainId is not its chain\'s id as a number, naming the side and chainId, and accepts the ids', async () => {
+  const pub = (fn) => ({ tree }) => editJson(tree, PUBLIC, fn);
+  await refusalsBesideAControl([
+    { label: 'destination.chainId is the Sepolia chain id', apply: pub((p) => { p.destination.chainId = SEP; }), named: ['chainId'], all: ['destination', 'chainId'] },
+    { label: 'source.chainId is the string "11155111"', apply: pub((p) => { p.source.chainId = String(SEP); }), named: ['chainId'], all: ['source', 'chainId'] },
+    { label: 'destination.chainId is absent', apply: pub((p) => { delete p.destination.chainId; }), named: ['chainId'], all: ['destination', 'chainId'] },
+    {
+      label: 'wiring.destination.chainId is the Sepolia chain id',
+      apply: pub((p) => { p.wiring.destination.chainId = SEP; }),
+      named: ['chainId'],
+      all: ['wiring', 'destination', 'chainId'],
+    },
+  ]);
+});
+
+test('record-generation refuses a cited transaction whose receipt status is 0, naming its step and the transaction, writes nothing, and accepts the same call with status 1', async () => {
+  const src = STEPS.find((s) => s.step === 'src-wrap');
+  // a configuration call of step src-wrap at nonce 201, after its CREATE at 200, cited by the step's entry
+  const configCall = (status) => ({ world, tree }) => {
+    world.chains[SEP].txs.set(lc(CONFIG_TX), { from: S, nonce: src.nonce + 1, block: src.block + 1, status });
+    const undo = editJson(tree, PRIVATE, (p) => { entryOf(p, 'src-wrap').txs.push({ tx: lc(CONFIG_TX), nonce: src.nonce + 1, block: src.block + 1 }); });
+    return () => { undo(); world.chains[SEP].txs.delete(lc(CONFIG_TX)); };
+  };
+  const receiptOf = (urls, chain, hash) => rpcCall(urls[chain], 'eth_getTransactionReceipt', [hash]);
+  await refusalsBesideAControl([
+    {
+      label: 'the configuration call of src-wrap at nonce 201 reverted (receipt status 0)',
+      apply: configCall('0x0'),
+      witness: async (urls) => {
+        const tx = await rpcCall(urls[SEP], 'eth_getTransactionByHash', [CONFIG_TX]);
+        assert.equal(lc(tx.from), lc(S), 'fixture: the call is S\'s');
+        assert.equal(Number(BigInt(tx.nonce)), src.nonce + 1, 'fixture: at nonce 201');
+        assert.equal(Number(BigInt(tx.blockNumber)), src.block + 1, 'fixture: in its block');
+        assert.equal((await receiptOf(urls, SEP, CONFIG_TX)).status, '0x0', 'fixture: its receipt says it reverted');
+      },
+      named: [CONFIG_TX, 'txs[1]'],
+      all: ['src-wrap'],
+    },
+    {
+      label: 'the CREATE of dest-composer has a receipt with status 0',
+      apply: ({ world }) => setFields(txOn(world, 'dest-composer'), { status: '0x0' }),
+      witness: async (urls) => assert.equal((await receiptOf(urls, ARB, TX('dest-composer'))).status, '0x0', 'fixture: its receipt says it reverted'),
+      named: [TX('dest-composer'), 'txs[0]'],
+      all: ['dest-composer'],
+    },
+  ], {
+    label: 'the configuration call of src-wrap at nonce 201 with receipt status 1',
+    apply: (ctx) => { configCall('0x1')(ctx); },
+    witness: async (urls) => assert.equal((await receiptOf(urls, SEP, CONFIG_TX)).status, '0x1', 'fixture: its receipt says it succeeded'),
+  });
+});
+
+const ORDINAL = { 1: ['1st', 'first'], 2: ['2nd', 'second'], 3: ['3rd', 'third'] };
+/** The text names the position n: "argument n", "argument #n", "position n", or "nth argument". */
+const namesPosition = (text, n) => new RegExp(
+  `\\b(?:argument|position)\\s*(?:#|no\\.\\s*|number\\s*)?${n}(?![\\w])|\\b(?:${ORDINAL[n].join('|')})\\s+argument\\b`, 'i').test(text);
+
+test('record-generation refuses an unexpected argument without echoing it (a 64-hex marker), naming its position, writes nothing, and accepts --execute', async () => {
+  for (const s of ['unexpected argument 2', 'position 2: unexpected', 'the 2nd argument']) assert.ok(namesPosition(s, 2), `fixture: "${s}" names the position 2`);
+  for (const s of ['unexpected argument 2a8f', 'unexpected argument 12']) assert.ok(!namesPosition(s, 2), `fixture: "${s}" does not name the position 2`);
+  const cases = [
+    ['the marker alone', (m) => [m], 1],
+    ['the marker after --execute', (m) => ['--execute', m], 2],
+    ['--key=<marker>', (m) => [`--key=${m}`], 1],
+    ['0x<marker> after --execute', (m) => ['--execute', `0x${m}`], 2],
+  ];
+  await withWorld({}, async ({ urls, tree }) => {
+    for (const [what, argsOf, position] of cases) {
+      const m = randomBytes(32).toString('hex');
+      const before = snapshot(tree);
+      const r = await record(tree, urls, argsOf(m));
+      assert.equal(r.status, 2, `${what}: exit 2: ${r.out}`);
+      assert.match(r.out, REFUSED, `${what}: "${NAME}: refused: <reason>": ${r.out}`);
+      const printed = lc(r.out);
+      assert.ok(!printed.includes(m), `${what}: the refused value is printed: ${r.out}`);
+      for (let i = 0; i + 16 <= m.length; i++) assert.ok(!printed.includes(m.slice(i, i + 16)), `${what}: 16 hex digits of the refused value are printed: ${r.out}`);
+      assert.ok(namesPosition(r.out, position), `${what}: the refusal names the position ${position}: ${r.out}`);
+      assertNothingWritten(before, tree, what);
+    }
+    const ok = await record(tree, urls, ['--execute']);
+    assert.equal(ok.status, 0, `the accepted control (--execute alone): exit 0: ${ok.out}`);
+    assert.ok(readJson(tree, PUBLIC).generations?.neutral_tag, 'the accepted control writes generations.neutral_tag');
   });
 });

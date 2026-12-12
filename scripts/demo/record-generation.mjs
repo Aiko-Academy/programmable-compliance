@@ -18,8 +18,9 @@
 //     predecessor adapter read on chain (the hand-over of the runbook); the record states which;
 //   - its identity getters answer what update-tracker-set's step table expects;
 //   - a new vLEI policy holds keccak256 of the configured root AID for every new wrapper it is enabled on;
-//   - each recorded transaction is the signer's, at its nonce, in its block; the one that created the successor gives
-//     its creation block.
+//   - each recorded transaction is the signer's, at its nonce, in its block, and its receipt's status is 1 (a reverted
+//     transaction is refused, named by its hash and its index in its entry's txs[]); the one that created the
+//     successor gives its creation block.
 //
 // With --execute it writes two files and only those: the target addresses of corridor-reference.json, and
 // generations.neutral_tag of the public tracker (date, source_commit, the new root, the ten successors and the
@@ -114,9 +115,10 @@ const USAGE = `usage: node scripts/demo/${NAME}.mjs [--execute]`;
 
 function parseArgs(argv) {
   let execute = false;
-  for (const a of argv) {
+  for (const [i, a] of argv.entries()) {
     if (a === '--execute' && !execute) execute = true;
-    else refuse(`unexpected argument ${a}; ${USAGE}`);
+    // the value is never printed: an argument typed by mistake may be a key the shell expanded
+    else refuse(`unexpected argument ${i + 1}, counted from 1 (its value is not printed); ${USAGE}`);
   }
   return { execute };
 }
@@ -133,22 +135,24 @@ function checkFiles({ pin, priv, pub, ref, vlei }) {
     refuse(`the pin's source_commit is ${pin.source_commit === null ? 'null' : 'not a commit'}: seal-source has not run, the generation has no sealed source`);
   }
 
-  // the pin: every predecessor and every successor an address, the successors distinct and new
-  const M = new Map();
-  const seen = new Map();
-  const predecessors = new Set(CHAINS.flatMap((c) => Object.values(pin.predecessor?.[c] ?? {}).map(lc)));
+  // the pin: every predecessor and every successor an address, the successors distinct and new on their chain. An
+  // address is per chain: the same address on the two chains is two contracts, so each check, and M (predecessor to
+  // successor), is per chain.
+  const M = Object.fromEntries(CHAINS.map((c) => [c, new Map()]));
+  const seen = Object.fromEntries(CHAINS.map((c) => [c, new Map()]));
+  const predecessors = Object.fromEntries(CHAINS.map((c) => [c, new Set(Object.values(pin.predecessor?.[c] ?? {}).map(lc))]));
   for (const e of ENTRIES) {
     const pred = pin.predecessor?.[e.chain]?.[e.name];
     const succ = pin.successor?.[e.chain]?.[e.name];
     if (!isAddr(pred)) refuse(`the pin's predecessor ${e.chain} ${e.name} is not an address`);
     if (succ === null || succ === undefined) refuse(`the pin's successor ${e.chain} ${e.name} is ${succ === null ? 'null' : 'absent'}: the generation is not complete`);
     if (!isAddr(succ)) refuse(`the pin's successor ${e.chain} ${e.name} is not an address`);
-    if (predecessors.has(lc(succ))) refuse(`the pin's successor ${e.chain} ${e.name} ${succ} is a predecessor`);
-    if (seen.has(lc(succ))) refuse(`the pin's successors ${seen.get(lc(succ))} and ${e.name} share the address ${succ}`);
-    seen.set(lc(succ), e.name);
+    if (predecessors[e.chain].has(lc(succ))) refuse(`the pin's successor ${e.chain} ${e.name} ${succ} is a predecessor`);
+    if (seen[e.chain].has(lc(succ))) refuse(`the pin's successors ${seen[e.chain].get(lc(succ))} and ${e.name} share the address ${succ}`);
+    seen[e.chain].set(lc(succ), e.name);
     e.pred = getAddress(pred);
     e.succ = getAddress(succ);
-    M.set(lc(pred), e.succ);
+    M[e.chain].set(lc(pred), e.succ);
   }
   for (const c of CHAINS) if (!isAddr(pin.predecessor[c]?.[MANAGER[c]])) refuse(`the pin's predecessor ${c} ${MANAGER[c]} is not an address`);
 
@@ -177,7 +181,7 @@ function checkFiles({ pin, priv, pub, ref, vlei }) {
     const other = CHAINS.find((x) => x !== c);
     if (lc(w.remoteAdapter) !== lc(pin.predecessor[other][ADAPTER[other]])) refuse(`the public tracker's wiring.${side}.remoteAdapter is not the pinned predecessor ${ADAPTER[other]}`);
     if (!Array.isArray(w.composers) || w.composers.length === 0) refuse(`the public tracker's wiring.${side}.composers is not a list`);
-    for (const x of w.composers) if (!M.has(lc(x))) refuse(`the public tracker's wiring.${side}.composers names ${x}, which has no successor in the pin`);
+    for (const x of w.composers) if (!M[c].has(lc(x))) refuse(`the public tracker's wiring.${side}.composers names ${x}, which has no successor on chain ${c} in the pin`);
   }
 
   // the private tracker: one entry per CREATE step, by one signer, its transactions
@@ -363,17 +367,25 @@ async function confirm(plan, pin, pub, chains) {
     subjects[e.side] = { policy: labelOf(e), enabled_on: enabled };
   }
 
-  // the transactions: the signer's, at their nonce, in their block
+  // the transactions: the signer's, at their nonce, in their block, and executed (receipt status 1): a reverted call
+  // did nothing, and the record cites every one
   const created = {};
   for (const e of ENTRIES) {
     const ch = chains[e.chain];
-    for (const t of e.txs) {
+    for (const [i, t] of e.txs.entries()) {
       const tx = await rpc(ch, 'eth_getTransactionByHash', [t.tx]);
       if (!tx) refuse(`transaction ${t.tx} of step ${e.step} is unknown to chain ${e.chain}`);
       if (lc(tx.from) !== lc(S)) refuse(`transaction ${t.tx} of step ${e.step} is from ${tx.from}, not the signer ${S}`);
       if (quantity(tx.nonce, `the nonce of ${t.tx}`) !== t.nonce) refuse(`transaction ${t.tx} of step ${e.step} has another nonce than the recorded ${t.nonce}`);
       if (tx.blockNumber === null || tx.blockNumber === undefined) refuse(`transaction ${t.tx} of step ${e.step} is not mined`);
       if (quantity(tx.blockNumber, `the block of ${t.tx}`) !== t.block) refuse(`transaction ${t.tx} of step ${e.step} is in another block than the recorded ${t.block}`);
+      const receipt = await rpc(ch, 'eth_getTransactionReceipt', [t.tx]);
+      const where = `transaction ${t.tx} of step ${e.step} (txs[${i}] of its entry in the private tracker)`;
+      if (!receipt) refuse(`${where} has no receipt on chain ${e.chain}`);
+      const status = typeof receipt.status === 'string' && /^0x[0-9a-fA-F]{1,64}$/.test(receipt.status) ? BigInt(receipt.status) : null;
+      if (status !== 1n) {
+        refuse(`${where} ${status === 0n ? 'reverted (receipt status 0)' : status === null ? 'has a receipt without a readable status' : `has the receipt status ${receipt.status}`}, not 1: the record cites executed transactions only`);
+      }
     }
     created[e.name] = e.create.block;
   }
@@ -382,7 +394,7 @@ async function confirm(plan, pin, pub, chains) {
 
 // ── the record ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** Replaces each predecessor address by its successor, anywhere in a value. */
+/** Replaces each predecessor address by its successor, anywhere in a value; M is the map of the value's chain. */
 const mapped = (v, M) => {
   if (Array.isArray(v)) return v.map((x) => mapped(x, M));
   if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, mapped(x, M)]));
@@ -418,9 +430,12 @@ function buildRecord(plan, pin, pub, chains, found) {
   };
   for (const c of CHAINS) {
     const side = PINNED[c].side;
-    // in the order of the live block, the fields wiring-check reads and only those
-    const read = Object.fromEntries(Object.entries(pub.wiring[side]).filter(([k]) => WIRING_FIELDS.has(k)));
-    wiring[side] = { ...mapped(read, plan.M), composersFromBlock: found.created[ADAPTER[c]] };
+    // in the order of the live block, the fields wiring-check reads and only those, each mapped on its own chain: the
+    // side's chain, except remoteAdapter, the remote chain's adapter
+    const other = CHAINS.find((x) => x !== c);
+    const read = Object.fromEntries(Object.entries(pub.wiring[side]).filter(([k]) => WIRING_FIELDS.has(k))
+      .map(([k, v]) => [k, mapped(v, plan.M[k === 'remoteAdapter' ? other : c])]));
+    wiring[side] = { ...read, composersFromBlock: found.created[ADAPTER[c]] };
   }
   const txs = [];
   for (const c of CHAINS) {
