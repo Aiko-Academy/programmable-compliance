@@ -585,10 +585,14 @@ contract RedeployDestTest is ForkBase {
 
     // ═══ adapter() ═══════════════════════════════════════════════════════════════════════════════════
 
+    /// NEW_WRAP is gated first, as the runbook orders it (dest-gate-eur, step 6, before dest-adapter, step 7):
+    /// adapter() requires it (R2b-7, carried item A; the refusals of an ungated NEW_WRAP are in
+    /// fork/RedeploySource.t.sol).
     function test_Adapter_OneCreate_BornOwnedBySWithSAsDelegate_NoPeerNoComposer() public {
         selectArbitrum();
         address script = _script();
         address w = _newWrapper(WRAP_EUR);
+        _gateLikeTheModel(w, WRAP_EUR, 3);
         uint64 nonce = vm.getNonce(S);
         _envAdapter(S, RECV_ADAPTER_EUR, w, "RECV_ADAPTER_EUR");
         Run memory r = _run(script, IRedeployDest.adapter.selector);
@@ -611,18 +615,23 @@ contract RedeployDestTest is ForkBase {
         assertEq(IEndpointDelegatesDest(ENDPOINT).delegates(RECV_ADAPTER_EUR), TEST_SAFE, "the old delegate stays the Safe");
     }
 
+    /// The wSGDX copy is gated (the model's first three, the same policies and names as the reception wEURX's list):
+    /// its underlying is the one thing adapter() can refuse.
     function test_Adapter_WrapperOfAnotherUnderlying_Refused() public {
         selectArbitrum();
         address script = _script();
         address sgd = _newWrapper(WRAP_SGD);
+        _gateLikeTheModel(sgd, WRAP_SGD, 3);
         _envAdapter(S, RECV_ADAPTER_EUR, sgd, "RECV_ADAPTER_EUR");
         _refusedBeforeAnyWrite(_run(script, IRedeployDest.adapter.selector), "adapter() over a wSGDX for a EURX model");
     }
 
+    /// NEW_WRAP is gated: the signer, then the missing variable, is the one fault of each run.
     function test_Adapter_WrongSignerOrMissingVariable_RefusedBeforeAnyWrite() public {
         selectArbitrum();
         address script = _script();
         address w = _newWrapper(WRAP_EUR);
+        _gateLikeTheModel(w, WRAP_EUR, 3);
         _envAdapter(makeAddr("not the owner"), RECV_ADAPTER_EUR, w, "RECV_ADAPTER_EUR");
         _refusedBeforeAnyWrite(_run(script, IRedeployDest.adapter.selector), "adapter() with a SIGNER that owns nothing");
         _envAdapter(S, RECV_ADAPTER_EUR, w, "");

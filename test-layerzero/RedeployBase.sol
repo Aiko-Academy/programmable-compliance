@@ -107,7 +107,7 @@ abstract contract RedeployBase is Script {
         if (_readAddress(target, "underlying()", "NEW_WRAP") != PolicyWrapperOZ4(model).underlying()) {
             revert(_why("NEW_WRAP's underlying() is not the model's"));
         }
-        address plugged = PolicyWrapperOZ4(target).policyManager();
+        address plugged = _readAddress(target, "policyManager()", "NEW_WRAP");
         if (plugged != address(0) && plugged != address(manager)) {
             revert(
                 _why(
@@ -189,7 +189,9 @@ abstract contract RedeployBase is Script {
     // ── the adapter's CREATE: MODEL_ADAPTER, NEW_WRAP, POSE_NAME (each chain's adapter() calls it) ──────────────────────
 
     /// @dev Deploys `new ComplianceOFTAdapter(NEW_WRAP, model.endpoint(), SIGNER)`: owned by SIGNER, SIGNER its endpoint
-    ///      delegate, no peer, no composer (later steps set them). NEW_WRAP must hold the model's underlying.
+    ///      delegate, no peer, no composer (later steps set them). NEW_WRAP must hold the model's underlying, and must
+    ///      already be what gate() leaves, against the model adapter's wrapper (_requireGated): the adapter keeps its
+    ///      wrapper for good, and no later step proves that wrapper gated.
     function _adapter() internal {
         address signer = _begin("adapter");
         address model = _envContract("MODEL_ADAPTER");
@@ -197,8 +199,9 @@ abstract contract RedeployBase is Script {
         string memory poseName = _envPoseName();
         address modelWrap = _readAddress(model, "policyWrapper()", "MODEL_ADAPTER");
         if (newWrap == modelWrap) revert(_why("NEW_WRAP is the model adapter's wrapper"));
-        _requireOwner(signer, _managerOf(modelWrap, "the model adapter's wrapper"), "the model's manager");
-        _requireOwner(signer, newWrap, "NEW_WRAP");
+        address manager = _managerOf(modelWrap, "the model adapter's wrapper");
+        _requireOwner(signer, manager, "the model's manager");
+        _requireGated(signer, manager, modelWrap, newWrap, "NEW_WRAP");
         address underlying = _readAddress(model, "underlyingToken()", "MODEL_ADAPTER");
         address newUnderlying = _readAddress(newWrap, "underlying()", "NEW_WRAP");
         if (newUnderlying != underlying) {
