@@ -13,14 +13,16 @@
 // flags, is refused, exit 2 with nothing printed: a silent fallback to the tracker's exports would let the eval run on
 // with the wrong set. After --extra (given once, with at least one pair) every argument but --redeploy is NAME=value,
 // NAME matching [A-Z][A-Z0-9_]* and the value an address; anything else is refused, naming it.
-// A refusal never echoes a value that is neither empty nor an address (a key typed by mistake, or expanded by the shell
-// from a variable, must not reach a log): it names the part before "=", or "a bare argument" when the argument has no
-// "=" and holds a run of 16 or more hex digits; a bare word without such a run is named as typed.
+// A refusal names an argument by the rule of ./shown.mjs (a key typed by mistake, or expanded by the shell from a
+// variable, must not reach a log): a bare word as typed only when it is kebab or an environment name holding an
+// underscore; a pair NAME=value whole only when NAME is name-shaped and the value empty or an address, "NAME"=<value
+// withheld> when only NAME is; anything else is withheld, saying why. A shape is no proof that a word holds no secret.
 // What is printed goes to eval: every value printed is an address (0x and 40 hex digits). A tracker value that is not
 // one is refused, naming its variable; an absent or null tracker value is not printed.
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { shown } from './shown.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -78,19 +80,6 @@ function tracker() {
 const USAGE = 'usage: corridor-env.mjs [--redeploy] [--extra NAME=0x<40 hex digits> ...]';
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 const VARIABLE = /^[A-Z][A-Z0-9_]*$/;
-const LONG_HEX = /[0-9a-fA-F]{16}/;
-/** How a refusal names an argument: as typed only when it can hold no secret (a bare word without a run of 16 hex
- *  digits, or a pair whose value is empty or an address); else the part before "=" with the value withheld, or "a bare
- *  argument". A part before "=" that holds such a run is withheld too. */
-function shown(a) {
-  const eq = a.indexOf('=');
-  if (eq < 0) return LONG_HEX.test(a) ? 'a bare argument holding a run of 16 or more hex digits (withheld)' : JSON.stringify(a);
-  const k = a.slice(0, eq);
-  const val = a.slice(eq + 1);
-  if (LONG_HEX.test(k)) return 'an argument whose part before "=" holds a run of 16 or more hex digits (withheld)';
-  if (val === '' || ADDRESS.test(val)) return JSON.stringify(a);
-  return k === '' ? 'an argument with nothing before "=" (its value withheld)' : `${JSON.stringify(k)}=<value withheld>`;
-}
 for (const a of args) if (a.startsWith('-') && a !== '--redeploy' && a !== '--extra') refuse(`unknown flag: ${shown(a)}; ${USAGE}`);
 const i = args.indexOf('--extra');
 if (i >= 0 && args.indexOf('--extra', i + 1) >= 0) refuse(`--extra is given twice (one --extra, then every NAME=value pair); ${USAGE}`);

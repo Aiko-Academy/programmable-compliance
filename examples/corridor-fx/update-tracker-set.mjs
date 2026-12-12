@@ -31,7 +31,8 @@
 //                 the replaced ones kept under generations[].
 //
 // Without --execute: prints the change, writes nothing. A refusal prints `update-tracker-set: refused: <reason>` and
-// exits 2, nothing written. apply() is the logic without the command line: it reads, never writes.
+// exits 2, nothing written. apply() is the logic without the command line: it reads, never writes. A refusal names a
+// step or an option by the rule of ./shown.mjs, and the log or forge's broadcast file only by a basename of their shape.
 import {
   readFileSync, writeFileSync, renameSync, lstatSync, realpathSync, openSync, fstatSync, closeSync,
   statSync, rmSync, constants as fsc,
@@ -41,6 +42,7 @@ import { join, dirname, resolve, basename, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getAddress, getCreateAddress, isAddress, id } from 'ethers';
 import { cheminSur } from '../../scripts/with-key.mjs';
+import { shown, shownPath } from './shown.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const TRACKER = join(ROOT, 'test-layerzero', 'deployments-leg', 'fx-corridor.json');
@@ -176,7 +178,8 @@ function logDirectory(given) {
 /** The log's text: in the accepted directory, not a link, a regular file of the user, mode 600. */
 function readLog(log, dir) {
   if (typeof log !== 'string' || log === '') refuse('the step log is required');
-  const name = basename(log);
+  const base = basename(log);
+  const name = shownPath(base);
   let s;
   try { s = lstatSync(log); } catch { refuse(`the log ${name} cannot be read`); }
   if (s.isSymbolicLink()) refuse(`the log ${name} is a link`);
@@ -184,7 +187,7 @@ function readLog(log, dir) {
   try { parent = realpathSync(dirname(resolve(log))); } catch { refuse(`the folder of the log ${name} cannot be read`); }
   if (parent !== dir) refuse(`the log ${name} lies outside the log directory`);
   let fd;
-  try { fd = openSync(join(dir, name), fsc.O_RDONLY | fsc.O_NOFOLLOW); } catch (e) {
+  try { fd = openSync(join(dir, base), fsc.O_RDONLY | fsc.O_NOFOLLOW); } catch (e) {
     refuse(e.code === 'ELOOP' ? `the log ${name} is a link` : `the log ${name} cannot be opened`);
   }
   try {
@@ -387,21 +390,6 @@ async function record(step, s, { pin: pin0, tracker: tracker0, log, logDir, broa
   return { pin, tracker };
 }
 
-const LONG_HEX = /[0-9a-fA-F]{16}/;
-/** How a refusal names a word it was given, the rule of corridor-env.mjs's shown() mirrored: as typed only when it can
- *  hold no secret (a bare word without a run of 16 hex digits, or a pair whose value is empty or an address); else the
- *  part before "=" with the value withheld, or "a bare argument". A part before "=" that holds such a run is withheld
- *  too. A key typed by mistake must not reach stderr. */
-function shown(a) {
-  const eq = a.indexOf('=');
-  if (eq < 0) return LONG_HEX.test(a) ? 'a bare argument holding a run of 16 or more hex digits (withheld)' : JSON.stringify(a);
-  const k = a.slice(0, eq);
-  const val = a.slice(eq + 1);
-  if (LONG_HEX.test(k)) return 'an argument whose part before "=" holds a run of 16 or more hex digits (withheld)';
-  if (val === '' || ADDRESS.test(val)) return JSON.stringify(a);
-  return k === '' ? 'an argument with nothing before "=" (its value withheld)' : `${JSON.stringify(k)}=<value withheld>`;
-}
-
 /** The logic without the command line. step: 'pin', 'seal-source' or a redeploy step; pin: the pin's JSON or null;
  *  tracker: the private tracker's JSON; head: the commit seal-source records; log, logDir, broadcast, rpc: what a
  *  redeploy step reads (rpc maps a chain id to its URL). Returns new { pin, tracker }, writes nothing, throws a Refusal. */
@@ -410,7 +398,7 @@ export async function apply(input) {
   if (step === 'pin') return pinFrom(input);
   if (step === 'seal-source') return seal(input);
   if (typeof step !== 'string' || !Object.hasOwn(STEPS, step)) {
-    refuse(`unknown step ${typeof step === 'string' ? shown(step) : JSON.stringify(step)}; steps: pin, seal-source, ${Object.keys(STEPS).join(', ')}`);
+    refuse(`${typeof step === 'string' ? `unknown step ${shown(step)}` : 'a step that is not a string (withheld)'}; steps: pin, seal-source, ${Object.keys(STEPS).join(', ')}`);
   }
   return record(step, STEPS[step], input);
 }
@@ -431,12 +419,14 @@ const LEGACY = {
 function legacy(step, log, execute) {
   const m = LEGACY[step];
   const pose = {};
-  for (const l of readFileSync(log, 'utf8').split('\n')) { const x = l.match(/POSE ([A-Z_]+)=(0x[0-9a-fA-F]{40})/); if (x) pose[x[1]] = x[2]; }
+  let text;
+  try { text = readFileSync(log, 'utf8'); } catch (e) { refuse(`the log ${shownPath(log)} cannot be read (${e.code ?? 'unreadable'})`); }
+  for (const l of text.split('\n')) { const x = l.match(/POSE ([A-Z_]+)=(0x[0-9a-fA-F]{40})/); if (x) pose[x[1]] = x[2]; }
   const tr = JSON.parse(readFileSync(TRACKER, 'utf8'));
   const c = tr[m.side].contracts;
   const gen = { date: new Date().toISOString(), etape: step, remplace: {} };
   for (const [k, name] of Object.entries(m.names)) {
-    if (!pose[k]) { console.error(`update-tracker-set: POSE ${k} absent from the log ${log}`); return 1; }
+    if (!pose[k]) { console.error(`update-tracker-set: POSE ${k} absent from the log ${shownPath(log)}`); return 1; }
     if (c[name] && c[name].toLowerCase() !== pose[k].toLowerCase()) gen.remplace[name] = c[name];
     console.log(`${m.side}.${name}: ${c[name] || '(new)'} -> ${pose[k]}`);
     c[name] = pose[k];
@@ -456,8 +446,8 @@ function exists(p) {
 }
 function readJson(p, what) {
   let text;
-  try { text = readFileSync(p, 'utf8'); } catch { refuse(`${what} ${rel(p)} cannot be read`); }
-  try { return JSON.parse(text); } catch { refuse(`${what} ${rel(p)} is not JSON`); }
+  try { text = readFileSync(p, 'utf8'); } catch { refuse(`${what} ${shownPath(rel(p))} cannot be read`); }
+  try { return JSON.parse(text); } catch { refuse(`${what} ${shownPath(rel(p))} is not JSON`); }
 }
 const readPin = () => (exists(PIN) ? readJson(PIN, 'the pin file') : null);
 
@@ -486,7 +476,8 @@ function head() {
 }
 
 /** The options and the other words; `at` holds each word's position, the words after the script's name counted from 1.
- *  An unknown option is named as shown() names it: whole when it can hold no secret, else its value withheld. */
+ *  An unknown option is named as shown() names it: whole only when name-shaped, its value only when empty or an address,
+ *  else withheld. */
 function options(argv) {
   const o = { execute: false, broadcast: null, rest: [], at: [] };
   for (let i = 0; i < argv.length; i++) {

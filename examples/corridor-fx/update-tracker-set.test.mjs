@@ -1321,16 +1321,35 @@ test('corridor-env refuses an unknown flag (the plan\'s old --reprise among them
 // unset).
 const EN_DASH = String.fromCodePoint(0x2013);
 const EM_DASH = String.fromCodePoint(0x2014);
+// R2b-2g, lead's ruling R3: an argument withheld because it holds a character outside ASCII (the dash a text editor or a
+// copied text puts for "-") is refused saying so, never echoed; any other withheld argument says which shape it misses.
+// Entries below carrying one of these reasons were named whole before R2b-2g; the rule now withholds them.
+const NON_ASCII_REASON = /holds a character outside ASCII letters, digits and punctuation/;
+const PAIR_SHAPE_REASON = /an argument whose part before "=" is not name-shaped/;
+/** An argument the rule withholds: exit 2, nothing on stdout, no window of 12 of its characters on stderr (the whole
+ *  argument when it is shorter), "withheld" and the reason said. */
+function assertArgumentWithheld(r, args, arg, reason) {
+  const veiled = (s) => s.replace(/[0-9a-fA-F]{16,}/g, (m) => `<${m.length} hex digits>`);
+  const shownArgs = JSON.stringify(args.map(veiled));
+  assert.equal(r.status, 2, `${shownArgs}: exit 2 (stdout: ${veiled(r.stdout).slice(0, 160)})`);
+  assert.equal(r.stdout, '', `${shownArgs}: nothing printed on stdout`);
+  assert.match(r.stderr, /refused/, `${shownArgs}: a refusal on stderr`);
+  const windows = arg.length < 12 ? [arg] : Array.from({ length: arg.length - 11 }, (_, i) => arg.slice(i, i + 12));
+  const seen = windows.filter((w) => r.stderr.includes(w));
+  assert.equal(seen.length, 0, `${shownArgs}: stderr shows ${seen.length} part(s) of the argument: ${veiled(r.stderr)}`);
+  assert.match(r.stderr, /withheld/i, `${shownArgs}: the refusal says the argument is withheld (stderr: ${veiled(r.stderr)})`);
+  assert.match(r.stderr, reason, `${shownArgs}: the refusal gives the reason ${reason} (stderr: ${veiled(r.stderr)})`);
+}
 const NOT_A_FLAG = [
   ['a positional word (the flag without its dashes)', () => ['redeploy']],
-  ['the flag typed with an en dash (U+2013)', () => [`${EN_DASH}redeploy`]],
-  ['the flag typed with an em dash (U+2014)', () => [`${EM_DASH}redeploy`]],
-  ['an en-dash flag before --extra', () => [`${EN_DASH}redeploy`, '--extra', `RETURN_RECEIVER=${addr()}`]],
+  ['the flag typed with an en dash (U+2013)', () => [`${EN_DASH}redeploy`], NON_ASCII_REASON],
+  ['the flag typed with an em dash (U+2014)', () => [`${EM_DASH}redeploy`], NON_ASCII_REASON],
+  ['an en-dash flag before --extra', () => [`${EN_DASH}redeploy`, '--extra', `RETURN_RECEIVER=${addr()}`], NON_ASCII_REASON],
   ['a positional word after --redeploy, before --extra', () => ['--redeploy', 'now', '--extra', `RETURN_RECEIVER=${addr()}`]],
   ['a NAME=value pair without --extra before it', () => [`RETURN_RECEIVER=${addr()}`]],
   ['an empty argument', () => ['']],
 ];
-for (const [what, argsOf] of NOT_A_FLAG) {
+for (const [what, argsOf, withheld] of NOT_A_FLAG) {
   test(`corridor-env refuses, before --extra, an argument that is not a known flag (exit 2, nothing printed): ${what}`, () => {
     const tree = treeCopy({ pin: pinFixture() });
     try {
@@ -1340,7 +1359,8 @@ for (const [what, argsOf] of NOT_A_FLAG) {
       assert.equal(r.stdout, '', `${JSON.stringify(args)}: nothing printed on stdout`);
       assert.match(r.stderr, /refused/, `${JSON.stringify(args)}: a refusal on stderr`);
       const bad = args.find((a) => a !== '--redeploy' && a !== '--extra');
-      if (bad) assert.ok(r.stderr.includes(bad), `${JSON.stringify(args)}: the refusal names ${JSON.stringify(bad)}`);
+      if (withheld) assertArgumentWithheld(r, args, bad, withheld);
+      else if (bad) assert.ok(r.stderr.includes(bad), `${JSON.stringify(args)}: the refusal names ${JSON.stringify(bad)}`);
     } finally { rmSync(tree, { recursive: true, force: true }); }
   });
 }
@@ -1382,24 +1402,24 @@ test('corridor-env: the known flags still run (--extra NAME=value adds a variabl
 // shell held), and a name that is not a variable name would reach an export line. The en and em dash are built from
 // their code points (EN_DASH, EM_DASH above), never typed.
 const AFTER_EXTRA = [
-  ['a flag typed with an en dash (U+2013)', () => [`${EN_DASH}redeploy`]],
-  ['a flag typed with an em dash (U+2014), after a pair', (a) => [`EXTRA_ONE=${a}`, `${EM_DASH}redeploy`]],
+  ['a flag typed with an en dash (U+2013)', () => [`${EN_DASH}redeploy`], NON_ASCII_REASON],
+  ['a flag typed with an em dash (U+2014), after a pair', (a) => [`EXTRA_ONE=${a}`, `${EM_DASH}redeploy`], NON_ASCII_REASON],
   ['a bare word (a name without "=", if dropped, the tracker\'s RETURN_RECEIVER would go unexported)', () => ['RETURN_RECEIVER']],
   ['NAME= (an empty value, if dropped, the tracker\'s RETURN_RECEIVER would go unexported)', () => ['RETURN_RECEIVER=']],
   ['=value (no name)', (a) => [`=${a}`]],
   ['a lower-case name', (a) => [`return_receiver=${a}`]],
   ['a mixed-case name', (a) => [`Return_Receiver=${a}`]],
-  ['a name that starts with a digit', (a) => [`1RETURN_RECEIVER=${a}`]],
+  ['a name that starts with a digit', (a) => [`1RETURN_RECEIVER=${a}`], PAIR_SHAPE_REASON],
   ['a name with a hyphen', (a) => [`RETURN-RECEIVER=${a}`]],
-  ['a name with a space', (a) => [`RETURN RECEIVER=${a}`]],
+  ['a name with a space', (a) => [`RETURN RECEIVER=${a}`], PAIR_SHAPE_REASON],
   ['an empty argument (a quoted variable left unset)', () => ['']],
   ['a bare word after a good pair', (a) => [`EXTRA_ONE=${a}`, 'EXTRA_TWO']],
   ['a flag typed after --extra (two dashes)', (a) => [`EXTRA_ONE=${a}`, '--bogus']],
   ['a flag typed after --extra (one dash)', (a) => [`EXTRA_ONE=${a}`, '-x']],
 ];
-for (const [what, tailOf] of AFTER_EXTRA) {
+for (const [what, tailOf, withheld] of AFTER_EXTRA) {
   for (const head of [['--extra'], ['--redeploy', '--extra']]) {
-    test(`corridor-env refuses, after --extra, what is not NAME=value (exit 2, nothing printed, the argument named): ${what}${head.length > 1 ? ', with --redeploy' : ''}`, () => {
+    test(`corridor-env refuses, after --extra, what is not NAME=value (exit 2, nothing printed, the argument ${withheld ? 'withheld' : 'named'}): ${what}${head.length > 1 ? ', with --redeploy' : ''}`, () => {
       const tree = treeCopy({ pin: pinFixture() });
       try {
         const tail = tailOf(addr());
@@ -1409,7 +1429,8 @@ for (const [what, tailOf] of AFTER_EXTRA) {
         assert.equal(r.status, 2, `${JSON.stringify(args)}: exit 2 (stdout: ${r.stdout.slice(0, 160)})`);
         assert.equal(r.stdout, '', `${JSON.stringify(args)}: nothing printed on stdout`);
         assert.match(r.stderr, /refused/, `${JSON.stringify(args)}: a refusal on stderr`);
-        if (bad) assert.ok(r.stderr.includes(bad), `${JSON.stringify(args)}: the refusal names ${JSON.stringify(bad)} (stderr: ${r.stderr})`);
+        if (withheld) assertArgumentWithheld(r, args, bad, withheld);
+        else if (bad) assert.ok(r.stderr.includes(bad), `${JSON.stringify(args)}: the refusal names ${JSON.stringify(bad)} (stderr: ${r.stderr})`);
       } finally { rmSync(tree, { recursive: true, force: true }); }
     });
   }
@@ -1592,19 +1613,22 @@ const WITHHELD_AFTER_EXTRA = [
   ['forge\'s key flag typed by habit, with its value', (v) => [`${FORGE_FLAG}=${v}`, v], FORGE_FLAG],
   ['a mixed-case name holding upper-case hex digits', (v) => [`Deployer_Key=0x${v.slice(2).toUpperCase()}`, v], 'Deployer_Key'],
   ['a hyphenated name holding a 64-hex value', (v) => [`DEPLOYER-KEY=${v}`, v], 'DEPLOYER-KEY'],
-  ['an em-dash flag with a 64-hex value', (v) => [`${EM_DASH}signer=${v}`, v], `${EM_DASH}signer`],
+  // R2b-2g, lead's ruling R3: the em-dash flag is withheld whole, its reason said (it was named before)
+  ['an em-dash flag with a 64-hex value', (v) => [`${EM_DASH}signer=${v}`, v], NON_ASCII_REASON, true],
   ['a bare run of 64 hex digits without its 0x', (v) => [v.slice(2), v], /a bare argument/i],
   ['no name before "=" and a 64-hex value', (v) => [`=${v}`, v], null],
   ['a lower-case name holding 128 hex digits (a signature, oversized)', () => { const w = `0x${hexRun(64)}`; return [`${KEY_NAME}=${w}`, w]; }, KEY_NAME],
 ];
-for (const [what, argOf, name] of WITHHELD_AFTER_EXTRA) {
+for (const [what, argOf, name, wholeWithheld] of WITHHELD_AFTER_EXTRA) {
   test(`corridor-env, after --extra, refuses ${what} without echoing the value (exit 2, nothing printed, no run of 16 hex digits of it on stderr)`, () => {
     const tree = treeCopy({ pin: pinFixture() });
     try {
       for (const head of [['--extra'], ['--redeploy', '--extra'], ['--extra', `EXTRA_ONE=${addr()}`]]) {
         const [arg, value] = argOf(`0x${hexRun(32)}`);
         const args = [...head, arg];
-        assertWithheld(envCli(tree, args), args, value, name);
+        const r = envCli(tree, args);
+        assertWithheld(r, args, value, name);
+        if (wholeWithheld) assertArgumentWithheld(r, args, arg, name);
       }
     } finally { rmSync(tree, { recursive: true, force: true }); }
   });
@@ -1971,10 +1995,13 @@ test('command line: an unknown option carrying a value is refused naming its par
 
 // Lead's ruling on the R2b-12b red report: the exit code of the exit line (written as soon as forge ends) and the
 // footer's must agree; a log where they differ is refused, naming the disagreement. Footer field order stays unchecked.
+// R2b-2g (U2 review, minor 3): the reason is pinned to the disagreement; /exit/i also matched the generic refusal of a
+// RUN-STEP line that is not this run's exit line, so folding the one into the other passed.
+const DISAGREES = /disagrees with the footer's exit=/;
 test('a body exit line whose exit= disagrees with the footer\'s is refused, the disagreement named, nothing written; both 0 is recorded', async () => {
   await eachRefused([
-    ['the exit line exit=1, the footer exit=0', (w) => asExitLine(`RUN-STEP exit=1 token=${w.T}`), /exit/i],
-    ['an exit line exit=137 beside run-step\'s exit=0, the footer exit=0', (w) => beforeExit(`RUN-STEP exit=137 token=${w.T}`), /exit/i],
+    ['the exit line exit=1, the footer exit=0', (w) => asExitLine(`RUN-STEP exit=1 token=${w.T}`), DISAGREES],
+    ['an exit line exit=137 beside run-step\'s exit=0, the footer exit=0', (w) => beforeExit(`RUN-STEP exit=137 token=${w.T}`), DISAGREES],
   ]);
 });
 
@@ -2048,4 +2075,510 @@ test('command line: a bare unknown option that is not name-shaped (--<64 hex>, -
     assert.equal(ok.status, 0, `control: pin --execute, exit 0 (stderr: ${ok.stderr})`);
     assert.ok(existsSync(pinPath), 'control: the pin file written');
   } finally { rmSync(tree, { recursive: true, force: true }); }
+});
+
+// ------------------------------------ R2b-2g: one rule for naming a given argument (examples/corridor-fx/shown.mjs)
+// The reviews of U2 (c2540864) and R2b-2e (1b5f0094): the bare-word rule "no run of 16 hex digits" printed whole a secret
+// that is not hex, typed as a step, a bare option or a flag; a padded base64 printed its part before "=" while saying the
+// value was withheld; the log path and the --broadcast path were printed as given. Lead's contract and ruling (R1 to R4):
+// a bare word is named only when it is kebab, /^-{0,2}[a-z][a-z0-9-]{0,39}$/, or an environment name holding an
+// underscore (40 characters at most), with no run of 16 hex digits; a pair's part before "=" only when it has one of
+// those shapes or /^[A-Za-z]+(?:[_-][A-Za-z0-9]+)+$/ (40 at most), its value only when empty or an address; a withheld
+// argument says which shape it misses, or that it holds a character outside ASCII; apply() names a step that is not a
+// string as such; the log path and the --broadcast path are named only when path-shaped (letters, digits, dot, slash,
+// hyphen and underscore, with no run of 16 hex digits). The rule itself is tested in shown.test.mjs; these tests drive
+// the two scripts. Every secret is drawn at run
+// time: for a hex value no run of 16 of its digits may reach stdout or stderr, for any other value no window of 12 of
+// its characters.
+const LOWER = 'abcdefghijklmnopqrstuvwxyz';
+const UPPER = LOWER.toUpperCase();
+const DIGITS = '0123456789';
+const drawFrom = (alphabet, n) => Array.from(randomBytes(n), (b) => alphabet[b % alphabet.length]).join('');
+/** A draw without a run of 16 hex digits: the old rule withheld such a run, so a value without one measures the rule
+ *  for a secret that is not hex. */
+const withoutHexRun = (draw) => { for (;;) { const v = draw(); if (!/[0-9a-fA-F]{16}/.test(v)) return v; } };
+/** Twelve words of 3 to 8 lower-case letters, the shape of a wallet's recovery phrase, joined by `sep`. */
+const mnemonic = (sep = ' ') => Array.from({ length: 12 }, () => drawFrom(LOWER, 3 + (randomBytes(1)[0] % 6))).join(sep);
+const base64Padded = () => withoutHexRun(() => randomBytes(32).toString('base64')); // 44 characters, one "="
+const base64PaddedTwice = () => withoutHexRun(() => randomBytes(31).toString('base64')); // 44 characters, "=="
+const base64Unpadded = () => withoutHexRun(() => randomBytes(32).toString('base64url')); // 43 characters
+const keyedUrl = () => `https://${drawFrom(LOWER, 8)}.example.invalid/v2/${withoutHexRun(() => drawFrom(UPPER + LOWER + DIGITS, 32))}`;
+/** 40 characters, a capital first: the shape of an environment name, which a bare word must not borrow. */
+const apiKey = () => withoutHexRun(() => drawFrom(UPPER, 1) + drawFrom(UPPER + DIGITS, 39));
+
+const isHex = (v) => /^(0x)?[0-9a-fA-F]+$/.test(v);
+/** The parts of `value` that `text` shows: runs of 16 of its hex digits (any case) for a hex value, else windows of 12
+ *  of its characters. */
+function partsShown(text, value) {
+  const t = String(text);
+  if (isHex(value)) {
+    const d = value.replace(/^0x/, '').toLowerCase();
+    return Array.from({ length: Math.max(0, d.length - 15) }, (_, i) => d.slice(i, i + 16)).filter((w) => t.toLowerCase().includes(w));
+  }
+  return Array.from({ length: Math.max(0, value.length - 11) }, (_, i) => value.slice(i, i + 12)).filter((w) => t.includes(w));
+}
+function veil(text, value) {
+  let t = String(text);
+  for (const w of [value, ...partsShown(t, value)]) if (w) t = t.split(w).join('<part of the value>');
+  return t.replace(/[0-9a-fA-F]{16,}/g, (m) => `<${m.length} hex digits>`).replace(/[A-Za-z0-9+/_-]{24,}/g, (m) => `<${m.length} characters>`);
+}
+/** A refusal that withholds `value`: its exit (2 unless `status` says otherwise, null for any but 0), a refusal line
+ *  (unless `refused` is null), no part of the value on stdout or stderr, and the word "withheld" on stderr. */
+function assertNotShown(r, value, what, { status = 2, refused = REFUSED } = {}) {
+  if (status === null) assert.notEqual(r.status, 0, `${what}: refused, exit not 0 (stderr: ${veil(r.stderr, value)})`);
+  else assert.equal(r.status, status, `${what}: exit ${status} (stdout: ${veil(r.stdout, value).slice(0, 200)}; stderr: ${veil(r.stderr, value)})`);
+  if (refused) assert.match(r.stderr, refused, `${what}: a refusal on stderr (${veil(r.stderr, value)})`);
+  for (const [stream, text] of [['stdout', r.stdout], ['stderr', r.stderr]]) {
+    const parts = partsShown(text, value);
+    assert.equal(parts.length, 0, `${what}: ${stream} shows ${parts.length} part(s) of the value: ${veil(text, value)}`);
+  }
+  assert.match(r.stderr, /withheld/i, `${what}: the refusal says what it withholds (stderr: ${veil(r.stderr, value)})`);
+}
+
+// [what, draw]: secrets that are not hex, each with no run of 16 hex digits.
+const NOT_HEX_SECRETS = [
+  ['a twelve-word mnemonic in one argument', () => mnemonic()],
+  ['a padded base64 of 44 characters ending in "="', base64Padded],
+  ['a padded base64 of 44 characters ending in "=="', base64PaddedTwice],
+  ['an https URL with a key of 32 characters in its path', keyedUrl],
+  ['an unpadded base64 of 43 characters', base64Unpadded],
+  ['an upper-case API key of 40 characters', apiKey],
+];
+
+test('command line: an unknown step that is a secret but not hex (a twelve-word mnemonic, a padded base64 ending in "=" or "==", an https URL with a key in its path, an unpadded base64, an upper-case API key) is refused without showing it (exit 2, no window of 12 of its characters on stdout or stderr, "withheld" said), with or without a log, nothing written; src-unknown is still named whole', () => {
+  const tree = treeCopy({ pin: pinFixture() });
+  try {
+    const bytes = () => ({ t: readFileSync(join(tree, TRACKER_REL)), p: readFileSync(join(tree, PIN_REL)) });
+    const before = bytes();
+    const log = join(tree, 'absent.log');
+    for (const [form, draw] of NOT_HEX_SECRETS) {
+      for (const argsOf of [(s) => [s], (s) => [s, '--execute'], (s) => [s, log, '--execute']]) {
+        const step = draw();
+        assertNotShown(cli(tree, argsOf(step)), step, `the unknown step, ${form}`);
+        assert.deepEqual(bytes(), before, `the unknown step, ${form}: tracker and pin as they were`);
+      }
+    }
+    for (const args of [['src-unknown'], ['src-unknown', log, '--execute']]) {
+      const r = cli(tree, args);
+      assert.equal(r.status, 2, `control: ${JSON.stringify(args)}, exit 2 (stderr: ${r.stderr})`);
+      assert.match(r.stderr, REFUSED);
+      assert.ok(r.stderr.includes('src-unknown'), `control: a name-shaped unknown step is named whole (stderr: ${r.stderr})`);
+    }
+    assert.deepEqual(bytes(), before, 'control: tracker and pin as they were');
+  } finally { rmSync(tree, { recursive: true, force: true }); }
+});
+
+// [what, draw returning the option and its secret]
+const NOT_HEX_OPTIONS = [
+  ['--<an unpadded base64 of 43 characters>', () => { const v = base64Unpadded(); return [`--${v}`, v]; }],
+  ['-<an unpadded base64 of 43 characters>', () => { const v = base64Unpadded(); return [`-${v}`, v]; }],
+  ['--<an upper-case API key of 40 characters>', () => { const v = apiKey(); return [`--${v}`, v]; }],
+  ['-<an upper-case API key of 40 characters>', () => { const v = apiKey(); return [`-${v}`, v]; }],
+  ['--<a padded base64 of 44 characters ending in "=">', () => { const v = base64Padded(); return [`--${v}`, v]; }],
+  ['--<a padded base64 of 44 characters ending in "==">', () => { const v = base64PaddedTwice(); return [`--${v}`, v]; }],
+  ['--<a twelve-word mnemonic joined by hyphens>', () => { const v = mnemonic('-'); return [`--${v}`, v]; }],
+  ['--<an https URL with a key in its path>', () => { const v = keyedUrl(); return [`--${v}`, v]; }],
+];
+
+test('command line: a bare unknown option or flag that is a secret but not hex (--<unpadded base64>, -<the same>, --<upper-case API key>, -<the same>, --<padded base64 ending in "=" or "==">, --<a mnemonic joined by hyphens>, --<keyed URL>) is refused without showing it (exit 2, "withheld" said), nothing written; --bogus and --exectue are still named whole, and pin --execute still writes the pin', () => {
+  const tree = treeCopy();
+  try {
+    const pinPath = join(tree, PIN_REL), trackerBytes = readFileSync(join(tree, TRACKER_REL));
+    for (const [form, draw] of NOT_HEX_OPTIONS) {
+      const runs = [
+        (opt) => ['pin', opt, '--execute'],
+        (opt) => ['pin', '--execute', opt],
+        (opt) => ['dest-wrap-sgd', join(tree, 'absent.log'), opt, '--execute'],
+      ];
+      for (const argsOf of runs) {
+        const [opt, value] = draw();
+        assertNotShown(cli(tree, argsOf(opt)), value, `the unknown option ${form}`);
+        assert.ok(!existsSync(pinPath), `the unknown option ${form}: no pin file written`);
+        assert.deepEqual(readFileSync(join(tree, TRACKER_REL)), trackerBytes, `the unknown option ${form}: the tracker as it was`);
+      }
+    }
+    for (const name of ['--bogus', '--exectue']) {
+      const r = cli(tree, ['pin', name, '--execute']);
+      assert.equal(r.status, 2, `control: ${name}, exit 2 (stderr: ${r.stderr})`);
+      assert.ok(r.stderr.includes(name), `control: ${name} is named whole (stderr: ${r.stderr})`);
+    }
+    const ok = cli(tree, ['pin', '--execute']);
+    assert.equal(ok.status, 0, `control: pin --execute, exit 0 (stderr: ${ok.stderr})`);
+    assert.ok(existsSync(pinPath), 'control: the pin file written');
+  } finally { rmSync(tree, { recursive: true, force: true }); }
+});
+
+// U2 review, minor 2: no test reached the branch that withholds a part before "=" holding a run of 16 hex digits; with it
+// removed, `pin --<64 hex>=1` printed "--<64 hex>"=<value withheld>, the key itself. Withheld before R2b-2g already.
+test('command line: an option whose part before "=" holds 64 hex digits (--<64 hex>=1, --0x<64 hex>=x, -<64 hex>=) is refused without echoing it, nothing written; forge\'s key flag with a value is named by its flag name, the value withheld', () => {
+  const tree = treeCopy();
+  try {
+    const pinPath = join(tree, PIN_REL), trackerBytes = readFileSync(join(tree, TRACKER_REL));
+    const forms = [
+      ['--<64 hex digits>=1', () => { const v = hexRun(32); return [`--${v}=1`, v]; }],
+      ['--0x<64 hex digits>=x', () => { const v = `0x${hexRun(32)}`; return [`--${v}=x`, v]; }],
+      ['-<64 hex digits>= (an empty value)', () => { const v = hexRun(32); return [`-${v}=`, v]; }],
+    ];
+    for (const [form, draw] of forms) {
+      for (const argsOf of [(opt) => ['pin', opt, '--execute'], (opt) => ['dest-wrap-sgd', join(tree, 'absent.log'), opt, '--execute']]) {
+        const [opt, value] = draw();
+        assertNotShown(cli(tree, argsOf(opt)), value, `the option ${form}`);
+        assert.ok(!existsSync(pinPath), `the option ${form}: no pin file written`);
+        assert.deepEqual(readFileSync(join(tree, TRACKER_REL)), trackerBytes, `the option ${form}: the tracker as it was`);
+      }
+    }
+    const value = `0x${hexRun(32)}`;
+    const r = cli(tree, ['pin', `${FORGE_FLAG}=${value}`, '--execute']);
+    assertNotShown(r, value, `${FORGE_FLAG}=<value>`);
+    assert.ok(r.stderr.includes(`"${FORGE_FLAG}"=<value withheld>`), `control: named as "${FORGE_FLAG}"=<value withheld> (stderr: ${masked(r.stderr)})`);
+    assert.ok(!existsSync(pinPath), 'control: no pin file written');
+  } finally { rmSync(tree, { recursive: true, force: true }); }
+});
+
+// U2 review, minor 2: apply() withholds an unknown step itself, but main() refuses an unknown step first, so no command
+// line test reaches apply()'s refusal. These call apply() directly.
+test('apply(): an unknown step holding 64 hex digits (bare, after 0x, a name holding them, before "=") is refused without echoing it; src-unknown is still named', async () => {
+  const forms = [
+    ['64 hex digits', () => { const v = hexRun(32); return [v, v]; }],
+    ['0x and 64 hex digits', () => { const v = `0x${hexRun(32)}`; return [v, v]; }],
+    ['a lower-case name holding 0x and 64 hex digits', () => { const v = `0x${hexRun(32)}`; return [`${KEY_NAME}=${v}`, v]; }],
+    ['64 hex digits before "="', () => { const v = hexRun(32); return [`${v}=1`, v]; }],
+  ];
+  for (const [form, draw] of forms) {
+    const [step, value] = draw();
+    const r = await tryApply({ step });
+    assertRefused(r, /withheld/i, `apply(), the unknown step ${form}`);
+    const parts = partsShown(r.error.message, value);
+    assert.equal(parts.length, 0, `apply(), the unknown step ${form}: the reason shows ${parts.length} run(s) of 16 of its hex digits: ${veil(r.error.message, value)}`);
+  }
+  assertRefused(await tryApply({ step: 'src-unknown' }), /src-unknown/, 'control: apply(), src-unknown is named');
+});
+
+test('apply(): an unknown step that is a secret but not hex (a mnemonic, a padded base64, a keyed URL, an unpadded base64, an upper-case API key) is refused without showing it, "withheld" said', async () => {
+  for (const [form, draw] of NOT_HEX_SECRETS) {
+    const step = draw();
+    const r = await tryApply({ step });
+    assertRefused(r, null, `apply(), the unknown step ${form}`);
+    const parts = partsShown(r.error.message, step);
+    assert.equal(parts.length, 0, `apply(), the unknown step ${form}: the reason shows ${parts.length} part(s) of it: ${veil(r.error.message, step)}`);
+    assert.match(r.error.message, /withheld/i, `apply(), the unknown step ${form}: the reason says what it withholds (${veil(r.error.message, step)})`);
+  }
+});
+
+// Lead's ruling R4: apply() given a step that is not a string names it as such, never echoing it.
+test('apply(): a step that is not a string (an object or a list holding a key, a number, true, null, none) is refused as "a step that is not a string (withheld)", never echoed', async () => {
+  const secret = `0x${hexRun(32)}`;
+  const cases = [
+    ['an object holding a key', { [KEY_NAME]: secret }],
+    ['a list holding forge\'s key flag and a key', [FORGE_FLAG, secret]],
+    ['a number', 412],
+    ['true', true],
+    ['null', null],
+    ['no step', undefined],
+  ];
+  for (const [what, step] of cases) {
+    const r = await tryApply({ step });
+    assertRefused(r, /a step that is not a string \(withheld\)/, `apply(), ${what}`);
+    const parts = partsShown(r.error.message, secret);
+    assert.equal(parts.length, 0, `apply(), ${what}: the reason shows ${parts.length} run(s) of 16 hex digits of the key: ${veil(r.error.message, secret)}`);
+  }
+});
+
+// Lead's ruling R3 in update-tracker-set: a step or an option typed with an en or em dash (a copied text) is withheld,
+// the refusal saying it holds a character outside ASCII.
+test('command line: a step or an option typed with an en or em dash (a copied text) is refused saying it holds a character outside ASCII, never echoing it, nothing written; seal-source typed with ASCII dashes still runs', () => {
+  const tree = treeCopy({ pin: pinFixture() });
+  try {
+    const bytes = () => ({ t: readFileSync(join(tree, TRACKER_REL)), p: readFileSync(join(tree, PIN_REL)) });
+    const before = bytes();
+    const cases = [
+      ['a step with an en dash', (a) => [a], `${EN_DASH}seal-source`],
+      ['a step with an em dash inside, before --execute', (a) => [a, '--execute'], `seal${EM_DASH}source`],
+      ['an option with an em dash', (a) => ['seal-source', a], `-${EM_DASH}execute`],
+      ['an option with an en dash and a 64-hex value', (a) => ['seal-source', a, '--execute'], `-${EN_DASH}broadcast=${hexRun(32)}`],
+    ];
+    for (const [what, argsOf, arg] of cases) {
+      const args = argsOf(arg);
+      assertArgumentWithheld(cli(tree, args), args, arg, NON_ASCII_REASON);
+      assert.deepEqual(bytes(), before, `${what}: tracker and pin as they were`);
+    }
+    const ok = cli(tree, ['seal-source']);
+    assert.equal(ok.status, 0, `control: seal-source without --execute, exit 0 (stderr: ${ok.stderr})`);
+    assert.deepEqual(bytes(), before, 'control: without --execute, nothing written');
+  } finally { rmSync(tree, { recursive: true, force: true }); }
+});
+
+// The log path: readLog names the log by its basename, and a legacy step's readFileSync threw ENOENT with the path, which
+// the top-level handler printed; a legacy log present without its POSE line was printed by name too (exit 1). A log path
+// is named only when path-shaped. run-step names its logs <UTC without colons>-<step>-<chain id>-<sim|broadcast>.log
+// (test-layerzero/run-step.mjs), always path-shaped, so they stay named.
+test('command line: a log argument holding 64 hex digits is refused without echoing it (a redeploy step: absent, after 0x, or a file of that name in the log directory with mode 644; a legacy step: absent, or present without a POSE line), nothing written; run-step\'s own log name and a path-shaped legacy log are still named, and the same run is then recorded', async () => {
+  const x = await wrapperSgdRun();
+  try {
+    const before = x.bytes();
+    const logDir = x.env.PC_STEP_LOG_DIR;
+    const redeploy = (log) => [x.w.step, log, '--broadcast', x.own, '--execute'];
+    const [absent, prefixed, mode644, legacyAbsent, legacyPresent] = Array.from({ length: 5 }, () => hexRun(32));
+    writeLog(logDir, mode644, logText(x.w), 0o644);
+    writeFileSync(join(x.tree, legacyPresent), 'forge printed no POSE line\n');
+    const cases = [
+      ['a redeploy step, the log absent', redeploy(absent), absent, {}],
+      ['a redeploy step, 0x and the log absent', redeploy(`0x${prefixed}`), prefixed, {}],
+      ['a redeploy step, the log in the log directory with mode 644', redeploy(join(logDir, mode644)), mode644, {}],
+      ['a legacy step, the log absent', ['dest', legacyAbsent, '--execute'], legacyAbsent, {}],
+      ['a legacy step, the log present without a POSE line', ['dest', legacyPresent, '--execute'], legacyPresent, { status: null, refused: null }],
+    ];
+    for (const [what, args, value, o] of cases) {
+      assertNotShown(await cliRun(x.tree, args, x.env), value, what, o);
+      assert.deepEqual(x.bytes(), before, `${what}: tracker and pin as they were`);
+    }
+    const real = `${new Date().toISOString().replace(/:/g, '')}-${x.w.step}-${ARBITRUM}-broadcast.log`;
+    writeLog(logDir, real, logText(x.w), 0o644);
+    const named = await cliRun(x.tree, redeploy(join(logDir, real)), x.env);
+    assert.equal(named.status, 2, `control: run-step's own log with mode 644, exit 2 (stderr: ${named.stderr})`);
+    assert.match(named.stderr, REFUSED);
+    assert.ok(named.stderr.includes(real), `control: run-step's own log name is named (stderr: ${named.stderr})`);
+    const legacy = await cliRun(x.tree, ['dest', join('logs', 'dest-run.log'), '--execute'], x.env);
+    assert.equal(legacy.status, 2, `control: an absent legacy log, exit 2 (stderr: ${legacy.stderr})`);
+    assert.ok(legacy.stderr.includes('dest-run.log'), `control: a path-shaped legacy log is named (stderr: ${legacy.stderr})`);
+    assert.deepEqual(x.bytes(), before, 'control: tracker and pin as they were');
+    const ok = await cliRun(x.tree, redeploy(x.log), x.env);
+    assert.equal(ok.status, 0, `control: the same run with its log, exit 0 (stderr: ${ok.stderr})`);
+    eqAddr(JSON.parse(readFileSync(join(x.tree, PIN_REL), 'utf8')).successor[ARBITRUM].WRAP_SGD, x.w.NEW, 'control: the successor in the pin');
+  } finally { await x.done(); }
+});
+
+test('control: apply() still names run-step\'s log of each step these tests drive (src-wrap, dest-wrap-sgd, dest-vlei-deploy, dest-composer, src-mirror-gate), refused with mode 644', async () => {
+  for (const step of Object.keys(KINDS)) {
+    const w = world(step);
+    const r = await attempt(w, { logMode: 0o644 });
+    assertRefused(r, /600/, `${step}: a log with mode 644`);
+    const name = logName(step, w.k.chain);
+    assert.ok(r.error.message.includes(name), `${step}: the refusal names run-step's log ${name} (got: ${r.error.message})`);
+  }
+});
+
+// The --broadcast path: readJson named it by rel(p) when it could not be read or was not JSON. It is named only when
+// path-shaped, as forge's own files are (broadcast/<script>/<chain id>/<function>-<timestamp>.json).
+test('command line: a --broadcast file holding 64 hex digits is refused without echoing it (absent, present and not JSON, a folder of that name, a name of that form under forge\'s folder), nothing written; a path-shaped absent file is still named, and the same run is then recorded', async () => {
+  const x = await wrapperSgdRun();
+  try {
+    const before = x.bytes();
+    const run = (file) => [x.w.step, x.log, '--broadcast', file, '--execute'];
+    const [absent, notJson, folder, inForge] = Array.from({ length: 4 }, () => hexRun(32));
+    writeFileSync(join(x.tree, notJson), 'not JSON\n');
+    const cases = [
+      ['absent', run(absent), absent],
+      ['present and not JSON', run(notJson), notJson],
+      ['a name of 64 hex digits under forge\'s folder', run(join(dirname(x.own), `${inForge}.json`)), inForge],
+    ];
+    for (const [what, args, value] of cases) {
+      assertNotShown(await cliRun(x.tree, args, x.env), value, `--broadcast, ${what}`);
+      assert.deepEqual(x.bytes(), before, `--broadcast, ${what}: tracker and pin as they were`);
+    }
+    // round 2 (lead's ruling: a path is named only by its basename): a folder of 64 hex digits is never shown, and the
+    // file under it is named by its name; nothing is withheld, so the refusal need not say so
+    const inFolder = await cliRun(x.tree, run(join('broadcast', folder, 'wrapper-latest.json')), x.env);
+    assert.equal(inFolder.status, 2, `--broadcast, a folder of 64 hex digits: exit 2 (stderr: ${masked(inFolder.stderr)})`);
+    assert.match(inFolder.stderr, REFUSED);
+    const shownRuns = partsShown(`${inFolder.stdout}${inFolder.stderr}`, folder);
+    assert.equal(shownRuns.length, 0, `--broadcast, a folder of 64 hex digits: ${shownRuns.length} run(s) of 16 of its hex digits shown (stderr: ${masked(inFolder.stderr)})`);
+    assert.ok(inFolder.stderr.includes('wrapper-latest.json'), `--broadcast, a folder of 64 hex digits: the file is named by its name (stderr: ${masked(inFolder.stderr)})`);
+    assert.deepEqual(x.bytes(), before, '--broadcast, a folder of 64 hex digits: tracker and pin as they were');
+    // relative to the tree, so that the temporary folder's own path never decides the control
+    const named = await cliRun(x.tree, run(join('broadcast', 'RedeployDest.s.sol', String(ARBITRUM), 'wrapper-0.json')), x.env);
+    assert.equal(named.status, 2, `control: an absent forge file, exit 2 (stderr: ${named.stderr})`);
+    assert.match(named.stderr, REFUSED);
+    assert.ok(named.stderr.includes('wrapper-0.json'), `control: a path-shaped forge file is named (stderr: ${named.stderr})`);
+    assert.deepEqual(x.bytes(), before, 'control: tracker and pin as they were');
+    const ok = await cliRun(x.tree, run(x.own), x.env);
+    assert.equal(ok.status, 0, `control: the same run with its own forge file, exit 0 (stderr: ${ok.stderr})`);
+  } finally { await x.done(); }
+});
+
+// corridor-env: its output is evaluated by a shell, its refusals go to stderr. [what, args of the secret, draw]
+const ENV_NOT_HEX = [
+  ['an upper-case API key of 40 characters as a flag (--<key>)', (s) => [`--${s}`], apiKey],
+  ['an upper-case API key after --extra, as a flag', (s) => ['--extra', `EXTRA_ONE=${addr()}`, `--${s}`], apiKey],
+  ['a padded base64 ending in "=" as a flag', (s) => [`--${s}`], base64Padded],
+  ['a padded base64 ending in "==" as a flag, after --redeploy', (s) => ['--redeploy', `--${s}`], base64PaddedTwice],
+  ['an unpadded base64 as a flag', (s) => [`--${s}`], base64Unpadded],
+  ['an upper-case API key typed bare, before --extra', (s) => [s], apiKey],
+  ['an upper-case API key typed bare, between --redeploy and --extra', (s) => ['--redeploy', s, '--extra', `EXTRA_ONE=${addr()}`], apiKey],
+  ['a twelve-word mnemonic typed bare, before --extra', (s) => [s], () => mnemonic()],
+  ['an upper-case API key after --extra', (s) => ['--extra', s], apiKey],
+  ['a twelve-word mnemonic after --extra', (s) => ['--extra', s], () => mnemonic()],
+  ['a padded base64 ending in "=" after --extra (read as NAME= with an empty value)', (s) => ['--extra', s], base64Padded],
+  ['a padded base64 ending in "==" after --extra, with --redeploy', (s) => ['--redeploy', '--extra', s], base64PaddedTwice],
+  ['an https URL with a key in its path after --extra', (s) => ['--extra', s], keyedUrl],
+  ['an https URL with a key in its path after a good pair', (s) => ['--extra', `EXTRA_ONE=${addr()}`, s], keyedUrl],
+];
+
+test('corridor-env refuses a secret that is not hex, typed as a flag, as a bare word before --extra or after it (an upper-case API key, a padded base64 ending in "=" or "==", an unpadded base64, a twelve-word mnemonic, a keyed URL), without showing it (exit 2, nothing printed, "withheld" said); NAME=0x<address> before --extra, NAME= after it and --bogus are still named whole', () => {
+  const tree = treeCopy({ pin: pinFixture() });
+  try {
+    for (const [what, argsOf, draw] of ENV_NOT_HEX) {
+      const secret = draw();
+      const r = envCli(tree, argsOf(secret));
+      assertNotShown(r, secret, `corridor-env, ${what}`, { refused: /^corridor-env: refused: /m });
+      assert.equal(r.stdout, '', `corridor-env, ${what}: nothing printed on stdout`);
+    }
+    const a = addr();
+    for (const [what, args, name] of [
+      ['a pair with an address, before --extra', [`EXTRA_ONE=${a}`], `EXTRA_ONE=${a}`],
+      ['a name with an empty value, after --extra', ['--extra', 'EXTRA_ONE='], 'EXTRA_ONE='],
+      ['--bogus after a good pair', ['--extra', `EXTRA_ONE=${a}`, '--bogus'], '--bogus'],
+    ]) {
+      const r = envCli(tree, args);
+      assert.equal(r.status, 2, `control: ${what}, exit 2 (stdout: ${r.stdout.slice(0, 160)})`);
+      assert.equal(r.stdout, '', `control: ${what}, nothing printed`);
+      assert.ok(r.stderr.includes(name), `control: ${what}, named whole (stderr: ${r.stderr})`);
+    }
+  } finally { rmSync(tree, { recursive: true, force: true }); }
+});
+
+// U2 review, minor 2, in corridor-env: the branch that withholds a part before "=" holding a run of 16 hex digits.
+// Withheld before R2b-2g already.
+test('corridor-env refuses a flag whose part before "=" holds 64 hex digits (--<64 hex>=1, before or after --extra) without echoing it (exit 2, nothing printed); forge\'s key flag with a value is named by its flag name, the value withheld', () => {
+  const tree = treeCopy({ pin: pinFixture() });
+  try {
+    for (const argsOf of [(f) => [f], (f) => ['--redeploy', f], (f) => ['--extra', `EXTRA_ONE=${addr()}`, f]]) {
+      const v = hexRun(32);
+      const r = envCli(tree, argsOf(`--${v}=1`));
+      assertNotShown(r, v, 'corridor-env, --<64 hex digits>=1', { refused: /^corridor-env: refused: /m });
+      assert.equal(r.stdout, '', 'corridor-env, --<64 hex digits>=1: nothing printed on stdout');
+    }
+    const v = `0x${hexRun(32)}`;
+    const r = envCli(tree, [`${FORGE_FLAG}=${v}`]);
+    assertNotShown(r, v, `corridor-env, ${FORGE_FLAG}=<value>`, { refused: /^corridor-env: refused: /m });
+    assert.ok(r.stderr.includes(`"${FORGE_FLAG}"=<value withheld>`), `control: named as "${FORGE_FLAG}"=<value withheld> (stderr: ${masked(r.stderr)})`);
+  } finally { rmSync(tree, { recursive: true, force: true }); }
+});
+
+// ------------------------- R2b-2g round 2: a path is named only by a basename of the shape of a log or a forge file
+// Security review f250f574, S1: shownPath named any path of letters, digits, ".", "/", "-" and "_" without a run of 16 hex
+// digits, so a base64url key, an upper-case API key, a JWT or a hyphen-joined mnemonic typed where the log or forge's
+// broadcast file goes was printed whole. Lead's ruling: a path is named only by its basename, and only when that basename
+// ends in ".log" or ".json", is made of letters, digits, ".", "-" and "_", holds no run of 16 hex digits and is 100
+// characters at most; anything else is withheld, the refusal naming the position (the log, forge's broadcast file) and
+// never the value. readLog, legacy() (both refusals) and readJson (both messages) follow it.
+
+/** A draw that does not start with "-": an argument that does would be read as an option, not as the path. */
+const notAnOption = (draw) => { for (;;) { const v = draw(); if (!v.startsWith('-')) return v; } };
+/** A JWT's shape: three base64url parts joined by dots, the header and payload JSON. Built at run time. */
+const jwtShape = () => withoutHexRun(() => [
+  Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url'),
+  Buffer.from(JSON.stringify({ sub: drawFrom(LOWER + DIGITS, 12), iat: 1765472400 + randomBytes(2).readUInt16BE() })).toString('base64url'),
+  randomBytes(32).toString('base64url'),
+].join('.'));
+// [what, draw]: what an operator might paste where a path goes; none holds a run of 16 hex digits
+const PATH_SECRETS = [
+  ['a 32-byte base64url key', () => notAnOption(base64Unpadded)],
+  ['an upper-case API key of 34 characters', () => withoutHexRun(() => drawFrom(UPPER, 1) + drawFrom(UPPER + DIGITS, 33))],
+  ['a JWT shape', jwtShape],
+  ['a twelve-word mnemonic joined by hyphens', () => mnemonic('-')],
+];
+const LOG_POSITION = /\bthe log\b/;
+const BROADCAST_POSITION = /forge's broadcast file/;
+
+test('command line: a secret typed as a redeploy step\'s log (a base64url key, an upper-case API key, a JWT shape, a hyphen-joined mnemonic; absent, or a file of that name in the log directory with mode 644) is refused without showing it, the log named as the position, nothing written; the same run is then recorded', async () => {
+  const x = await wrapperSgdRun();
+  try {
+    const before = x.bytes();
+    const logDir = x.env.PC_STEP_LOG_DIR;
+    const redeploy = (log) => [x.w.step, log, '--broadcast', x.own, '--execute'];
+    for (const [what, draw] of PATH_SECRETS) {
+      const absent = draw();
+      const present = draw();
+      writeLog(logDir, present, logText(x.w), 0o644);
+      for (const [where, log, value] of [['absent', absent, absent], ['in the log directory, mode 644', join(logDir, present), present]]) {
+        const r = await cliRun(x.tree, redeploy(log), x.env);
+        assertNotShown(r, value, `the log, ${what}, ${where}`);
+        assert.match(r.stderr, LOG_POSITION, `the log, ${what}, ${where}: the refusal names the position (stderr: ${veil(r.stderr, value)})`);
+        assert.deepEqual(x.bytes(), before, `the log, ${what}, ${where}: tracker and pin as they were`);
+      }
+    }
+    const ok = await cliRun(x.tree, redeploy(x.log), x.env);
+    assert.equal(ok.status, 0, `control: the same run with its log, exit 0 (stderr: ${ok.stderr})`);
+  } finally { await x.done(); }
+});
+
+test('command line: a secret typed as a legacy step\'s log (a base64url key, an upper-case API key, a JWT shape, a hyphen-joined mnemonic; absent, or present without a POSE line) is refused without showing it, the log named as the position, nothing written', async () => {
+  const x = await wrapperSgdRun();
+  try {
+    const before = x.bytes();
+    for (const [what, draw] of PATH_SECRETS) {
+      const absent = draw();
+      const present = draw();
+      writeFileSync(join(x.tree, present), 'forge printed no POSE line\n');
+      for (const [where, value, o] of [['absent', absent, {}], ['present without a POSE line', present, { status: null, refused: null }]]) {
+        const r = await cliRun(x.tree, ['dest', value, '--execute'], x.env);
+        assertNotShown(r, value, `a legacy log, ${what}, ${where}`, o);
+        assert.match(r.stderr, LOG_POSITION, `a legacy log, ${what}, ${where}: the refusal names the position (stderr: ${veil(r.stderr, value)})`);
+        assert.deepEqual(x.bytes(), before, `a legacy log, ${what}, ${where}: tracker and pin as they were`);
+      }
+    }
+  } finally { await x.done(); }
+});
+
+test('command line: a secret typed as forge\'s broadcast file (a base64url key, an upper-case API key, a JWT shape, a hyphen-joined mnemonic; absent, or present and not JSON) is refused without showing it, forge\'s broadcast file named as the position, nothing written; the same run is then recorded', async () => {
+  const x = await wrapperSgdRun();
+  try {
+    const before = x.bytes();
+    const run = (file) => [x.w.step, x.log, '--broadcast', file, '--execute'];
+    for (const [what, draw] of PATH_SECRETS) {
+      const absent = draw();
+      const present = draw();
+      writeFileSync(join(x.tree, present), 'not JSON\n');
+      for (const [where, value] of [['absent', absent], ['present and not JSON', present]]) {
+        const r = await cliRun(x.tree, run(value), x.env);
+        assertNotShown(r, value, `--broadcast, ${what}, ${where}`);
+        assert.match(r.stderr, BROADCAST_POSITION, `--broadcast, ${what}, ${where}: the refusal names the position (stderr: ${veil(r.stderr, value)})`);
+        assert.deepEqual(x.bytes(), before, `--broadcast, ${what}, ${where}: tracker and pin as they were`);
+      }
+    }
+    const ok = await cliRun(x.tree, run(x.own), x.env);
+    assert.equal(ok.status, 0, `control: the same run with its own forge file, exit 0 (stderr: ${ok.stderr})`);
+  } finally { await x.done(); }
+});
+
+test('command line: a log or a forge file is named by its basename only: under a folder holding a secret, the basename is named and the folder never shown (redeploy log, legacy log, --broadcast); logs/dest-run.log is named as dest-run.log, a forge file under broadcast/ by its file name; run-step\'s own log name, wrapper-0.json and run-latest.json stay named', async () => {
+  const x = await wrapperSgdRun();
+  try {
+    const before = x.bytes();
+    const logDir = x.env.PC_STEP_LOG_DIR;
+    for (const [what, draw] of PATH_SECRETS) {
+      const secret = draw();
+      for (const [where, args, base, position] of [
+        ['a redeploy log', [x.w.step, `${secret}/run.log`, '--broadcast', x.own, '--execute'], 'run.log', LOG_POSITION],
+        ['a legacy log', ['dest', `${secret}/dest-run.log`, '--execute'], 'dest-run.log', LOG_POSITION],
+        ['--broadcast', [x.w.step, x.log, '--broadcast', `${secret}/wrapper-0.json`, '--execute'], 'wrapper-0.json', BROADCAST_POSITION],
+      ]) {
+        const r = await cliRun(x.tree, args, x.env);
+        assert.equal(r.status, 2, `${where} under ${what}: exit 2 (stderr: ${veil(r.stderr, secret)})`);
+        assert.match(r.stderr, REFUSED);
+        const parts = partsShown(`${r.stdout}${r.stderr}`, secret);
+        assert.equal(parts.length, 0, `${where} under ${what}: the folder is shown, ${parts.length} part(s) of it (stderr: ${veil(r.stderr, secret)})`);
+        assert.ok(r.stderr.includes(base), `${where} under ${what}: the basename ${base} is named (stderr: ${veil(r.stderr, secret)})`);
+        assert.match(r.stderr, position, `${where} under ${what}: the position is named`);
+        assert.deepEqual(x.bytes(), before, `${where} under ${what}: tracker and pin as they were`);
+      }
+    }
+    for (const [what, args, base, folder] of [
+      ['logs/dest-run.log', ['dest', join('logs', 'dest-run.log'), '--execute'], 'dest-run.log', 'logs/'],
+      ['wrapper-0.json under broadcast/', [x.w.step, x.log, '--broadcast', join('broadcast', 'RedeployDest.s.sol', String(ARBITRUM), 'wrapper-0.json'), '--execute'], 'wrapper-0.json', 'RedeployDest.s.sol/'],
+      ['run-latest.json under broadcast/', [x.w.step, x.log, '--broadcast', join('broadcast', 'RedeployDest.s.sol', String(ARBITRUM), 'run-latest.json'), '--execute'], 'run-latest.json', 'RedeployDest.s.sol/'],
+    ]) {
+      const r = await cliRun(x.tree, args, x.env);
+      assert.equal(r.status, 2, `control: ${what}, exit 2 (stderr: ${r.stderr})`);
+      assert.ok(r.stderr.includes(base), `control: ${what} is named as ${base} (stderr: ${r.stderr})`);
+      assert.ok(!r.stderr.includes(folder), `control: ${what}: its folder ${folder} is not named (stderr: ${r.stderr})`);
+    }
+    const real = `${new Date().toISOString().replace(/:/g, '')}-${x.w.step}-${ARBITRUM}-broadcast.log`;
+    writeLog(logDir, real, logText(x.w), 0o644);
+    const named = await cliRun(x.tree, [x.w.step, join(logDir, real), '--broadcast', x.own, '--execute'], x.env);
+    assert.equal(named.status, 2, `control: run-step's own log with mode 644, exit 2 (stderr: ${named.stderr})`);
+    assert.ok(named.stderr.includes(real), `control: run-step's own log name is named (stderr: ${named.stderr})`);
+    assert.deepEqual(x.bytes(), before, 'control: tracker and pin as they were');
+  } finally { await x.done(); }
 });
