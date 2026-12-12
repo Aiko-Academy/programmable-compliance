@@ -7,7 +7,40 @@ import {ForkBase} from "./ForkBase.sol";
 import {AtelierPolicyManager} from "../AtelierPolicies.sol";
 import {PolicyWrapperOZ4} from "../PolicyWrapperOZ4.sol";
 import {VleiAttestationPolicy} from "../VleiAttestationPolicy.sol";
+import {ComplianceOFTAdapter} from "../ComplianceOFTAdapter.sol";
+import {ReturnReceiver} from "../ReturnReceiver.sol";
 import {PoseVlei} from "../PoseVlei.s.sol";
+
+/// The getters through which a conduit names its wrapper: policyWrapper() on an adapter, wrapper() on a return
+/// receiver, wrapperSgd() on the arrival composer.
+interface IVleiConduitGetters {
+    function policyWrapper() external view returns (address);
+    function wrapper() external view returns (address);
+    function wrapperSgd() external view returns (address);
+    function endpoint() external view returns (address);
+}
+
+/// A stand-in for a new arrival composer on Arbitrum Sepolia: code at an address and the getter through which a
+/// composer names its delivery wrapper (wrapperSgd(), as ArrivalComposerFX).
+contract ArrivalComposerStandIn {
+    address public immutable wrapperSgd;
+
+    constructor(address wrapperSgd_) {
+        wrapperSgd = wrapperSgd_;
+    }
+}
+
+/// A stand-in for one contract given as the successor of both an adapter and a return receiver: it answers
+/// policyWrapper() and wrapper() with the same wrapper.
+contract AdapterAndReceiverStandIn {
+    address public immutable policyWrapper;
+    address public immutable wrapper;
+
+    constructor(address wrapper_) {
+        policyWrapper = wrapper_;
+        wrapper = wrapper_;
+    }
+}
 
 /// Version 1 of the vLEI policy (deployments/fx-corridor.json generation.vlei.replaces): its configuration has five
 /// fields, without the reliance terms (its configOf answers 5 words at the pinned block).
@@ -73,7 +106,31 @@ contract OriginForwarder {
 ///           configurePolicy reads none of them.
 ///         - the new vLEI policy, in the configurePolicy tests: `new VleiAttestationPolicy(<pinned manager>, S)`, as
 ///           deployPolicy builds it, so that a configurePolicy test fails on configurePolicy only.
-///         - the new return receiver (Sepolia): an address given code, standing for R2b-7's returnReceiver().
+///         - the new return receiver (Sepolia): a ReturnReceiver over a ComplianceOFTAdapter for the new wrapper, both
+///           deployed by S as R2b-7's adapter() and returnReceiver() deploy them, so that its wrapper() answers the new
+///           wrapper.
+///         - the new composer (Arbitrum Sepolia, where a test declares the old one a conduit): ArrivalComposerStandIn.
+///
+///         R2b-9b, the two rules CopySanctionsWrapper.s.sol carries:
+///         - in deployPolicy() and in configurePolicy(), NEW_WRAP is the model's twin: its underlying(), name(),
+///           symbol() and decimals() answer MODEL_WRAP's bytes and its owner() is SIGNER. The live reception wrapper
+///           sits on the model's manager and is owned by S (Arbitrum Sepolia, read at the pinned block): no other
+///           check tells it from the successor. The refusal names the getter that differs (underlying, name(),
+///           symbol, decimals; `name()` with its parentheses, since other refusals say "names") or the owner, and
+///           NEW_WRAP.
+///         - in configurePolicy(), which alone reads CONDUITS, for each pair: the new address answers NEW_WRAP
+///           through each getter by which the old address answers MODEL_WRAP (policyWrapper(), wrapper(),
+///           wrapperSgd()); an old address that answers MODEL_WRAP through none of the three is refused, naming it; a
+///           new address that answers another wrapper, or none, is refused, naming it. An old address named in two
+///           pairs is refused, naming it; so is a new address given to two different old conduits.
+///         Each of these refusals has its accepted control in the same test: the step as the redeploy runs it.
+///         Where the pinned state would let another rule refuse first, the test builds, on the fork only, the state
+///         in which only the rule under test can refuse, and says so.
+///         Three older refusals stay told apart from the two rules, which refuse the same input: a SIGNER that owns
+///         NEW_WRAP but not the manager is refused naming the manager; a conduit mapped to itself is refused saying
+///         "itself"; a new conduit without code is refused saying "no code".
+///         One refusal of the script has no test here: an empty rootAid in the root file. The script reads a fixed
+///         path that profile lz opens for reading only, and forge answers a file read before any mock.
 ///
 ///         Every expected value is a literal from an independent source: deployments/fx-corridor.json (generation.vlei:
 ///         pinned root, verifier, max age, role masks, reliance terms), PredecessorFacts.t.sol (addresses), cast keccak
@@ -122,6 +179,8 @@ contract VleiPolicyRedeployTest is ForkBase {
     bytes4 internal constant TRANSFER = 0xa9059cbb;
     bytes4 internal constant TRANSFER_FROM = 0x23b872dd;
     uint256 internal constant CONFIG_SLOT = 1; // VleiAttestationPolicy._cfg (forge inspect ... storageLayout)
+    // AtelierPolicyManager._owner: slot 5 holds S on both managers (cast storage at the pinned blocks, 2026-12-12).
+    bytes32 internal constant MANAGER_OWNER_SLOT = bytes32(uint256(5));
 
     // Sepolia (PredecessorFacts, from the trackers' source.contracts).
     address internal constant WRAP_SRC = 0x738DE4A03a18891e07Ff001323cA4d150d4B2C84;
@@ -146,6 +205,16 @@ contract VleiPolicyRedeployTest is ForkBase {
     address internal constant VALIDATOR_DST = 0x73f7587bed5c0988dBA9513e61CACa2016edD98e;
     address internal constant ZK_POLICY_DST = 0xF06E68B2ba0596b6b5aceaf14A73e2df46D51057;
     address internal constant COMPOSER_ARBITRUM_FX = 0x36145Dd3E3b8f5dFa4b4044B1d80Ee5c5b9f356a;
+    // The live reception wrapper and the two underlyings (PredecessorFacts; read by cast at the pinned block on
+    // 2026-12-12: WRAP_EUR is owned by S, on MANAGER_DST, over EURX, named "Policy Wrapper wEURX", symbol "wEURX").
+    address internal constant WRAP_EUR = 0x85711D76479fcB145Fa98de4322CA361b129BAe0;
+    address internal constant EURX_ARBITRUM = 0x939731bADd5c55070f563CD0a5293e835586C91F;
+    address internal constant SGDX_ARBITRUM = 0x48660bD73791264D1cED1b3451e313a85d58c15b;
+
+    // Sepolia (PredecessorFacts): the LayerZero endpoint of the source adapter, and the beneficiary gate, a contract
+    // of the source side that answers none of the three conduit getters (read by cast at the pinned block).
+    address internal constant ENDPOINT_SEPOLIA = 0x6EDCE65403992e310A62460808c4b910D972f10f;
+    address internal constant BENEFICIARY_GATE = 0xE833f363AbB0f601eA3d0Fcbb871C1cC589f236B;
 
     /// One corridor side, as the step on that chain sees it.
     struct Leg {
@@ -170,6 +239,9 @@ contract VleiPolicyRedeployTest is ForkBase {
     PoseVlei internal script;
     string[] private envNames;
     string[] private envValues;
+    // The new adapter and the new return receiver this test deployed for a wrapper, one of each per wrapper.
+    mapping(address wrapper => address) private adapterOf;
+    mapping(address wrapper => address) private receiverOf;
 
     function setUp() public override {
         super.setUp();
@@ -216,22 +288,23 @@ contract VleiPolicyRedeployTest is ForkBase {
         _refused("deployPolicy()", _words("NEW_WRAP"), "deployPolicy with NEW_WRAP unset");
     }
 
+    /// The wrapper is the model's twin (the model's getters, created by S) left without a manager, so that only the
+    /// missing manager can refuse it.
     function test_Arbitrum_Deploy_RefusesANewWrapperWithoutManager() public {
         Leg memory l = _arbitrum();
-        vm.prank(S);
-        address bare = address(new PolicyWrapperOZ4(IERC20(PolicyWrapperOZ4(l.modelWrap).underlying()), "w", "w", 18));
+        address bare = _twinWithManager(l, address(0));
         assertEq(PolicyWrapperOZ4(bare).policyManager(), address(0), "precondition: the wrapper has no manager");
         _deployEnv(l, bare);
         _refused("deployPolicy()", _words("manager"), "deployPolicy for a wrapper with no manager");
     }
 
+    /// The wrapper is the model's twin attached to another manager, so that only its manager can refuse it.
     function test_Arbitrum_Deploy_RefusesANewWrapperOnAnotherManager() public {
         Leg memory l = _arbitrum();
-        vm.startPrank(S);
+        vm.prank(S);
         AtelierPolicyManager other = new AtelierPolicyManager(S, false);
-        address w = address(new PolicyWrapperOZ4(IERC20(PolicyWrapperOZ4(l.modelWrap).underlying()), "w", "w", 18));
-        PolicyWrapperOZ4(w).setPolicyManager(address(other));
-        vm.stopPrank();
+        address w = _twinWithManager(l, address(other));
+        assertEq(PolicyWrapperOZ4(w).policyManager(), address(other), "precondition: the wrapper is attached to the other manager");
         assertEq(other.owner(), S, "precondition: S owns the other manager, so only the model comparison can refuse");
         _deployEnv(l, w);
         _refused("deployPolicy()", _words("manager"), "deployPolicy for a wrapper attached to another manager than the model's");
@@ -481,7 +554,8 @@ contract VleiPolicyRedeployTest is ForkBase {
     function test_Sepolia_Configure_MapsTheReturnReceiversConduit_AndCopiesTheVerifier() public {
         Leg memory l = _sepolia();
         (address w, address p) = _readyToConfigure(l);
-        address rr = _standInReturnReceiver();
+        address rr = _newReturnReceiver(w);
+        assertEq(IVleiConduitGetters(rr).wrapper(), w, "fixture: the new return receiver names the new wrapper");
         _mustSucceed(_call("configurePolicy()"), "configurePolicy()");
         VleiAttestationPolicy pol = VleiAttestationPolicy(p);
         assertTrue(pol.isConduit(w, rr), "the new return receiver is a conduit of the new wrapper");
@@ -500,9 +574,10 @@ contract VleiPolicyRedeployTest is ForkBase {
 
     function test_Sepolia_Configure_RefusesAConduitTheModelDoesNotHold() public {
         Leg memory l = _sepolia();
-        _readyToConfigure(l);
+        (address w,) = _readyToConfigure(l);
         assertEq(VleiAttestationPolicy(l.modelPolicy).isConduit(l.modelWrap, SRC_ADAPTER_FX), false, "precondition: not a conduit of the model");
-        _env("CONDUITS", string.concat(vm.toString(SRC_ADAPTER_FX), ":", vm.toString(_standInReturnReceiver())));
+        // The pair names the old adapter and its own successor (the new adapter): only the old side is wrong.
+        _env("CONDUITS", _pair(SRC_ADAPTER_FX, _newAdapter(w)));
         _refused("configurePolicy()", _words(vm.toString(SRC_ADAPTER_FX)), "configurePolicy with a pair whose old address is not a conduit");
     }
 
@@ -532,7 +607,7 @@ contract VleiPolicyRedeployTest is ForkBase {
         _env("VERIFIERS", vm.toString(VERIFIER));
         _mustSucceed(_call("configurePolicy()"), "configurePolicy() with one verifier");
         assertTrue(VleiAttestationPolicy(p).isVerifier(VERIFIER), "the model's verifier is registered on the new policy");
-        assertTrue(VleiAttestationPolicy(p).isConduit(w, _standInReturnReceiver()), "the return receiver's pair is mapped");
+        assertTrue(VleiAttestationPolicy(p).isConduit(w, _newReturnReceiver(w)), "the return receiver's pair is mapped");
         _listsComplete(l, w, p);
     }
 
@@ -571,6 +646,506 @@ contract VleiPolicyRedeployTest is ForkBase {
         assertEq(p.code.length, 0, "precondition: the Arbitrum stand-in policy has no code on Sepolia");
         _configureEnv(a, w, p);
         _refused("configurePolicy()", _wrongChainWords(s), "configurePolicy with the Arbitrum step's environment on Sepolia");
+    }
+
+    // ═════════════════════════════════════════ R2b-9b: NEW_WRAP is the model's twin ══════════════════════════════════
+
+    // ── Arbitrum Sepolia, deployPolicy ───────────────────────────────────────────────────────────────
+
+    /// The live reception wrapper as it stands at the pinned block: on the model's manager and owned by S. Only its
+    /// getters tell it from the delivery wrapper's successor.
+    function test_Arbitrum_Deploy_RefusesTheLiveReceptionWrapperAsNewWrap() public {
+        Leg memory l = _arbitrum();
+        _liveReceptionWrapperFacts(l);
+        _deployEnv(l, WRAP_EUR);
+        _refusedNotTheTwin("deployPolicy()", WRAP_EUR, "deployPolicy with the live reception wrapper as NEW_WRAP");
+        _deployAccepted(l, _newWrapper(l, 4));
+    }
+
+    /// The reverse: the reception wrapper as the model (given a vLEI policy on the fork only, see _receptionModel),
+    /// the live delivery wrapper as NEW_WRAP.
+    function test_Arbitrum_Deploy_RefusesTheLiveDeliveryWrapperAgainstTheReceptionModel() public {
+        Leg memory r = _receptionModel();
+        _deployEnv(r, WRAP_SGD);
+        _refusedNotTheTwin(
+            "deployPolicy()", WRAP_SGD, "deployPolicy with the live delivery wrapper as NEW_WRAP of the reception model"
+        );
+        _deployAccepted(r, _receptionTwin(r));
+    }
+
+    /// A new wrapper over EURX, as the reception wrapper's redeploy builds it, given as the delivery wrapper's successor.
+    function test_Arbitrum_Deploy_RefusesANewWrapperOverAnotherUnderlying() public {
+        Leg memory l = _arbitrum();
+        assertEq(PolicyWrapperOZ4(l.modelWrap).underlying(), SGDX_ARBITRUM, "precondition: the model wraps SGDX");
+        address eur = _wrapperBy(l, S, EURX_ARBITRUM, "Policy Wrapper wEURX", "wEURX", 18, 4);
+        _deployEnv(l, eur);
+        _refusedNotTheTwin("deployPolicy()", eur, "deployPolicy with a new wrapper over EURX as NEW_WRAP");
+        _deployAccepted(l, _newWrapper(l, 4));
+    }
+
+    function test_Arbitrum_Deploy_RefusesATwinOwnedByAnotherAccount() public {
+        Leg memory l = _arbitrum();
+        address w = _twinOwnedByAnotherAccount(l);
+        _deployEnv(l, w);
+        _refusedNotOwnedBySigner("deployPolicy()", w, "deployPolicy with a twin owned by another account than SIGNER");
+        _deployAccepted(l, _newWrapper(l, 4));
+    }
+
+    function test_Arbitrum_Deploy_RefusesEachGetterDifferingInTurn() public {
+        Leg memory l = _arbitrum();
+        _eachGetterInTurn(l, "deployPolicy()", EURX_ARBITRUM);
+        _deployAccepted(l, _newWrapper(l, 4));
+    }
+
+    // ── Arbitrum Sepolia, configurePolicy ────────────────────────────────────────────────────────────
+
+    /// At the pinned block the live reception wrapper holds the model's first three policies, so the list rule would
+    /// refuse it. On the fork only, S appends the sanctions policy to it: its list is then the model's first four,
+    /// the state in which only the twin rule can refuse it.
+    function test_Arbitrum_Configure_RefusesTheLiveReceptionWrapperAsNewWrap() public {
+        Leg memory l = _arbitrum();
+        _liveReceptionWrapperFacts(l);
+        address[4] memory fourth = [l.head[3], address(0), address(0), address(0)];
+        _append(l, WRAP_EUR, fourth, 1);
+        address p = _newPolicy(l);
+        _configureEnv(l, WRAP_EUR, p);
+        _refusedNotTheTwin("configurePolicy()", WRAP_EUR, "configurePolicy with the live reception wrapper as NEW_WRAP");
+        assertEq(
+            AtelierPolicyManager(l.manager).getPolicies(WRAP_EUR, TRANSFER).length,
+            4,
+            "the live reception wrapper's list is left as it was"
+        );
+        _configureAccepted(l, _newWrapper(l, 4), p);
+    }
+
+    /// The reverse: the reception wrapper as the model, its list the live delivery wrapper's five followed by its own
+    /// vLEI policy (fork only, see _receptionModel), so that only the twin rule can refuse the live delivery wrapper.
+    function test_Arbitrum_Configure_RefusesTheLiveDeliveryWrapperAgainstTheReceptionModel() public {
+        Leg memory r = _receptionModel();
+        AtelierPolicyManager m = AtelierPolicyManager(r.manager);
+        address p = _newPolicy(r);
+        _configureEnv(r, WRAP_SGD, p);
+        _refusedNotTheTwin(
+            "configurePolicy()", WRAP_SGD, "configurePolicy with the live delivery wrapper as NEW_WRAP of the reception model"
+        );
+        assertEq(m.getPolicies(WRAP_SGD, TRANSFER).length, 5, "the live delivery wrapper's list is left as it was");
+        _configureAcceptedOnTheReceptionModel(r, _receptionTwin(r), p);
+        assertEq(m.getPolicies(WRAP_SGD, TRANSFER).length, 5, "accepted control: the live delivery wrapper's list is unchanged");
+    }
+
+    function test_Arbitrum_Configure_RefusesANewWrapperOverAnotherUnderlying() public {
+        Leg memory l = _arbitrum();
+        assertEq(PolicyWrapperOZ4(l.modelWrap).underlying(), SGDX_ARBITRUM, "precondition: the model wraps SGDX");
+        // Over EURX, as the reception wrapper's redeploy builds it, yet carrying the model's first four policies, so
+        // that only the twin rule can refuse it.
+        address eur = _wrapperBy(l, S, EURX_ARBITRUM, "Policy Wrapper wEURX", "wEURX", 18, 4);
+        address p = _newPolicy(l);
+        _configureEnv(l, eur, p);
+        _refusedNotTheTwin("configurePolicy()", eur, "configurePolicy with a new wrapper over EURX as NEW_WRAP");
+        _configureAccepted(l, _newWrapper(l, 4), p);
+    }
+
+    function test_Arbitrum_Configure_RefusesATwinOwnedByAnotherAccount() public {
+        Leg memory l = _arbitrum();
+        address w = _twinOwnedByAnotherAccount(l);
+        address p = _newPolicy(l);
+        _configureEnv(l, w, p);
+        _refusedNotOwnedBySigner("configurePolicy()", w, "configurePolicy with a twin owned by another account than SIGNER");
+        _configureAccepted(l, _newWrapper(l, 4), p);
+    }
+
+    function test_Arbitrum_Configure_RefusesEachGetterDifferingInTurn() public {
+        Leg memory l = _arbitrum();
+        _eachGetterInTurn(l, "configurePolicy()", EURX_ARBITRUM);
+        _configureAccepted(l, _newWrapper(l, 4), _newPolicy(l));
+    }
+
+    // ── Ethereum Sepolia, deployPolicy and configurePolicy ───────────────────────────────────────────
+
+    function test_Sepolia_Deploy_RefusesATwinOwnedByAnotherAccount() public {
+        Leg memory l = _sepolia();
+        address w = _twinOwnedByAnotherAccount(l);
+        _deployEnv(l, w);
+        _refusedNotOwnedBySigner("deployPolicy()", w, "deployPolicy with a twin owned by another account than SIGNER");
+        _deployAccepted(l, _newWrapper(l, 4));
+    }
+
+    function test_Sepolia_Deploy_RefusesEachGetterDifferingInTurn() public {
+        Leg memory l = _sepolia();
+        _eachGetterInTurn(l, "deployPolicy()", makeAddr("another underlying"));
+        _deployAccepted(l, _newWrapper(l, 4));
+    }
+
+    function test_Sepolia_Configure_RefusesATwinOwnedByAnotherAccount() public {
+        Leg memory l = _sepolia();
+        address w = _twinOwnedByAnotherAccount(l);
+        address p = _newPolicy(l);
+        _configureEnv(l, w, p);
+        _refusedNotOwnedBySigner("configurePolicy()", w, "configurePolicy with a twin owned by another account than SIGNER");
+        _configureAccepted(l, _newWrapper(l, 4), p);
+    }
+
+    function test_Sepolia_Configure_RefusesEachGetterDifferingInTurn() public {
+        Leg memory l = _sepolia();
+        _eachGetterInTurn(l, "configurePolicy()", makeAddr("another underlying"));
+        _configureAccepted(l, _newWrapper(l, 4), _newPolicy(l));
+    }
+
+    // ═════════════════════════════════════════ R2b-9b: each new conduit names NEW_WRAP ═══════════════════════════════
+
+    /// The model's one conduit, the return receiver, names the model through wrapper(): its successor must answer
+    /// NEW_WRAP there.
+    function test_Sepolia_Configure_RefusesAReceiverSuccessorThatDoesNotNameNewWrap() public {
+        Leg memory l = _sepolia();
+        (address w, address p) = _readyToConfigure(l);
+        assertEq(
+            IVleiConduitGetters(RETURN_RECEIVER).wrapper(),
+            l.modelWrap,
+            "precondition: the old return receiver names the model through wrapper()"
+        );
+        address[3] memory wrong;
+        wrong[0] = _returnReceiverOver(SRC_ADAPTER_FX, l.modelWrap);
+        wrong[1] = _newReturnReceiver(_newWrapper(l, 4));
+        wrong[2] = makeAddr("code that answers no getter");
+        vm.etch(wrong[2], hex"00");
+        string[3] memory what = [
+            "configurePolicy with a receiver successor whose wrapper() is the model",
+            "configurePolicy with a receiver successor whose wrapper() is another new wrapper",
+            "configurePolicy with a successor that has code and answers no wrapper()"
+        ];
+        for (uint256 i; i < 3; ++i) {
+            _env("CONDUITS", _pair(RETURN_RECEIVER, wrong[i]));
+            _refused("configurePolicy()", _words(vm.toString(wrong[i])), what[i]);
+        }
+        _configureAccepted(l, w, p);
+        for (uint256 i; i < 3; ++i) {
+            assertFalse(VleiAttestationPolicy(p).isConduit(w, wrong[i]), "accepted control: no refused successor is a conduit");
+        }
+    }
+
+    /// On the fork only, the old policy's owner declares the old adapter a conduit of the model: an adapter names its
+    /// wrapper through policyWrapper().
+    function test_Sepolia_Configure_RefusesAnAdapterSuccessorThatDoesNotNameNewWrap() public {
+        Leg memory l = _sepolia();
+        (address w, address p) = _readyToConfigure(l);
+        _declareModelConduit(l, SRC_ADAPTER_FX);
+        assertEq(
+            IVleiConduitGetters(SRC_ADAPTER_FX).policyWrapper(),
+            l.modelWrap,
+            "precondition: the old adapter names the model through policyWrapper()"
+        );
+        address adapter = _newAdapter(w);
+        address rr = _newReturnReceiver(w);
+        vm.prank(S);
+        address overModel = address(new ComplianceOFTAdapter(l.modelWrap, ENDPOINT_SEPOLIA, S));
+
+        _env("CONDUITS", string.concat(_pair(RETURN_RECEIVER, rr), ",", _pair(SRC_ADAPTER_FX, overModel)));
+        _refused(
+            "configurePolicy()",
+            _words(vm.toString(overModel)),
+            "configurePolicy with an adapter successor whose policyWrapper() is the model"
+        );
+        // The two successors swapped: each names NEW_WRAP, but not through the getter of the old address it replaces.
+        _env("CONDUITS", string.concat(_pair(RETURN_RECEIVER, adapter), ",", _pair(SRC_ADAPTER_FX, rr)));
+        _refused(
+            "configurePolicy()", _words(vm.toString(adapter), vm.toString(rr)), "configurePolicy with the two successors swapped"
+        );
+
+        // Accepted control: each old conduit mapped to its own successor.
+        _env("CONDUITS", string.concat(_pair(RETURN_RECEIVER, rr), ",", _pair(SRC_ADAPTER_FX, adapter)));
+        _mustSucceed(_call("configurePolicy()"), "accepted control: configurePolicy() with both conduits mapped");
+        VleiAttestationPolicy pol = VleiAttestationPolicy(p);
+        assertTrue(pol.isConduit(w, rr), "accepted control: the new return receiver is a conduit of the new wrapper");
+        assertTrue(pol.isConduit(w, adapter), "accepted control: the new adapter is a conduit of the new wrapper");
+        assertFalse(pol.isConduit(w, overModel), "accepted control: the refused successor is not a conduit");
+        _listsComplete(l, w, p);
+    }
+
+    /// On the fork only, the old policy's owner declares the beneficiary gate a conduit of the model: the gate has
+    /// code and answers none of the three getters, so nothing ties a successor to it.
+    function test_Sepolia_Configure_RefusesAnOldConduitThatNamesTheModelThroughNoGetter() public {
+        Leg memory l = _sepolia();
+        (address w, address p) = _readyToConfigure(l);
+        assertGt(BENEFICIARY_GATE.code.length, 0, "precondition: the beneficiary gate has code");
+        assertFalse(
+            _namesThroughAGetter(BENEFICIARY_GATE, l.modelWrap),
+            "precondition: the gate names the model through none of the three getters"
+        );
+        _declareModelConduit(l, BENEFICIARY_GATE);
+        // Its pair maps it to a contract that names NEW_WRAP (through wrapperSgd()): only the old side can refuse.
+        address next = _composerStandIn(w);
+        _env("CONDUITS", string.concat(_pair(RETURN_RECEIVER, _newReturnReceiver(w)), ",", _pair(BENEFICIARY_GATE, next)));
+        _refused(
+            "configurePolicy()",
+            _words(vm.toString(BENEFICIARY_GATE)),
+            "configurePolicy with an old conduit that names the model through no getter"
+        );
+        _configureAccepted(l, w, p);
+        assertFalse(VleiAttestationPolicy(p).isConduit(w, next), "accepted control: the refused pair's successor is not a conduit");
+    }
+
+    /// On the fork only, the old policy's owner declares the old composer a conduit of the model (it is none at the
+    /// pinned block): a composer names its delivery wrapper through wrapperSgd().
+    function test_Arbitrum_Configure_RefusesAComposerSuccessorThatDoesNotNameNewWrap() public {
+        Leg memory l = _arbitrum();
+        (address w, address p) = _readyToConfigure(l);
+        _declareModelConduit(l, COMPOSER_ARBITRUM_FX);
+        assertEq(
+            IVleiConduitGetters(COMPOSER_ARBITRUM_FX).wrapperSgd(),
+            l.modelWrap,
+            "precondition: the old composer names the model through wrapperSgd()"
+        );
+        address[2] memory wrong = [_composerStandIn(l.modelWrap), _composerStandIn(WRAP_EUR)];
+        string[2] memory what = [
+            "configurePolicy with a composer successor whose wrapperSgd() is the model",
+            "configurePolicy with a composer successor whose wrapperSgd() is the live reception wrapper"
+        ];
+        for (uint256 i; i < 2; ++i) {
+            _env("CONDUITS", _pair(COMPOSER_ARBITRUM_FX, wrong[i]));
+            _refused("configurePolicy()", _words(vm.toString(wrong[i])), what[i]);
+        }
+
+        // Accepted control: the successor whose wrapperSgd() is NEW_WRAP.
+        address next = _composerStandIn(w);
+        _env("CONDUITS", _pair(COMPOSER_ARBITRUM_FX, next));
+        _mustSucceed(_call("configurePolicy()"), "accepted control: configurePolicy() with the composer mapped");
+        assertTrue(VleiAttestationPolicy(p).isConduit(w, next), "accepted control: the new composer is a conduit of the new wrapper");
+        assertFalse(VleiAttestationPolicy(p).isConduit(w, wrong[0]), "accepted control: a refused successor is not a conduit");
+        _listsComplete(l, w, p);
+    }
+
+    /// One old conduit named in two pairs: both successors name NEW_WRAP through wrapper(), so only the repetition of
+    /// the old address can refuse them.
+    function test_Sepolia_Configure_RefusesAnOldConduitMappedToTwoSuccessors() public {
+        Leg memory l = _sepolia();
+        (address w, address p) = _readyToConfigure(l);
+        address first = _newReturnReceiver(w);
+        address second = _returnReceiverOver(_newAdapter(w), w);
+        assertTrue(first != second, "fixture: two return receivers");
+        assertEq(IVleiConduitGetters(second).wrapper(), w, "fixture: the second one names the new wrapper too");
+        _env("CONDUITS", string.concat(_pair(RETURN_RECEIVER, first), ",", _pair(RETURN_RECEIVER, second)));
+        _refused(
+            "configurePolicy()",
+            _words(vm.toString(RETURN_RECEIVER)),
+            "configurePolicy with one old conduit mapped to two successors"
+        );
+        _configureAccepted(l, w, p);
+        assertFalse(VleiAttestationPolicy(p).isConduit(w, second), "accepted control: one successor per old conduit");
+    }
+
+    // ═════════════════════════════════════════ R2b-9b: refusals the script held without a test ═══════════════════════
+
+    /// S owns the model wrapper, and a wrapper is its own twin: only the comparison of the two addresses can refuse
+    /// it. In configurePolicy the list rule would refuse the pinned model as NEW_WRAP too (its list ends with the old
+    /// policy, which SIGNER does not own), so that half runs on the reception model of the fork (see _receptionModel),
+    /// whose own vLEI policy S owns: with that wrapper as MODEL_WRAP and NEW_WRAP and that policy as MODEL_POLICY and
+    /// NEW_POLICY every other rule passes, and the model's own configuration would be rewritten under the new root.
+    function test_Arbitrum_DeployAndConfigure_RefuseNewWrapEqualToModelWrap() public {
+        Leg memory l = _arbitrum();
+        assertEq(PolicyWrapperOZ4(l.modelWrap).owner(), S, "precondition: S owns the model wrapper");
+        string memory what = "deployPolicy with NEW_WRAP equal to MODEL_WRAP";
+        _deployEnv(l, l.modelWrap);
+        Run memory run = _refused("deployPolicy()", _words("MODEL_WRAP"), what);
+        _names(run.reason, _words("NEW_WRAP"), what);
+        _deployAccepted(l, _newWrapper(l, 4));
+
+        Leg memory r = _receptionModel();
+        what = "configurePolicy with NEW_WRAP equal to MODEL_WRAP and NEW_POLICY equal to MODEL_POLICY";
+        _configureEnv(r, r.modelWrap, r.modelPolicy);
+        run = _refused("configurePolicy()", _words("MODEL_WRAP"), what);
+        _names(run.reason, _words("NEW_WRAP"), what);
+        assertEq(
+            VleiAttestationPolicy(r.modelPolicy).configOf(r.modelWrap).rootAid, OLD_ROOT, "the model's configuration keeps its root"
+        );
+        _configureAcceptedOnTheReceptionModel(r, _receptionTwin(r), _newPolicy(r));
+    }
+
+    /// A vLEI policy's manager is immutable, and the manager's addPolicy calls the policy's onInstall, which only its
+    /// own manager may call: no policy of this tree can sit in another manager's list. To reach the refusal the test
+    /// makes the model policy answer another manager for this one getter (vm.mockCall), then clears it.
+    function test_Arbitrum_DeployAndConfigure_RefuseAModelPolicyThatAnswersAnotherManager() public {
+        Leg memory l = _arbitrum();
+        (address w, address p) = _readyToConfigure(l);
+        address other = address(new AtelierPolicyManager(S, false));
+        vm.mockCall(l.modelPolicy, abi.encodeWithSignature("policyManager()"), abi.encode(other));
+        assertEq(VleiAttestationPolicy(l.modelPolicy).policyManager(), other, "fixture: the model policy answers another manager");
+        string memory what = "a model policy whose manager is not the model wrapper's";
+        _deployEnv(l, w);
+        Run memory r = _refused("deployPolicy()", _words("MODEL_POLICY"), what);
+        _names(r.reason, _words("manager"), what);
+        _configureEnv(l, w, p);
+        r = _refused("configurePolicy()", _words("MODEL_POLICY"), what);
+        _names(r.reason, _words("manager"), what);
+        vm.clearMockedCalls();
+        _deployAccepted(l, w);
+        _configureAccepted(l, w, p);
+    }
+
+    /// SIGNER owns the new policy, so that only its manager can refuse it.
+    function test_Arbitrum_Configure_RefusesANewPolicyBuiltOnAnotherManager() public {
+        Leg memory l = _arbitrum();
+        address w = _newWrapper(l, 4);
+        address other = address(new AtelierPolicyManager(S, false));
+        address foreign = address(new VleiAttestationPolicy(other, S));
+        assertEq(VleiAttestationPolicy(foreign).owner(), S, "precondition: SIGNER owns the new policy");
+        string memory what = "configurePolicy with a new policy built on another manager";
+        _configureEnv(l, w, foreign);
+        Run memory r = _refused("configurePolicy()", _words("NEW_POLICY"), what);
+        _names(r.reason, _words("manager"), what);
+        _configureAccepted(l, w, _newPolicy(l));
+    }
+
+    function test_Arbitrum_Configure_RefusesAVerifierNamedTwice() public {
+        Leg memory l = _arbitrum();
+        (address w, address p) = _readyToConfigure(l);
+        string memory what = "configurePolicy with one verifier named twice in VERIFIERS";
+        _env("VERIFIERS", string.concat(vm.toString(VERIFIER), ",", vm.toString(VERIFIER)));
+        Run memory r = _refused("configurePolicy()", _words("VERIFIERS"), what);
+        _names(r.reason, _words(vm.toString(VERIFIER)), what);
+        _configureAccepted(l, w, p);
+    }
+
+    /// The old return receiver is a conduit of the model and has code: only the mapping onto itself is wrong. The
+    /// getter rule refuses the same pair too (the old receiver does not name NEW_WRAP), naming the same address: the
+    /// reason must say what is wrong, "itself".
+    function test_Sepolia_Configure_RefusesAConduitMappedToItself() public {
+        Leg memory l = _sepolia();
+        (address w, address p) = _readyToConfigure(l);
+        assertGt(RETURN_RECEIVER.code.length, 0, "precondition: the old return receiver has code");
+        string memory what = "configurePolicy with a conduit mapped to itself";
+        _env("CONDUITS", _pair(RETURN_RECEIVER, RETURN_RECEIVER));
+        Run memory r = _refused("configurePolicy()", _words(vm.toString(RETURN_RECEIVER)), what);
+        _names(r.reason, _words("itself"), what);
+        _configureAccepted(l, w, p);
+        assertFalse(VleiAttestationPolicy(p).isConduit(w, RETURN_RECEIVER), "accepted control: the old receiver is not carried over");
+    }
+
+    /// The getter rule refuses an address without code too (it answers no getter), naming the same address: the
+    /// reason must say what is wrong, "no code", so that a step run before its conduit exists reads its cause.
+    function test_Sepolia_Configure_RefusesANewConduitWithoutCode() public {
+        Leg memory l = _sepolia();
+        (address w, address p) = _readyToConfigure(l);
+        // The address the new return receiver would have: S's next creation, not made.
+        address predicted = vm.computeCreateAddress(S, vm.getNonce(S));
+        assertEq(predicted.code.length, 0, "precondition: no code at S's next CREATE address");
+        string memory what = "configurePolicy with a new conduit that has no code";
+        _env("CONDUITS", _pair(RETURN_RECEIVER, predicted));
+        Run memory r = _refused("configurePolicy()", _words(vm.toString(predicted)), what);
+        _names(r.reason, _words("no code"), what);
+        _configureAccepted(l, w, p);
+        assertFalse(VleiAttestationPolicy(p).isConduit(w, predicted), "accepted control: the address without code is not a conduit");
+    }
+
+    function test_Sepolia_Configure_RefusesTheSamePairTwice() public {
+        Leg memory l = _sepolia();
+        (address w, address p) = _readyToConfigure(l);
+        address rr = _newReturnReceiver(w);
+        _env("CONDUITS", string.concat(_pair(RETURN_RECEIVER, rr), ",", _pair(RETURN_RECEIVER, rr)));
+        _refused(
+            "configurePolicy()", _words(vm.toString(RETURN_RECEIVER), vm.toString(rr)), "configurePolicy with the same pair twice"
+        );
+        _configureAccepted(l, w, p);
+    }
+
+    /// Two old conduits mapped to one successor. The same pair twice (above) is refused for its old address first; here
+    /// the old addresses differ. On the fork only, the old policy's owner declares the old adapter a conduit of the
+    /// model beside the return receiver, and the successor is a stand-in that answers NEW_WRAP through both
+    /// policyWrapper() and wrapper(): every other rule passes, so that only the repetition of the new address can
+    /// refuse the second pair.
+    function test_Sepolia_Configure_RefusesTwoOldConduitsMappedToOneSuccessor() public {
+        Leg memory l = _sepolia();
+        (address w, address p) = _readyToConfigure(l);
+        _declareModelConduit(l, SRC_ADAPTER_FX);
+        assertEq(
+            IVleiConduitGetters(SRC_ADAPTER_FX).policyWrapper(), l.modelWrap, "precondition: the old adapter names the model"
+        );
+        assertEq(IVleiConduitGetters(RETURN_RECEIVER).wrapper(), l.modelWrap, "precondition: the old receiver names the model");
+        vm.prank(S);
+        address both = address(new AdapterAndReceiverStandIn(w));
+        assertEq(IVleiConduitGetters(both).policyWrapper(), w, "fixture: the successor names NEW_WRAP through policyWrapper()");
+        assertEq(IVleiConduitGetters(both).wrapper(), w, "fixture: the successor names NEW_WRAP through wrapper()");
+        _env("CONDUITS", string.concat(_pair(RETURN_RECEIVER, both), ",", _pair(SRC_ADAPTER_FX, both)));
+        _refused("configurePolicy()", _words(vm.toString(both)), "configurePolicy with two old conduits mapped to one successor");
+
+        // Accepted control: each old conduit mapped to its own successor.
+        address rr = _newReturnReceiver(w);
+        address adapter = _newAdapter(w);
+        _env("CONDUITS", string.concat(_pair(RETURN_RECEIVER, rr), ",", _pair(SRC_ADAPTER_FX, adapter)));
+        _mustSucceed(_call("configurePolicy()"), "accepted control: configurePolicy() with one successor per old conduit");
+        VleiAttestationPolicy pol = VleiAttestationPolicy(p);
+        assertTrue(pol.isConduit(w, rr), "accepted control: the new return receiver is a conduit of the new wrapper");
+        assertTrue(pol.isConduit(w, adapter), "accepted control: the new adapter is a conduit of the new wrapper");
+        assertFalse(pol.isConduit(w, both), "accepted control: the refused successor is not a conduit");
+        _listsComplete(l, w, p);
+    }
+
+    /// SIGNER owns NEW_WRAP and, for configurePolicy, NEW_POLICY, but not the manager: the twin rule and the policy's
+    /// owner accept it, so that only the manager's owner can refuse it, and the reason must name the manager. (A SIGNER
+    /// that owns nothing, as in the RefusesAWrongSigner tests, is refused for the wrapper's owner as well.)
+    function test_Arbitrum_DeployAndConfigure_RefuseASignerThatOwnsTheTwinButNotTheManager() public {
+        Leg memory l = _arbitrum();
+        address x = makeAddr("owner of the twin, not of the manager");
+        address w = _twinOwnedBy(l, x);
+        address p = address(new VleiAttestationPolicy(l.manager, x));
+        assertEq(AtelierPolicyManager(l.manager).owner(), S, "precondition: S owns the manager, not the signer");
+        assertEq(vm.load(l.manager, MANAGER_OWNER_SLOT), bytes32(uint256(uint160(S))), "precondition: the manager's owner slot");
+
+        string memory what = "deployPolicy with a SIGNER that owns NEW_WRAP but not the manager";
+        _deployEnv(l, w);
+        _env("SIGNER", vm.toString(x));
+        Run memory r = _refused("deployPolicy()", _words("manager"), what);
+        _names(r.reason, _words("SIGNER", vm.toString(x)), what);
+        what = "configurePolicy with a SIGNER that owns NEW_WRAP and NEW_POLICY but not the manager";
+        _configureEnv(l, w, p);
+        _env("SIGNER", vm.toString(x));
+        r = _refused("configurePolicy()", _words("manager"), what);
+        _names(r.reason, _words("SIGNER", vm.toString(x)), what);
+
+        // Accepted control: on the fork only, the same signer owns the manager too; the same environments are accepted.
+        vm.store(l.manager, MANAGER_OWNER_SLOT, bytes32(uint256(uint160(x))));
+        assertEq(AtelierPolicyManager(l.manager).owner(), x, "fixture: the signer owns the manager");
+        _deployEnv(l, w);
+        _env("SIGNER", vm.toString(x));
+        address predicted = vm.computeCreateAddress(x, vm.getNonce(x));
+        r = _call("deployPolicy()");
+        _mustSucceed(r, "accepted control: deployPolicy() signed by the owner of the twin and of the manager");
+        assertEq(_creates(r.diff), 1, "accepted control: deployPolicy creates one contract");
+        assertEq(VleiAttestationPolicy(predicted).owner(), x, "accepted control: the new policy is owned by the signer");
+        _configureEnv(l, w, p);
+        _env("SIGNER", vm.toString(x));
+        _mustSucceed(_call("configurePolicy()"), "accepted control: configurePolicy() signed by the owner of all three");
+        assertEq(VleiAttestationPolicy(p).configOf(w).rootAid, NEW_ROOT, "accepted control: the new root");
+        assertTrue(VleiAttestationPolicy(p).isVerifier(VERIFIER), "accepted control: the model's verifier");
+        _listsComplete(l, w, p);
+    }
+
+    /// NEW_POLICY already last in NEW_WRAP's lists, as a stopped run leaves it, but with `from` and `to` swapped in
+    /// its parameter names: on both selectors, then on transferFrom only.
+    function test_Arbitrum_Configure_RefusesANewPolicyAlreadyLastWithOtherParameterNames() public {
+        Leg memory l = _arbitrum();
+        bytes32[] memory other = new bytes32[](3);
+        (other[0], other[1], other[2]) = (NAME_TO, NAME_FROM, NAME_AMOUNT);
+
+        (address w, address p) = _readyToConfigure(l);
+        _appendLast(l, w, p, other, other);
+        _refused(
+            "configurePolicy()", _words("parameter"), "configurePolicy with NEW_POLICY last under other parameter names on both selectors"
+        );
+
+        (w, p) = _readyToConfigure(l);
+        _appendLast(l, w, p, _legNames(), other);
+        _refused(
+            "configurePolicy()", _words("parameter"), "configurePolicy with NEW_POLICY last under other parameter names on transferFrom"
+        );
+
+        // Accepted control: last on both selectors with the model's names; only the verifier and the configuration
+        // are sent.
+        (w, p) = _readyToConfigure(l);
+        _appendLast(l, w, p, _legNames(), _legNames());
+        Run memory r = _call("configurePolicy()");
+        _mustSucceed(r, "accepted control: configurePolicy() with NEW_POLICY already last under the model's names");
+        assertEq(r.txs, 2, "accepted control: setVerifier and setConfig, no append");
+        _listsComplete(l, w, p);
     }
 
     // ═════════════════════════════════════════ shared bodies ═════════════════════════════════════════════════════════
@@ -755,6 +1330,199 @@ contract VleiPolicyRedeployTest is ForkBase {
         _listsComplete(l, w, p);
     }
 
+    // ── R2b-9b: shared bodies ────────────────────────────────────────────────────────────────────────
+
+    /// What the pinned block holds for the live reception wrapper: all that the script compared before R2b-9b.
+    function _liveReceptionWrapperFacts(Leg memory l) internal view {
+        PolicyWrapperOZ4 live = PolicyWrapperOZ4(WRAP_EUR);
+        assertEq(live.policyManager(), l.manager, "precondition: the live reception wrapper is on the model's manager");
+        assertEq(live.owner(), S, "precondition: the live reception wrapper is owned by S");
+        assertEq(live.underlying(), EURX_ARBITRUM, "precondition: the live reception wrapper wraps EURX");
+        assertEq(PolicyWrapperOZ4(WRAP_SGD).underlying(), SGDX_ARBITRUM, "precondition: the delivery wrapper wraps SGDX");
+        assertEq(PolicyWrapperOZ4(WRAP_SGD).owner(), S, "precondition: the delivery wrapper is owned by S");
+        address[] memory three = new address[](3);
+        (three[0], three[1], three[2]) = (REQUIRED_DST, BINDING_DST, VALIDATOR_DST);
+        assertSameList(
+            AtelierPolicyManager(l.manager).getPolicies(WRAP_EUR, TRANSFER),
+            three,
+            "precondition: the live reception wrapper holds the model's first three policies"
+        );
+    }
+
+    /// On the fork only: the reception wrapper made a model a step could name. After its three policies S appends
+    /// the delivery wrapper's sanctions and vLEI policies, then a vLEI policy of its own (owned by S, configured as
+    /// the delivery side is, holding the verifier). Its list is then the live delivery wrapper's five followed by
+    /// that policy: the state in which only the twin rule can refuse the live delivery wrapper as NEW_WRAP.
+    function _receptionModel() internal returns (Leg memory r) {
+        r = _arbitrum();
+        _liveReceptionWrapperFacts(r);
+        AtelierPolicyManager m = AtelierPolicyManager(r.manager);
+        address own = address(new VleiAttestationPolicy(r.manager, S));
+        address[4] memory tail = [ZK_POLICY_DST, VLEI_POLICY_DST, address(0), address(0)];
+        _append(r, WRAP_EUR, tail, 2);
+        bytes32[] memory names = _legNames();
+        vm.startPrank(S);
+        VleiAttestationPolicy(own).setVerifier(VERIFIER, true);
+        VleiAttestationPolicy(own).setConfig(
+            WRAP_EUR, SIDE_TO, MAX_AGE, ROLE_MASK_DESTINATION, OLD_ROOT, TERMS_HASH, ALLOCATION, DISPUTE_REF
+        );
+        m.addPolicy(WRAP_EUR, TRANSFER, own, names);
+        m.addPolicy(WRAP_EUR, TRANSFER_FROM, own, names);
+        vm.stopPrank();
+        address[] memory expected = new address[](6);
+        (expected[0], expected[1], expected[2]) = (REQUIRED_DST, BINDING_DST, VALIDATOR_DST);
+        (expected[3], expected[4], expected[5]) = (ZK_POLICY_DST, VLEI_POLICY_DST, own);
+        assertSameList(m.getPolicies(WRAP_EUR, TRANSFER), expected, "fixture: the reception model's list on transfer");
+        assertSameList(m.getPolicies(WRAP_EUR, TRANSFER_FROM), expected, "fixture: the reception model's list on transferFrom");
+        r.label = "Arbitrum Sepolia, the reception wrapper as the model";
+        r.modelWrap = WRAP_EUR;
+        r.modelPolicy = own;
+    }
+
+    /// The reception model's twin: created by S from that model's getters, carrying its first five policies.
+    function _receptionTwin(Leg memory r) internal returns (address w) {
+        w = _newWrapper(r, 4);
+        address[4] memory fifth = [VLEI_POLICY_DST, address(0), address(0), address(0)];
+        _append(r, w, fifth, 1);
+        assertEq(PolicyWrapperOZ4(w).underlying(), EURX_ARBITRUM, "fixture: the reception model's twin wraps EURX");
+        assertEq(PolicyWrapperOZ4(w).owner(), S, "fixture: the reception model's twin is owned by S");
+    }
+
+    /// The accepted control on the reception model: configurePolicy for its twin leaves `p` configured under the new
+    /// root, last after that model's first five policies.
+    function _configureAcceptedOnTheReceptionModel(Leg memory r, address twin, address p) internal {
+        AtelierPolicyManager m = AtelierPolicyManager(r.manager);
+        _configureEnv(r, twin, p);
+        _mustSucceed(_call("configurePolicy()"), "accepted control: configurePolicy() for the reception model's twin");
+        address[] memory expected = new address[](6);
+        (expected[0], expected[1], expected[2]) = (REQUIRED_DST, BINDING_DST, VALIDATOR_DST);
+        (expected[3], expected[4], expected[5]) = (ZK_POLICY_DST, VLEI_POLICY_DST, p);
+        assertSameList(m.getPolicies(twin, TRANSFER), expected, "accepted control: the twin's list on transfer");
+        assertSameList(m.getPolicies(twin, TRANSFER_FROM), expected, "accepted control: the twin's list on transferFrom");
+        assertEq(VleiAttestationPolicy(p).configOf(twin).rootAid, NEW_ROOT, "accepted control: the new root");
+        assertTrue(VleiAttestationPolicy(p).isVerifier(VERIFIER), "accepted control: the model's verifier");
+    }
+
+    /// The model's twin in every getter, created by another account than S (its owner), on the model's manager, with
+    /// the model's first four policies.
+    function _twinOwnedByAnotherAccount(Leg memory l) internal returns (address w) {
+        w = _twinOwnedBy(l, makeAddr("another deployer"));
+    }
+
+    /// The same, `other` being the account that creates it and so owns it.
+    function _twinOwnedBy(Leg memory l, address other) internal returns (address w) {
+        PolicyWrapperOZ4 model = PolicyWrapperOZ4(l.modelWrap);
+        assertTrue(other != S, "fixture: another account than S");
+        w = _wrapperBy(l, other, model.underlying(), model.name(), model.symbol(), model.decimals(), 4);
+        assertEq(PolicyWrapperOZ4(w).owner(), other, "fixture: the twin is owned by another account than S");
+        assertEq(PolicyWrapperOZ4(w).policyManager(), l.manager, "fixture: the twin is on the model's manager");
+    }
+
+    /// Four wrappers created by S on the model's manager with the model's first four policies, each differing from
+    /// the model in one getter: each is refused, the reason naming that getter.
+    function _eachGetterInTurn(Leg memory l, string memory sig, address anotherUnderlying) internal {
+        PolicyWrapperOZ4 m = PolicyWrapperOZ4(l.modelWrap);
+        (address u, string memory n, string memory s, uint8 d) = (m.underlying(), m.name(), m.symbol(), m.decimals());
+        assertEq(d, 18, "precondition: the model has 18 decimals");
+        assertTrue(u != anotherUnderlying, "precondition: the other underlying is not the model's");
+        _oneGetterOff(l, sig, _wrapperBy(l, S, anotherUnderlying, n, s, d, 4), "underlying");
+        _oneGetterOff(l, sig, _wrapperBy(l, S, u, string.concat(n, " two"), s, d, 4), "name()");
+        _oneGetterOff(l, sig, _wrapperBy(l, S, u, n, string.concat(s, "2"), d, 4), "symbol");
+        _oneGetterOff(l, sig, _wrapperBy(l, S, u, n, s, 6, 4), "decimals");
+    }
+
+    function _oneGetterOff(Leg memory l, string memory sig, address w, string memory getter) internal {
+        if (_isConfigure(sig)) _configureEnv(l, w, _newPolicy(l));
+        else _deployEnv(l, w);
+        string memory what = string.concat(sig, " with a NEW_WRAP whose ", getter, " differs from the model's");
+        Run memory r = _refused(sig, _words(getter), what);
+        _names(r.reason, _words("NEW_WRAP", vm.toString(w)), what);
+    }
+
+    /// A refusal that names a getter in which NEW_WRAP differs from the model, and NEW_WRAP (the variable or `w`).
+    function _refusedNotTheTwin(string memory sig, address w, string memory what) internal {
+        Run memory r = _refused(sig, _words("underlying", "name()", "symbol", "decimals"), what);
+        _names(r.reason, _words("NEW_WRAP", vm.toString(w)), what);
+    }
+
+    /// A refusal that names the owner, and NEW_WRAP (the variable or `w`).
+    function _refusedNotOwnedBySigner(string memory sig, address w, string memory what) internal {
+        Run memory r = _refused(sig, _words("owner"), what);
+        _names(r.reason, _words("NEW_WRAP", vm.toString(w)), what);
+    }
+
+    /// The accepted control beside a deployPolicy refusal: the step as the redeploy runs it, with `w` as NEW_WRAP,
+    /// creates one policy owned by S on the model's manager.
+    function _deployAccepted(Leg memory l, address w) internal {
+        _deployEnv(l, w);
+        address predicted = vm.computeCreateAddress(S, vm.getNonce(S));
+        Run memory r = _call("deployPolicy()");
+        _mustSucceed(r, string.concat(l.label, ", accepted control: deployPolicy()"));
+        assertEq(_creates(r.diff), 1, string.concat(l.label, ", accepted control: deployPolicy creates one contract"));
+        assertEq(
+            VleiAttestationPolicy(predicted).owner(), PREVIOUS_DEPLOYER, string.concat(l.label, ", accepted control: owned by S")
+        );
+        assertEq(
+            VleiAttestationPolicy(predicted).policyManager(), l.manager, string.concat(l.label, ", accepted control: on the model's manager")
+        );
+    }
+
+    /// The accepted control beside a configurePolicy refusal: the step as the redeploy runs it, for `w` and `p`,
+    /// leaves the new policy configured under the new root, holding the verifier, last in the new wrapper's lists.
+    function _configureAccepted(Leg memory l, address w, address p) internal {
+        _configureEnv(l, w, p);
+        _mustSucceed(_call("configurePolicy()"), string.concat(l.label, ", accepted control: configurePolicy()"));
+        VleiAttestationPolicy pol = VleiAttestationPolicy(p);
+        assertTrue(pol.configOf(w).enabled, string.concat(l.label, ", accepted control: the new configuration is enabled"));
+        assertEq(pol.configOf(w).rootAid, NEW_ROOT, string.concat(l.label, ", accepted control: the new root"));
+        assertTrue(pol.isVerifier(VERIFIER), string.concat(l.label, ", accepted control: the model's verifier"));
+        if (l.chainId == SEPOLIA) {
+            assertTrue(
+                pol.isConduit(w, _newReturnReceiver(w)), string.concat(l.label, ", accepted control: the return receiver's pair is mapped")
+            );
+        }
+        _listsComplete(l, w, p);
+    }
+
+    /// On the fork only: the old policy's owner (another account than S) declares `account` a conduit of the model,
+    /// so that only the getter rule can refuse its pair.
+    function _declareModelConduit(Leg memory l, address account) internal {
+        VleiAttestationPolicy old = VleiAttestationPolicy(l.modelPolicy);
+        assertEq(old.isConduit(l.modelWrap, account), false, "precondition: not a conduit of the model at the pinned block");
+        vm.prank(VLEI_POLICIES_OWNER);
+        old.setConduit(l.modelWrap, account, true);
+        assertTrue(old.isConduit(l.modelWrap, account), "fixture: declared a conduit of the model on the fork");
+    }
+
+    /// What a stopped run leaves: `p` last in `w`'s lists, under the given parameter names.
+    function _appendLast(Leg memory l, address w, address p, bytes32[] memory onTransfer, bytes32[] memory onTransferFrom)
+        internal
+    {
+        AtelierPolicyManager m = AtelierPolicyManager(l.manager);
+        vm.startPrank(S);
+        m.addPolicy(w, TRANSFER, p, onTransfer);
+        m.addPolicy(w, TRANSFER_FROM, p, onTransferFrom);
+        vm.stopPrank();
+    }
+
+    /// Whether `a` answers one of the three conduit getters with `wrap`.
+    function _namesThroughAGetter(address a, address wrap) internal view returns (bool) {
+        bytes4[3] memory getters = [
+            IVleiConduitGetters.policyWrapper.selector,
+            IVleiConduitGetters.wrapper.selector,
+            IVleiConduitGetters.wrapperSgd.selector
+        ];
+        for (uint256 i; i < 3; ++i) {
+            (bool ok, bytes memory data) = a.staticcall(abi.encodeWithSelector(getters[i]));
+            if (ok && data.length == 32 && abi.decode(data, (address)) == wrap) return true;
+        }
+        return false;
+    }
+
+    function _isConfigure(string memory sig) internal pure returns (bool) {
+        return keccak256(bytes(sig)) == keccak256("configurePolicy()");
+    }
+
     // ═════════════════════════════════════════ fixtures ══════════════════════════════════════════════════════════════
 
     function _arbitrum() internal returns (Leg memory l) {
@@ -782,14 +1550,38 @@ contract VleiPolicyRedeployTest is ForkBase {
     }
 
     /// The stand-in for R2b-6's wrapper() and gate() and R2b-8's sanctions append: created by S from the model's
-    /// getters, attached to the pinned manager, carrying the model's first `count` policies.
+    /// getters, attached to the pinned manager, carrying the model's first `count` policies. It is the model's twin.
     function _newWrapper(Leg memory l, uint256 count) internal returns (address w) {
         PolicyWrapperOZ4 model = PolicyWrapperOZ4(l.modelWrap);
-        vm.startPrank(S);
-        w = address(new PolicyWrapperOZ4(IERC20(model.underlying()), model.name(), model.symbol(), model.decimals()));
+        w = _wrapperBy(l, S, model.underlying(), model.name(), model.symbol(), model.decimals(), count);
+    }
+
+    /// A wrapper created by `deployer`, its owner, with the given getters, attached to the pinned manager; S, the
+    /// manager's owner, appends the model's first `count` policies.
+    function _wrapperBy(
+        Leg memory l,
+        address deployer,
+        address underlying_,
+        string memory name_,
+        string memory symbol_,
+        uint8 decimals_,
+        uint256 count
+    ) internal returns (address w) {
+        vm.startPrank(deployer);
+        w = address(new PolicyWrapperOZ4(IERC20(underlying_), name_, symbol_, decimals_));
         PolicyWrapperOZ4(w).setPolicyManager(l.manager);
         vm.stopPrank();
         _append(l, w, l.head, count);
+    }
+
+    /// The model's twin created by S and attached to `manager` (left without one when it is the zero address), with
+    /// no policy: what a manager refusal needs, nothing else differing from the model.
+    function _twinWithManager(Leg memory l, address manager) internal returns (address w) {
+        PolicyWrapperOZ4 model = PolicyWrapperOZ4(l.modelWrap);
+        vm.startPrank(S);
+        w = address(new PolicyWrapperOZ4(IERC20(model.underlying()), model.name(), model.symbol(), model.decimals()));
+        if (manager != address(0)) PolicyWrapperOZ4(w).setPolicyManager(manager);
+        vm.stopPrank();
     }
 
     function _append(Leg memory l, address w, address[4] memory policies, uint256 count) internal {
@@ -809,10 +1601,40 @@ contract VleiPolicyRedeployTest is ForkBase {
         return address(new VleiAttestationPolicy(l.manager, S));
     }
 
-    /// The stand-in for R2b-7's returnReceiver(): the same address in every call of one test.
-    function _standInReturnReceiver() internal returns (address rr) {
-        rr = makeAddr("stand-in new return receiver");
-        if (rr.code.length == 0) vm.etch(rr, hex"00");
+    /// The stand-in for R2b-7's adapter(): a ComplianceOFTAdapter over `w` deployed by S on Sepolia, the same one in
+    /// every call for `w`. Its policyWrapper() answers `w`.
+    function _newAdapter(address w) internal returns (address a) {
+        a = adapterOf[w];
+        if (a != address(0)) return a;
+        assertEq(IVleiConduitGetters(SRC_ADAPTER_FX).endpoint(), ENDPOINT_SEPOLIA, "fixture: the old adapter's endpoint");
+        vm.prank(S);
+        a = address(new ComplianceOFTAdapter(w, ENDPOINT_SEPOLIA, S));
+        adapterOf[w] = a;
+    }
+
+    /// The stand-in for R2b-7's returnReceiver(): a ReturnReceiver over `w` and its new adapter, deployed by S on
+    /// Sepolia, the same one in every call for `w`. Its wrapper() answers `w`.
+    function _newReturnReceiver(address w) internal returns (address rr) {
+        rr = receiverOf[w];
+        if (rr != address(0)) return rr;
+        rr = _returnReceiverOver(_newAdapter(w), w);
+        receiverOf[w] = rr;
+    }
+
+    /// One more ReturnReceiver deployed by S: its wrapper() answers `wrapper_`.
+    function _returnReceiverOver(address adapter, address wrapper_) internal returns (address rr) {
+        vm.prank(S);
+        rr = address(new ReturnReceiver(ENDPOINT_SEPOLIA, adapter, wrapper_));
+    }
+
+    /// A stand-in composer deployed by S: its wrapperSgd() answers `wrapperSgd_`.
+    function _composerStandIn(address wrapperSgd_) internal returns (address c) {
+        vm.prank(S);
+        c = address(new ArrivalComposerStandIn(wrapperSgd_));
+    }
+
+    function _pair(address old, address next) internal pure returns (string memory) {
+        return string.concat(vm.toString(old), ":", vm.toString(next));
     }
 
     function _readyToConfigure(Leg memory l) internal returns (address w, address p) {
@@ -835,7 +1657,7 @@ contract VleiPolicyRedeployTest is ForkBase {
         _deployEnv(l, newWrap);
         _env("NEW_POLICY", vm.toString(newPolicy));
         if (l.chainId == SEPOLIA) {
-            _env("CONDUITS", string.concat(vm.toString(RETURN_RECEIVER), ":", vm.toString(_standInReturnReceiver())));
+            _env("CONDUITS", _pair(RETURN_RECEIVER, _newReturnReceiver(newWrap)));
         }
     }
 
@@ -863,15 +1685,20 @@ contract VleiPolicyRedeployTest is ForkBase {
     function _refused(string memory sig, string[] memory words, string memory what) internal returns (Run memory r) {
         r = _call(sig);
         assertFalse(r.ok, string.concat(what, ": accepted, expected a refusal"));
-        string memory low = vm.toLowercase(r.reason);
+        _names(r.reason, words, what);
+        _nothingWritten(r.diff, what);
+    }
+
+    /// The reason names one of `words` (case-insensitive).
+    function _names(string memory reason, string[] memory words, string memory what) internal pure {
+        string memory low = vm.toLowercase(reason);
         string memory wanted;
         bool named;
-        for (uint256 i; i < words.length && !named; ++i) {
-            named = vm.contains(low, vm.toLowercase(words[i]));
+        for (uint256 i; i < words.length; ++i) {
+            named = named || vm.contains(low, vm.toLowercase(words[i]));
             wanted = string.concat(wanted, i == 0 ? "" : " or ", "\"", words[i], "\"");
         }
-        assertTrue(named, string.concat(what, ": the refusal must name ", wanted, "; got: ", r.reason));
-        _nothingWritten(r.diff, what);
+        assertTrue(named, string.concat(what, ": the refusal must name ", wanted, "; got: ", reason));
     }
 
     /// The refusal came before any write: the recorded accesses hold static reads only (the script's own frame and

@@ -5,7 +5,8 @@ import {Script, console2} from "forge-std/Script.sol";
 import {AtelierPolicyManager} from "./AtelierPolicies.sol";
 import {VleiAttestationPolicy} from "./VleiAttestationPolicy.sol";
 
-/// @notice The one getter of a corridor wrapper the redeploy reads.
+/// @notice The manager getter of a corridor wrapper. The redeploy reads the getters of the twin rule (underlying(),
+///         name(), symbol(), decimals(), owner()) by their signatures, with static calls.
 interface IVleiSubject {
     function policyManager() external view returns (address);
 }
@@ -31,14 +32,21 @@ interface IVleiSubject {
 ///           refused if it equals the model's; each VERIFIERS entry registered; each CONDUITS pair mapped; NEW_POLICY
 ///           appended last on `transfer` and `transferFrom` with the model's parameter names, only while NEW_WRAP's list
 ///           is MODEL_WRAP's up to that position. It sends only what differs: a rerun sends nothing.
+///         Both take NEW_WRAP only as MODEL_WRAP's twin: its underlying(), name(), symbol() and decimals() answer
+///         MODEL_WRAP's bytes and its owner() is SIGNER. Another wrapper on the same manager (the live reception wrapper
+///         is one) would otherwise receive the new policy. `configurePolicy()` takes a CONDUITS pair only when the old
+///         address names MODEL_WRAP through a conduit getter (policyWrapper() on an adapter, wrapper() on a return
+///         receiver, wrapperSgd() on the arrival composer) and the new one names NEW_WRAP through that same getter; an
+///         old address is named in one pair only.
 ///         The model wrapper and the old policy are only read: the old policy belongs to another account. Every value
 ///         comes from a getter or from the root file. Each refusal reverts before any write and names what it refused.
 ///
 ///         Env of both: SIGNER (the owner of the manager, the address that signs), MODEL_WRAP (the predecessor wrapper),
-///         MODEL_POLICY (the predecessor vLEI policy, last in MODEL_WRAP's lists), NEW_WRAP (the successor wrapper, on
-///         the model's manager). Env of `configurePolicy()` also: NEW_POLICY (owned by SIGNER, on the same manager),
-///         VERIFIERS (addresses joined by commas, each a verifier of MODEL_POLICY; empty is refused), CONDUITS (`old:new`
-///         address pairs joined by commas, each old a conduit of MODEL_POLICY for MODEL_WRAP; empty maps nothing).
+///         MODEL_POLICY (the predecessor vLEI policy, last in MODEL_WRAP's lists), NEW_WRAP (the successor wrapper:
+///         MODEL_WRAP's twin, owned by SIGNER, on the model's manager). Env of `configurePolicy()` also: NEW_POLICY
+///         (owned by SIGNER, on the same manager), VERIFIERS (addresses joined by commas, each a verifier of
+///         MODEL_POLICY; empty is refused), CONDUITS (`old:new` address pairs joined by commas, each old a conduit of
+///         MODEL_POLICY for MODEL_WRAP, each new its successor for NEW_WRAP; empty maps nothing).
 contract PoseVlei is Script {
     bytes4 private constant SEL_TRANSFER = 0xa9059cbb;
     bytes4 private constant SEL_TRANSFER_FROM = 0x23b872dd;
@@ -155,7 +163,7 @@ contract PoseVlei is Script {
     // ── the redeploy's checks: static reads only, every refusal before any write ─────────────────────────────
 
     /// The chain, SIGNER, the model and NEW_WRAP: MODEL_POLICY is last in MODEL_WRAP's lists, the three share one
-    /// manager, and SIGNER owns it.
+    /// manager, SIGNER owns it, and NEW_WRAP is MODEL_WRAP's twin, owned by SIGNER.
     function _model() internal view returns (Model memory m) {
         if (block.chainid != SEPOLIA && block.chainid != ARBITRUM_SEPOLIA) {
             revert(string.concat("PoseVlei: chain ", vm.toString(block.chainid), " is outside the corridor (11155111, 421614)"));
@@ -188,6 +196,36 @@ contract PoseVlei is Script {
             revert(
                 string.concat(
                     "PoseVlei: SIGNER ", vm.toString(m.signer), " is not the owner of the manager (", vm.toString(managerOwner), ")"
+                )
+            );
+        }
+        _twin(m);
+    }
+
+    /// NEW_WRAP must be MODEL_WRAP's twin, owned by SIGNER: its underlying(), name(), symbol() and decimals() answer
+    /// MODEL_WRAP's bytes. Another wrapper on the same manager (the live reception wrapper is one) passes every other
+    /// check and would receive the new policy.
+    function _twin(Model memory m) internal view {
+        string[4] memory getters = ["underlying()", "name()", "symbol()", "decimals()"];
+        for (uint256 i; i < getters.length; ++i) {
+            bytes memory query = abi.encodeWithSignature(getters[i]);
+            (bool modelOk, bytes memory modelAnswer) = m.modelWrap.staticcall(query);
+            if (!modelOk) revert(string.concat("PoseVlei: MODEL_WRAP answers no ", getters[i]));
+            (bool ok, bytes memory answer) = m.newWrap.staticcall(query);
+            if (!ok || keccak256(answer) != keccak256(modelAnswer)) {
+                revert(
+                    string.concat(
+                        "PoseVlei: NEW_WRAP ", vm.toString(m.newWrap), " is not MODEL_WRAP's twin: its ", getters[i], " differs from MODEL_WRAP's"
+                    )
+                );
+            }
+        }
+        (bool answered, address newOwner) = _addressAnswer(m.newWrap, "owner()");
+        if (!answered) revert(string.concat("PoseVlei: NEW_WRAP ", vm.toString(m.newWrap), " answers no owner()"));
+        if (newOwner != m.signer) {
+            revert(
+                string.concat(
+                    "PoseVlei: SIGNER ", vm.toString(m.signer), " is not the owner of NEW_WRAP ", vm.toString(m.newWrap), " (owner ", vm.toString(newOwner), ")"
                 )
             );
         }
@@ -277,8 +315,9 @@ contract PoseVlei is Script {
         }
     }
 
-    /// CONDUITS, `old:new` pairs, each old a conduit of the model for MODEL_WRAP and each new a contract; returns the
-    /// new ones NEW_POLICY does not hold yet for NEW_WRAP. Empty maps nothing.
+    /// CONDUITS, `old:new` pairs, each old a conduit of the model for MODEL_WRAP, named in one pair only, and each new
+    /// a contract that succeeds it for NEW_WRAP (see `_successor`); returns the new ones NEW_POLICY does not hold yet
+    /// for NEW_WRAP. Empty maps nothing.
     function _conduits(Model memory m, VleiAttestationPolicy model, VleiAttestationPolicy policy)
         internal
         view
@@ -287,6 +326,7 @@ contract PoseVlei is Script {
         string memory raw = vm.envString("CONDUITS");
         if (bytes(raw).length == 0) return new address[](0);
         string[] memory pairs = vm.split(raw, ",");
+        address[] memory olds = new address[](pairs.length);
         address[] memory all = new address[](pairs.length);
         uint256 n;
         for (uint256 i; i < pairs.length; ++i) {
@@ -299,10 +339,13 @@ contract PoseVlei is Script {
                     string.concat("PoseVlei: CONDUITS: ", vm.toString(old), " is not a conduit of MODEL_POLICY for MODEL_WRAP")
                 );
             }
+            _unique("CONDUITS", olds, i, old);
+            olds[i] = old;
             if (next == old) revert(string.concat("PoseVlei: CONDUITS: ", vm.toString(old), " is mapped to itself"));
             if (next.code.length == 0) {
                 revert(string.concat("PoseVlei: CONDUITS: the new conduit ", vm.toString(next), " has no code on this chain"));
             }
+            _successor(m, old, next);
             _unique("CONDUITS", all, i, next);
             all[i] = next;
             if (!policy.isConduit(m.newWrap, next)) ++n;
@@ -311,6 +354,32 @@ contract PoseVlei is Script {
         n = 0;
         for (uint256 i; i < all.length; ++i) {
             if (!policy.isConduit(m.newWrap, all[i])) missing[n++] = all[i];
+        }
+    }
+
+    /// One CONDUITS pair: `old` must name MODEL_WRAP through a conduit getter (policyWrapper() on an adapter, wrapper()
+    /// on a return receiver, wrapperSgd() on the arrival composer), and `next` must name NEW_WRAP through each getter
+    /// by which `old` names MODEL_WRAP. Nothing else ties a new address to the conduit it replaces.
+    function _successor(Model memory m, address old, address next) internal view {
+        string[3] memory getters = ["policyWrapper()", "wrapper()", "wrapperSgd()"];
+        bool named;
+        for (uint256 g; g < getters.length; ++g) {
+            if (!_names(old, getters[g], m.modelWrap)) continue;
+            named = true;
+            if (!_names(next, getters[g], m.newWrap)) {
+                revert(
+                    string.concat(
+                        "PoseVlei: CONDUITS: the new conduit ", vm.toString(next), ", the successor of ", vm.toString(old), ", does not name NEW_WRAP through ", getters[g]
+                    )
+                );
+            }
+        }
+        if (!named) {
+            revert(
+                string.concat(
+                    "PoseVlei: CONDUITS: ", vm.toString(old), " names MODEL_WRAP through none of policyWrapper(), wrapper(), wrapperSgd()"
+                )
+            );
         }
     }
 
@@ -370,6 +439,21 @@ contract PoseVlei is Script {
         if (a.code.length == 0) {
             revert(string.concat("PoseVlei: ", name, " ", vm.toString(a), " has no code on chain ", vm.toString(block.chainid)));
         }
+    }
+
+    /// Whether `target` answers `getter` with `wrap`; a missing getter, a revert or another answer is a no.
+    function _names(address target, string memory getter, address wrap) internal view returns (bool) {
+        (bool answered, address value) = _addressAnswer(target, getter);
+        return answered && value == wrap;
+    }
+
+    /// The address `target` answers to `getter`, read by a static call that tolerates a missing getter.
+    function _addressAnswer(address target, string memory getter) internal view returns (bool answered, address value) {
+        (bool ok, bytes memory data) = target.staticcall(abi.encodeWithSignature(getter));
+        if (!ok || data.length != 32) return (false, address(0));
+        uint256 word = abi.decode(data, (uint256));
+        if (word >> 160 != 0) return (false, address(0));
+        return (true, address(uint160(word)));
     }
 
     function _parse(string memory name, string memory raw) internal pure returns (address) {
