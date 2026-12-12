@@ -751,7 +751,18 @@ const VALUE_IN_TEXT = /0x(?:[0-9a-fA-F]{64}|[0-9a-fA-F]{40})(?![0-9a-fA-F])/g;
 const valuesOf = (text) => new Set((text.match(VALUE_IN_TEXT) ?? []).map(lc));
 // Addresses compared case-insensitively, everything else as is.
 const norm = (v) => JSON.parse(JSON.stringify(v ?? null), (k, x) => (isAddr(x) ? lc(x) : x));
-/** The wiring block of the new generation, as the contract defines it from the current block (input) and M. */
+// The fields of a wiring.<side> block that scripts/demo/wiring-check.mjs reads (each `p.<field>` of its loop) and that
+// the new generation's block copies, listed by reading it; the guard assertWiringReader() below says when the reader
+// changes.
+const WIRING_READ = ['chainId', 'eid', 'adapter', 'remoteEid', 'remoteAdapter', 'sendLibrary', 'receiveLibrary', 'confirmations',
+  'requiredDVNs', 'requiredDVNNames', 'optionalDVNs', 'maxMessageSize', 'executor', 'composers', 'composersFromBlock', 'enforcedOptions'];
+// The fields wiring-check reads that are never copied into the new generation (explicit exceptions). Owner batch 19
+// (2026-12-12): receiveOptionalDVNCount is the receive side's optional DVN count of a LIVE block whose receive side
+// inherits LayerZero's default (0); absent, it means 255. The new pair writes 255 on both sides, so its block never
+// carries it.
+const WIRING_READ_NOT_COPIED = ['receiveOptionalDVNCount'];
+/** The wiring block of the new generation, as the contract defines it from the current block (input) and M: the
+ *  copied fields only (a field about the live pair, such as a dated note or receiveOptionalDVNCount, stays there). */
 function expectedWiring(pub) {
   const mapped = {
     source: { adapter: NEW.SRC_ADAPTER_FX, remoteAdapter: NEW.RECV_ADAPTER_EUR, composers: [NEW.RETURN_RECEIVER], composersFromBlock: ADAPTER_CREATED.source },
@@ -759,8 +770,8 @@ function expectedWiring(pub) {
   };
   const out = {};
   for (const side of ['source', 'destination']) {
-    const { composersRetired, ...rest } = pub.wiring[side];
-    out[side] = { ...rest, ...mapped[side] };
+    const copied = Object.fromEntries(Object.entries(pub.wiring[side]).filter(([k]) => WIRING_READ.includes(k)));
+    out[side] = { ...copied, ...mapped[side] };
   }
   return out;
 }
@@ -1347,41 +1358,296 @@ test('record-generation refuses each inconsistency of the private tracker, one c
 
 // ══ round 2: the wiring copy and the note ═══════════════════════════════════════════════════════════════════════
 
-// The fields of a wiring.<side> block that scripts/demo/wiring-check.mjs reads (each `p.<field>` of its loop), listed
-// by reading it; the guard below says when the reader changes.
-const WIRING_READ = ['chainId', 'eid', 'adapter', 'remoteEid', 'remoteAdapter', 'sendLibrary', 'receiveLibrary', 'confirmations',
-  'requiredDVNs', 'requiredDVNNames', 'optionalDVNs', 'maxMessageSize', 'executor', 'composers', 'composersFromBlock', 'enforcedOptions'];
+// WIRING_READ (the copied fields) and WIRING_READ_NOT_COPIED (the exceptions) are declared beside expectedWiring().
+// Owner batch 19 (2026-12-12): wiring-check reads receiveOptionalDVNCount, and that field is an explicit exception, never
+// a field to copy. The guard reads wiring-check's `p.<field>` accesses, as it did in round 2.
 function assertWiringReader() {
   const read = [...new Set([...readFileSync(WIRING, 'utf8').matchAll(/\bp\.(\w+)/g)].map((m) => m[1]))].sort();
-  assert.deepEqual(read, [...WIRING_READ].sort(), 'fixture: wiring-check.mjs reads these fields of wiring.<side>; if it changed, list them here');
+  assert.deepEqual(read, [...WIRING_READ, ...WIRING_READ_NOT_COPIED].sort(),
+    'wiring-check.mjs reads, of wiring.<side>, the copied fields and the exceptions (receiveOptionalDVNCount, owner batch 19); if it reads another field, list it here as copied or as an exception');
+  for (const k of WIRING_READ_NOT_COPIED) assert.ok(!WIRING_READ.includes(k), `fixture: ${k} is an exception, not a field to copy`);
 }
 
-test('record-generation --execute: the wiring copy takes only the fields wiring-check reads; a dated note on the live block is not copied to the new pair', async () => {
+test('record-generation --execute: the wiring copy takes only the copied fields; receiveOptionalDVNCount and the dated note of the live block are not carried to the new pair, which wiring-check --generation then reads at 255', async () => {
   assertWiringReader();
-  // owner batch 19 (2026-12-12): the LIVE pair's record gets a dated note that its receive side inherits LayerZero's
-  // default; it is about the live adapters only. Its field names here are the test's: what matters is that wiring-check
-  // does not read them.
+  // owner batch 19 (2026-12-12): the LIVE pair's destination block records that its receive side inherits LayerZero's
+  // default (receiveOptionalDVNCount 0) with a dated note; both are about the live adapters only. The note's field name
+  // here is the test's: what matters is that it is not copied.
   const NOTE = 'Read on chain on 2026-12-12 at Arbitrum Sepolia block 337077884: the live receive side inherits the default optional DVN count 0.';
   await withWorld({}, async ({ urls, tree }) => {
-    const pub = readJson(tree, PUBLIC);
     editJson(tree, PUBLIC, (p) => {
+      p.wiring.destination.receiveOptionalDVNCount = 0;
       p.wiring.destination.note = NOTE;
-      p.wiring.destination.receiveInheritsDefault = { read_on: '2026-12-12', block: 337_077_884, optionalDVNCount: 0 };
       p.wiring.source.read_on = '2026-12-12';
     });
+    const pub = readJson(tree, PUBLIC);
     const r = await record(tree, urls, ['--execute']);
     assert.equal(r.status, 0, `exit 0: ${r.out}`);
     const wiring = readJson(tree, PUBLIC).generations?.neutral_tag?.wiring;
     assert.ok(wiring?.source && wiring?.destination, 'generations.neutral_tag.wiring has a source and a destination');
+    for (const side of ['source', 'destination']) {
+      for (const k of WIRING_READ_NOT_COPIED) assert.ok(!Object.hasOwn(wiring[side], k), `generations.neutral_tag.wiring.${side} never carries ${k}: the new pair is 255 by batch 19`);
+    }
     const extra = Object.fromEntries(['source', 'destination'].map((side) => [side, Object.keys(wiring[side]).filter((k) => !WIRING_READ.includes(k))]));
-    assert.deepEqual(extra, { source: [], destination: [] }, 'the new generation\'s wiring.<side> carries fields wiring-check does not read');
+    assert.deepEqual(extra, { source: [], destination: [] }, 'the new generation\'s wiring.<side> carries only the copied fields');
     const text = JSON.stringify(wiring);
     assert.ok(!text.includes(NOTE) && !text.includes('337077884'), `the live pair's dated note is not copied into the new pair's wiring: ${text}`);
-    // the fields it reads are still there, mapped
+    // the copied fields are still there, mapped
     const want = expectedWiring(pub);
     for (const side of ['source', 'destination']) {
       for (const k of WIRING_READ) assert.deepEqual(norm(wiring[side][k]), norm(want[side][k]), `wiring.${side}.${k}`);
     }
+    // the new pair is read at 255 on both sides: the stub's new adapters hold 255, and the check reports 0 difference
+    const w = await wiringCheck(join(tree, PUBLIC), urls, ['--generation', 'neutral_tag']);
+    assert.equal(w.status, 0, `wiring-check --generation neutral_tag after the record: ${w.out}`);
+    assert.match(lastLine(w.stdout), /^wiring-check: 0 difference/, w.out);
+  });
+});
+
+// ══ R2b-10, owner batch 19: the receive side's optional DVN count of a live block ════════════════════════════════
+//
+// Readings of the contract (lead's brief for R2b-10, item 2):
+// - A wiring.<side> block may carry receiveOptionalDVNCount; wiring-check expects that optional DVN count on the RECEIVE
+//   side's raw ULN config, and 255 when the field is absent. The SEND side is always expected at 255.
+// - Measured on 2026-12-12 (cast 1.8.5, read only): the live Sepolia adapter's receive side holds 255 at block 12320970;
+//   the live Arbitrum Sepolia adapter's receive side holds 0 at block 337077884 (it inherits LayerZero's default, whose
+//   optional DVN count is 0); both send sides hold 255. So the repository's public tracker carries
+//   wiring.destination.receiveOptionalDVNCount 0 with a dated note in that block, and nothing (or 255) in wiring.source.
+// - The stub below wires the LIVE pair as the chains hold it, which the round-1 world leaves unwired.
+
+/** The live pair wired in the stub: libraries pinned, executor, and each side's raw ULN with the optional counts given
+ *  (by default as measured: receive 255 on Sepolia and 0 on Arbitrum Sepolia, send 255 on both). */
+function wireLivePair(world, { receive = { [SEP]: 255, [ARB]: 0 }, send = { [SEP]: 255, [ARB]: 255 } } = {}) {
+  for (const [id, addr] of [[SEP, OLD.A_S], [ARB, OLD.A_D]]) {
+    const ep = st(world, id, R.EP);
+    ep.send[lc(addr)] = { lib: lc(WIRE[id].send), isDefault: false };
+    ep.recv[lc(addr)] = { lib: lc(WIRE[id].recv), isDefault: false };
+    const sl = st(world, id, WIRE[id].send);
+    sl.raw[lc(addr)] = [2, 2, send[id], 0, WIRE[id].dvns.map(lc), []];
+    sl.exec[lc(addr)] = [10000, lc(WIRE[id].executor)];
+    st(world, id, WIRE[id].recv).raw[lc(addr)] = [2, 2, receive[id], 0, WIRE[id].dvns.map(lc), []];
+  }
+}
+
+/** The live public tracker with neither side carrying receiveOptionalDVNCount, then `edit` applied. */
+function liveTracker(dir, name, edit = () => {}) {
+  const pub = publicBefore();
+  for (const side of ['source', 'destination']) delete pub.wiring[side].receiveOptionalDVNCount;
+  edit(pub);
+  const f = join(dir, name);
+  writeFileSync(f, JSON.stringify(pub, null, 2) + '\n');
+  return f;
+}
+
+/** The section of wiring-check's output for one chain (from its "== <chain name>" heading to the next). */
+function sectionOf(out, chainName) {
+  const parts = out.split(/\n(?===\s)/);
+  return parts.find((p) => p.startsWith(`== ${chainName}`)) ?? '';
+}
+
+/** Runs wiring-check without --generation (the live block) on a stub where the live pair is wired as `counts` says.
+ *  The result also carries `calls`, the number of RPC calls the two stub chains received. */
+async function checkLive(counts, edit) {
+  const world = makeWorld();
+  wireLivePair(world, counts);
+  const chains = await startChains(world);
+  const dir = mkdtempSync(join(tmpdir(), 'r2b10-wiring-'));
+  try {
+    const r = await wiringCheck(liveTracker(dir, 'fx-corridor.json', edit), chains.urls);
+    return { ...r, calls: world.chains[SEP].calls.length + world.chains[ARB].calls.length };
+  } finally {
+    await chains.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test('R2b-10 fixture: the stub wires the live pair as the block pins it; at 255 on every side today\'s reading reports 0 difference', async () => {
+  const r = await checkLive({ receive: { [SEP]: 255, [ARB]: 255 } });
+  assert.equal(r.status, 0, `fixture: the live pair wired at 255 everywhere is conforming: ${r.out}`);
+  assert.match(lastLine(r.stdout), /^wiring-check: 0 difference/, r.out);
+});
+
+test('R2b-10 control: a live block without receiveOptionalDVNCount, on a chain whose Arbitrum receive side answers 0, is one difference, on that receive ULN line', async () => {
+  const r = await checkLive({ receive: { [SEP]: 255, [ARB]: 0 } });
+  assert.equal(r.status, 1, `absent means 255: the receive side's 0 is a difference: ${r.out}`);
+  assert.match(lastLine(r.stdout), /^wiring-check: 1 difference/, r.out);
+  assert.match(sectionOf(r.stdout, 'Arbitrum Sepolia'), /DIFF\s+receive ULN/, `the difference is the Arbitrum receive ULN line: ${r.out}`);
+});
+
+test('R2b-10: wiring-check reads receiveOptionalDVNCount: a live block carrying 0, on a chain whose receive side answers 0, reports 0 difference (on either side)', async () => {
+  const dest = await checkLive({ receive: { [SEP]: 255, [ARB]: 0 } }, (p) => { p.wiring.destination.receiveOptionalDVNCount = 0; });
+  assert.equal(dest.status, 0, `wiring.destination.receiveOptionalDVNCount 0 and the Arbitrum receive side at 0: ${dest.out}`);
+  assert.match(lastLine(dest.stdout), /^wiring-check: 0 difference/, dest.out);
+  const src = await checkLive({ receive: { [SEP]: 0, [ARB]: 255 } }, (p) => { p.wiring.source.receiveOptionalDVNCount = 0; });
+  assert.equal(src.status, 0, `wiring.source.receiveOptionalDVNCount 0 and the Sepolia receive side at 0: ${src.out}`);
+  assert.match(lastLine(src.stdout), /^wiring-check: 0 difference/, src.out);
+});
+
+test('R2b-10: receiveOptionalDVNCount 0 is read as exactly 0: a receive side that answers 255 is then one difference, on the receive ULN line', async () => {
+  const r = await checkLive({ receive: { [SEP]: 255, [ARB]: 255 } }, (p) => { p.wiring.destination.receiveOptionalDVNCount = 0; });
+  assert.equal(r.status, 1, `the block says 0, the chain 255: ${r.out}`);
+  assert.match(lastLine(r.stdout), /^wiring-check: 1 difference/, r.out);
+  assert.match(sectionOf(r.stdout, 'Arbitrum Sepolia'), /DIFF\s+receive ULN/, `on the Arbitrum receive ULN line: ${r.out}`);
+});
+
+test('R2b-10: the send side is always expected at 255: with receiveOptionalDVNCount 0, a send side answering 0 is the one difference', async () => {
+  const r = await checkLive({ receive: { [SEP]: 255, [ARB]: 0 }, send: { [SEP]: 255, [ARB]: 0 } },
+    (p) => { p.wiring.destination.receiveOptionalDVNCount = 0; });
+  assert.equal(r.status, 1, `the send side answers 0: ${r.out}`);
+  assert.match(lastLine(r.stdout), /^wiring-check: 1 difference/, `one difference only: ${r.out}`);
+  const arb = sectionOf(r.stdout, 'Arbitrum Sepolia');
+  assert.match(arb, /DIFF\s+send ULN/, `on the send ULN line: ${r.out}`);
+  assert.match(arb, /ok\s+receive ULN/, `the receive ULN line is ok: ${r.out}`);
+});
+
+test('R2b-10: the repository\'s public tracker records the measured receive sides (destination 0 with a dated note, source 255 or absent), and wiring-check on the live pair as measured reports 0 difference', async () => {
+  const live = readJson(ROOT, PUBLIC);
+  assert.equal(live.wiring.destination.receiveOptionalDVNCount, 0,
+    `${PUBLIC}: wiring.destination.receiveOptionalDVNCount is 0 (the Arbitrum Sepolia receive side inherits the default, read on 2026-12-12 at block 337077884)`);
+  const sourceCount = live.wiring.source.receiveOptionalDVNCount;
+  assert.ok(sourceCount === undefined || sourceCount === 255, `${PUBLIC}: wiring.source carries no receiveOptionalDVNCount, or 255 (measured 255 at Sepolia block 12320970), not ${sourceCount}`);
+  const notes = stringsOf(live.wiring.destination, 'wiring.destination').map(([, s]) => s);
+  assert.ok(notes.some((s) => s.includes('2026-12-12') && s.includes('337077884')),
+    `${PUBLIC}: wiring.destination carries a dated note that names the date 2026-12-12 and the block 337077884: ${JSON.stringify(notes)}`);
+  // the record's values against the live pair as measured
+  const world = makeWorld();
+  wireLivePair(world);
+  const chains = await startChains(world);
+  const dir = mkdtempSync(join(tmpdir(), 'r2b10-wiring-'));
+  try {
+    const f = join(dir, 'fx-corridor.json');
+    writeFileSync(f, JSON.stringify(publicBefore(), null, 2) + '\n');
+    const r = await wiringCheck(f, chains.urls);
+    assert.equal(r.status, 0, `wiring-check with the repository's tracker on the live pair as measured: ${r.out}`);
+    assert.match(lastLine(r.stdout), /^wiring-check: 0 difference/, r.out);
+  } finally {
+    await chains.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ══ R2b-10 round 2: what the reader accepts in receiveOptionalDVNCount, and what the record's note states ════════
+//
+// Readings of the rulings on the two reviews of round 1, stated so a reviewer can contest them:
+// - In a wiring.<side> block that wiring-check reads (the live block, or a generation's block with --generation),
+//   receiveOptionalDVNCount is the number 0, the number 255, or absent (which means 255). Any other value (7, "0",
+//   null, true, "255", 256 ...) is refused. Reading of "refused": exit 2, the reader's exit for a tracker it cannot
+//   use (no wiring block, an absent generation), before any RPC call, with a message that names the field. Round 1
+//   compared whatever it found: 7, "0" and true read as a difference (exit 1) on a line that does not name the field,
+//   and null read as an absent field.
+// - The note record-generation writes for generations.neutral_tag.wiring states the one further difference from the
+//   live block: the live Arbitrum Sepolia receive side holds an optional DVN count of 0, the new pair 255. The wording
+//   is the developer's; the facts are judged: one note of the block (a string outside wiring.source and
+//   wiring.destination, which carry the copied fields only) that speaks of the optional DVN count and holds the
+//   number 0, the number 255, the receive side, and the chain (Arbitrum) or the side (destination).
+//   Not judged: what the note says when the live block records no receive side at 0.
+
+// Values a tracker may carry by mistake where the count is expected: none is the number 0 or the number 255.
+const NOT_A_RECEIVE_COUNT = [
+  ['the number 7', 7], ['the string "0"', '0'], ['null', null], ['true', true],
+  ['the string "255"', '255'], ['the number 256', 256], ['the number -1', -1], ['the number 0.5', 0.5],
+  ['false', false], ['the empty string', ''], ['a list', [0]], ['an object', {}],
+];
+const FIELD = 'receiveOptionalDVNCount';
+function assertReceiveCountRefused(r, label) {
+  assert.equal(r.status, 2, `${label}: refused with exit 2, not compared with the chain: ${r.out}`);
+  assert.ok(r.out.includes(FIELD), `${label}: the refusal names ${FIELD}: ${r.out}`);
+  assert.equal(r.calls, 0, `${label}: no RPC call before the refusal`);
+}
+
+test('R2b-10 round 2: wiring-check refuses a receiveOptionalDVNCount that is neither the number 0 nor the number 255, naming the field, before any RPC call', async (t) => {
+  // the live pair as measured (Arbitrum receive side at 0): a correct destination block carries the number 0
+  const measured = { receive: { [SEP]: 255, [ARB]: 0 } };
+  const control = await checkLive(measured, (p) => { p.wiring.destination[FIELD] = 0; });
+  assert.equal(control.status, 0, `control: the number 0 on the destination is accepted and conforming: ${control.out}`);
+  assert.ok(control.calls > 0, 'control: the accepted tracker is compared with the chain');
+  for (const [label, value] of NOT_A_RECEIVE_COUNT) {
+    await t.test(`wiring.destination.${FIELD} is ${label}`, async () => {
+      assert.deepEqual(JSON.parse(JSON.stringify({ v: value })).v, value, 'fixture: the value is what the tracker file carries');
+      const r = await checkLive(measured, (p) => { p.wiring.destination[FIELD] = value; });
+      assertReceiveCountRefused(r, `wiring.destination.${FIELD} ${label}`);
+    });
+  }
+  await t.test(`wiring.source.${FIELD} is the number 7 (the source side is judged too)`, async () => {
+    const r = await checkLive(measured, (p) => { p.wiring.destination[FIELD] = 0; p.wiring.source[FIELD] = 7; });
+    assertReceiveCountRefused(r, `wiring.source.${FIELD} 7`);
+  });
+  await t.test(`a null on a chain that answers 255 is refused too: null is not an absent field`, async () => {
+    const r = await checkLive({ receive: { [SEP]: 255, [ARB]: 255 } }, (p) => { p.wiring.destination[FIELD] = null; });
+    assertReceiveCountRefused(r, `wiring.destination.${FIELD} null, the chain at 255`);
+  });
+});
+
+test('R2b-10 round 2: wiring-check --generation refuses a generation\'s block whose receiveOptionalDVNCount is the number 7, and accepts the same block without the field', async () => {
+  const world = makeWorld();
+  const chains = await startChains(world);
+  const dir = mkdtempSync(join(tmpdir(), 'r2b10-wiring-'));
+  const calls = () => world.chains[SEP].calls.length + world.chains[ARB].calls.length;
+  try {
+    const pub = publicBefore();
+    const good = trackerWithGeneration(dir, { neutral_tag: { wiring: expectedWiring(pub) } });
+    const ok = await wiringCheck(good.file, chains.urls, ['--generation', 'neutral_tag']);
+    assert.equal(ok.status, 0, `control: the generation's block without the field is accepted and conforming: ${ok.out}`);
+    assert.ok(calls() > 0, 'control: the accepted block is compared with the chain');
+    for (const id of [SEP, ARB]) world.chains[id].calls.length = 0;
+    const wiring = expectedWiring(pub);
+    wiring.destination[FIELD] = 7;
+    const bad = trackerWithGeneration(dir, { neutral_tag: { wiring } });
+    const r = await wiringCheck(bad.file, chains.urls, ['--generation', 'neutral_tag']);
+    assertReceiveCountRefused({ ...r, calls: calls() }, `generations.neutral_tag.wiring.destination.${FIELD} 7`);
+  } finally {
+    await chains.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('R2b-10 round 2 control: the number 255, written, reads as an absent field; 0 and 255 together read each side as measured', async () => {
+  const at255 = await checkLive({ receive: { [SEP]: 255, [ARB]: 255 } }, (p) => { p.wiring.destination[FIELD] = 255; });
+  assert.equal(at255.status, 0, `the block says 255, the chain 255: ${at255.out}`);
+  assert.match(lastLine(at255.stdout), /^wiring-check: 0 difference/, at255.out);
+  const differs = await checkLive({ receive: { [SEP]: 255, [ARB]: 0 } }, (p) => { p.wiring.destination[FIELD] = 255; });
+  assert.equal(differs.status, 1, `the block says 255, the chain 0: one difference, as for an absent field: ${differs.out}`);
+  assert.match(lastLine(differs.stdout), /^wiring-check: 1 difference/, differs.out);
+  assert.match(sectionOf(differs.stdout, 'Arbitrum Sepolia'), /DIFF\s+receive ULN/, `on the Arbitrum receive ULN line: ${differs.out}`);
+  const both = await checkLive({ receive: { [SEP]: 255, [ARB]: 0 } }, (p) => { p.wiring.source[FIELD] = 255; p.wiring.destination[FIELD] = 0; });
+  assert.equal(both.status, 0, `source 255 and destination 0, the live pair as measured: ${both.out}`);
+  assert.match(lastLine(both.stdout), /^wiring-check: 0 difference/, both.out);
+});
+
+// A number standing alone in a sentence: not a part of a longer number, a date, a hex value or a decimal.
+const standsAlone = (n) => new RegExp(`(?<![\\w.])${n}(?!\\w|\\.\\d)`);
+const NOTE_FACTS = [
+  ['the optional DVN count', /optional\s+DVN/i],
+  ['the number 0 (the live receive side)', standsAlone(0)],
+  ['the number 255 (the new pair)', standsAlone(255)],
+  ['the receive side', /\breceive/i],
+  ['Arbitrum, or the destination side', /\bArbitrum\b|\bdestination\b/i],
+];
+
+test('R2b-10 round 2: the note of generations.neutral_tag.wiring states the optional DVN count difference from the live block (the live Arbitrum receive side 0, the new pair 255)', async () => {
+  // witness of the facts' patterns: on a sentence that states them, and on one that holds a date, a block number and a
+  // hex value (a 0 or a 255 inside them is not the number standing alone)
+  const stating = 'One further difference: the live Arbitrum Sepolia receive side holds an optional DVN count of 0; the new pair holds 255 on both sides.';
+  for (const [fact, re] of NOTE_FACTS) assert.ok(re.test(stating), `fixture: a stating sentence holds ${fact}`);
+  const silent = 'The live pathway (wiring, read on 2026-10-20) with its adapters mapped, and composersFromBlock set to the creation block 330000030 of 0x0000000000000000000000000000000000000255.';
+  for (const [fact, re] of NOTE_FACTS.slice(0, 4)) assert.ok(!re.test(silent), `fixture: a sentence with a date, a block and a hex value does not hold ${fact}`);
+  await withWorld({}, async ({ urls, tree }) => {
+    // fixture: the facts are the live tracker's, and the stub's new pair holds 255 on both sides
+    const live = readJson(tree, PUBLIC);
+    assert.equal(live.wiring.destination.chainId, ARB, 'fixture: wiring.destination is the Arbitrum Sepolia side');
+    assert.equal(live.wiring.destination[FIELD], 0, `fixture: the live tracker's wiring.destination.${FIELD} is 0`);
+    assert.ok([undefined, 255].includes(live.wiring.source[FIELD]), `fixture: the live tracker's wiring.source.${FIELD} is absent or 255`);
+    const r = await record(tree, urls, ['--execute']);
+    assert.equal(r.status, 0, `exit 0: ${r.out}`);
+    const wiring = readJson(tree, PUBLIC).generations?.neutral_tag?.wiring;
+    assert.ok(wiring?.source && wiring?.destination, 'generations.neutral_tag.wiring has a source and a destination');
+    for (const side of ['source', 'destination']) assert.ok(!Object.hasOwn(wiring[side], FIELD), `the new pair's wiring.${side} carries no ${FIELD}: it is 255`);
+    const { source, destination, ...beside } = wiring;
+    const notes = stringsOf(beside, 'generations.neutral_tag.wiring');
+    assert.ok(notes.length > 0, 'generations.neutral_tag.wiring carries a note beside its two sides');
+    const lacking = notes.map(([path, s]) => `${path} lacks ${NOTE_FACTS.filter(([, re]) => !re.test(s)).map(([fact]) => fact).join('; ')}`);
+    assert.ok(notes.some(([, s]) => NOTE_FACTS.every(([, re]) => re.test(s))),
+      `no note of generations.neutral_tag.wiring states the optional DVN count difference from the live block: ${lacking.join(' | ')}`);
   });
 });
 

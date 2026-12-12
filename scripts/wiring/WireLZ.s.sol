@@ -88,14 +88,29 @@ interface IOAppWiring {
 ///         Control surface: the owner of the adapter is also its delegate, and either can replace the DVN set or the
 ///         peer, which is enough to forge messages and drain the lockbox. On a testnet the deployer key holds both.
 ///         `check()` reports whether the owner is a contract (multisig or timelock) and fails on an EOA when
-///         REQUIRE_CONTRACT_OWNER=true. `handover()` moves delegate and ownership to NEW_OWNER in one broadcast.
+///         REQUIRE_CONTRACT_OWNER=true. `handover()` moves delegate and ownership to NEW_OWNER in one broadcast, and
+///         an interrupted handover is finished by running it again.
 ///
-///         Env: LOCAL_ADAPTER and REMOTE_ADAPTER (default: the FX corridor pair), ENFORCED_LZRECEIVE_GAS (500000),
-///         ENFORCED_COMPOSE_GAS (4500000, Sepolia to Arbitrum direction only: the return path has no composer).
-///         EXTRA_REQUIRED_DVN (address ON THE CHAIN BEING RUN) overrides the second required DVN of the send and the
-///         receive ULN config; the default is the one set on 2026-10-20. The zero address means "no second DVN". REQUIRE_CONTRACT_OWNER (true/false),
-///         NEW_OWNER and HANDOVER_CONFIRM (the same address, typed twice) drive the control surface.
-///         See scripts/wiring/README.md.
+///         Env, required on both chains with no default (an unset or empty one is refused naming it: a default would
+///         silently read the live pair): LOCAL_ADAPTER (an address that holds code on the chain being run) and
+///         REMOTE_ADAPTER, EXTRA_REQUIRED_DVN (the second required DVN of the send and the receive ULN config, an
+///         address ON THE CHAIN BEING RUN; the zero address, typed, means "no second DVN"), ENFORCED_LZRECEIVE_GAS and
+///         ENFORCED_COMPOSE_GAS (at most uint128; the compose amount is applied in the Sepolia to Arbitrum direction
+///         only: the return path has no composer). The FX corridor's values are 500000 and 4500000.
+///         check() also requires RECEIVE_OPTIONAL_DVN_COUNT, 255 or 0: the optional DVN count it expects on the
+///         RECEIVE side (255 is "explicitly none"; 0 is a receive side that inherits LayerZero's default, as the live
+///         Arbitrum Sepolia adapter does). The send side is always expected at 255. run() does not read it: it always
+///         writes 255 on both sides (ruled on 2026-12-12).
+///         run() broadcasts as SIGNER, which must be both the adapter's owner and its endpoint delegate; handover()
+///         as SIGNER, the adapter's owner, whose endpoint delegate is SIGNER or already NEW_OWNER.
+///         REQUIRE_CONTRACT_OWNER (true/false), NEW_OWNER and HANDOVER_CONFIRM (the same address, typed twice) drive
+///         the control surface. See scripts/wiring/README.md.
+///
+///         No refusal and no line this script prints carries the value of a variable: a refusal names the variable
+///         and the form it expects. Addresses and amounts are read through forge's env cheatcodes (vm.envAddress,
+///         vm.envUint), whose values forge masks in the trace of a failed run; a string handed to vm.parseAddress or
+///         vm.parseUint would be printed there in full. check() prints the values it read once all of them are well
+///         formed.
 contract WireLZ is Script {
     using OptionsBuilder for bytes;
 
@@ -141,9 +156,9 @@ contract WireLZ is Script {
                 recvLib: vm.parseAddress("0xdaf00f5ee2158dd58e0d3857851c432e34a3a851"),
                 executor: vm.parseAddress("0x718b92b5cb0a5552039b593faf724d182a881eda"),
                 dvn: vm.parseAddress("0x8eebf8b423b73bfca51a1db4b7354aa0bfca9193"), // LayerZero Labs
-                dvn2: vm.envOr("EXTRA_REQUIRED_DVN", vm.parseAddress("0x843139c725c2fb9814de6a12fb890d8dbf3e1698")),
-                adapter: vm.envOr("LOCAL_ADAPTER", vm.parseAddress("0x6ad8F75cfef4BA21499106acE487c3273902eD91")),
-                remoteAdapter: vm.envOr("REMOTE_ADAPTER", vm.parseAddress("0xbC2060BE78E637E16cD09a856dF2eE2534A59a80")),
+                dvn2: address(0), // the three variables are read below, in a fixed order
+                adapter: address(0),
+                remoteAdapter: address(0),
                 enforce: true,
                 compose: true,
                 maxMessageSize: 10000,
@@ -159,9 +174,9 @@ contract WireLZ is Script {
                 recvLib: vm.parseAddress("0x75db67cdab2824970131d5aa9cecfc9f69c69636"),
                 executor: vm.parseAddress("0x5df3a1cebbd9c8ba7f8df51fd632a9aef8308897"),
                 dvn: vm.parseAddress("0x53f488e93b4f1b60e8e83aa374dbe1780a1ee8a8"), // LayerZero Labs
-                dvn2: vm.envOr("EXTRA_REQUIRED_DVN", vm.parseAddress("0xc6cec4e6b8f3dc87e676d06a24864081311eda15")),
-                adapter: vm.envOr("LOCAL_ADAPTER", vm.parseAddress("0xbC2060BE78E637E16cD09a856dF2eE2534A59a80")),
-                remoteAdapter: vm.envOr("REMOTE_ADAPTER", vm.parseAddress("0x6ad8F75cfef4BA21499106acE487c3273902eD91")),
+                dvn2: address(0), // the three variables are read below, in a fixed order
+                adapter: address(0),
+                remoteAdapter: address(0),
                 enforce: true,
                 compose: false,
                 maxMessageSize: 10000,
@@ -170,9 +185,18 @@ contract WireLZ is Script {
         } else {
             revert("WireLZ: chaine non prevue (11155111 ou 421614)");
         }
+        s.adapter = _requiredAddress("LOCAL_ADAPTER");
+        // A mistyped adapter would otherwise end in a revert without a reason on the first read of it.
+        require(s.adapter.code.length > 0, "WireLZ: LOCAL_ADAPTER holds no code on this chain (the adapter's address expected)");
+        s.remoteAdapter = _requiredAddress("REMOTE_ADAPTER");
+        s.dvn2 = _requiredAddress("EXTRA_REQUIRED_DVN");
     }
 
-    function _ulnSpec(Spec memory s) internal pure returns (UlnConfig memory u) {
+    /// @param optionalCount NIL_DVN_COUNT (255) is "no optional DVN" written explicitly: it is what run() writes on
+    ///        both sides. Left at 0, a side inherits any optional DVN that LayerZero adds to the default one day; check()
+    ///        expects 0 on the receive side only when RECEIVE_OPTIONAL_DVN_COUNT says so (a live receive side that
+    ///        inherits the default).
+    function _ulnSpec(Spec memory s, uint8 optionalCount) internal pure returns (UlnConfig memory u) {
         // The ULN requires the DVN list sorted ascending and without duplicates.
         uint8 n = s.dvn2 == address(0) ? 1 : 2;
         address[] memory req = new address[](n);
@@ -182,35 +206,95 @@ contract WireLZ is Script {
             require(s.dvn2 != s.dvn, "WireLZ: EXTRA_REQUIRED_DVN equals the first DVN");
             (req[0], req[1]) = s.dvn < s.dvn2 ? (s.dvn, s.dvn2) : (s.dvn2, s.dvn);
         }
-        // optionalDVNCount = NIL: "no optional DVN" written explicitly. Left at 0, it would inherit any optional
-        // DVN that LayerZero adds to the default one day.
         u = UlnConfig({
             confirmations: s.confirmations,
             requiredDVNCount: n,
-            optionalDVNCount: NIL_DVN_COUNT,
+            optionalDVNCount: optionalCount,
             optionalDVNThreshold: 0,
             requiredDVNs: req,
             optionalDVNs: new address[](0)
         });
     }
 
-    function _optionsSpec(uint256 lzReceiveGas, uint256 composeGas, uint16 msgType) internal pure returns (bytes memory o) {
-        o = OptionsBuilder.newOptions().addExecutorLzReceiveOption(uint128(lzReceiveGas), 0);
-        if (msgType == MSG_SEND_AND_CALL) o = o.addExecutorLzComposeOption(0, uint128(composeGas), 0);
+    function _optionsSpec(uint128 lzReceiveGas, uint128 composeGas, uint16 msgType) internal pure returns (bytes memory o) {
+        o = OptionsBuilder.newOptions().addExecutorLzReceiveOption(lzReceiveGas, 0);
+        if (msgType == MSG_SEND_AND_CALL) o = o.addExecutorLzComposeOption(0, composeGas, 0);
     }
 
-    function _gas() internal view returns (uint256 rcv, uint256 cmp) {
-        rcv = vm.envOr("ENFORCED_LZRECEIVE_GAS", uint256(500_000));
-        cmp = vm.envOr("ENFORCED_COMPOSE_GAS", uint256(4_500_000));
+    function _gas() internal view returns (uint128 rcv, uint128 cmp) {
+        rcv = _requiredGas("ENFORCED_LZRECEIVE_GAS");
+        cmp = _requiredGas("ENFORCED_COMPOSE_GAS");
+    }
+
+    // ── required variables: no default, an unset or empty one is refused naming it ──────────────────────────────
+    //   (forge has no way to tell an unset variable from an empty one: vm.envOr returns its default for both)
+    //   A refusal names the variable and the form it expects, never the value: a secret pasted into the wrong
+    //   variable must not reach a terminal or a log. The value is never handed to a call forge prints in its trace
+    //   (vm.parseAddress, vm.parseUint, console2.log): it is read with the env cheatcodes, which forge masks.
+
+    function _required(string memory name) internal view {
+        require(bytes(vm.envOr(name, string(""))).length > 0, string.concat("WireLZ: ", name, " is required (unset or empty)"));
+    }
+
+    function _requiredAddress(string memory name) internal view returns (address a) {
+        _required(name);
+        try vm.envAddress(name) returns (address parsed) {
+            a = parsed;
+        } catch {
+            revert(string.concat("WireLZ: ", name, " is not an address (0x and 40 hex digits expected)"));
+        }
+    }
+
+    // The options builder takes uint128: a larger amount would be truncated without a word, so it is refused.
+    function _requiredGas(string memory name) internal view returns (uint128) {
+        _required(name);
+        uint256 g;
+        try vm.envUint(name) returns (uint256 parsed) {
+            g = parsed;
+        } catch {
+            revert(string.concat("WireLZ: ", name, " is not an unsigned integer (a gas amount in decimal digits expected)"));
+        }
+        require(g <= type(uint128).max, string.concat("WireLZ: ", name, " is above uint128 (a gas amount expected)"));
+        return uint128(g);
+    }
+
+    // The optional DVN count check() expects on the receive side: exactly "255" or "0", nothing else. The comparison
+    // is made on the string read through vm.envOr, which forge masks; no parse call sees it.
+    function _receiveOptionalCount() internal view returns (uint8) {
+        _required("RECEIVE_OPTIONAL_DVN_COUNT");
+        bytes32 v = keccak256(bytes(vm.envOr("RECEIVE_OPTIONAL_DVN_COUNT", string(""))));
+        if (v == keccak256("255")) return NIL_DVN_COUNT;
+        if (v == keccak256("0")) return 0;
+        revert("WireLZ: RECEIVE_OPTIONAL_DVN_COUNT must be 255 (explicitly none) or 0 (inherited default)");
+    }
+
+    // W2: run() is signed by SIGNER, which must hold the adapter (owner and endpoint delegate) before any write.
+    function _signer(Spec memory s) internal view returns (address signer) {
+        signer = _requiredAddress("SIGNER");
+        require(signer == IOAppWiring(s.adapter).owner(), "WireLZ: SIGNER is not the adapter's owner");
+        require(
+            signer == ILzEndpointWiring(s.endpoint).delegates(s.adapter), "WireLZ: SIGNER is not the adapter's endpoint delegate"
+        );
     }
 
     // ── read: one discrepancy per line, one revert at the end ────────────────────────────────────────────────────
 
     function check() external {
         Spec memory s = _spec();
+        (uint128 g, uint128 c) = _gas();
+        uint8 recvOptional = _receiveOptionalCount();
+        // Every variable is well formed by now: what was read, and what is expected, is printed before the reads.
         console2.log("== WireLZ check :", s.name, "chainid", block.chainid);
         console2.log("   block", block.number);
-        _checkAll(s);
+        console2.log("   read     adapter (LOCAL_ADAPTER)                :", s.adapter);
+        console2.log("   read     remote adapter (REMOTE_ADAPTER)        :", s.remoteAdapter);
+        console2.log("   read     second required DVN (EXTRA_REQUIRED_DVN):", s.dvn2);
+        console2.log("   read     lzReceive gas (ENFORCED_LZRECEIVE_GAS) :", uint256(g));
+        console2.log("   read     lzCompose gas (ENFORCED_COMPOSE_GAS)   :", uint256(c));
+        if (!s.compose) console2.log("            (no compose option on this chain: the lzCompose amount is not applied)");
+        console2.log("   expect   send optional DVN count                :", uint256(NIL_DVN_COUNT));
+        console2.log("   expect   receive optional DVN count             :", uint256(recvOptional));
+        _checkAll(s, g, c, recvOptional);
         console2.log(bad == 0 ? "== CONFORMING: 0 discrepancy" : "== DISCREPANCIES (see above)");
         require(bad == 0, "WireLZ: wiring discrepancies");
     }
@@ -224,7 +308,7 @@ contract WireLZ is Script {
         }
     }
 
-    function _checkAll(Spec memory s) internal {
+    function _checkAll(Spec memory s, uint128 g, uint128 c, uint8 recvOptional) internal {
         ILzEndpointWiring ep = ILzEndpointWiring(s.endpoint);
         IOAppWiring app = IOAppWiring(s.adapter);
 
@@ -246,15 +330,16 @@ contract WireLZ is Script {
         _ok(rl == s.recvLib, "receive library == expected receiveUln302");
 
         // send config: the RAW value set by the application (getAppUlnConfig), not the effective value merged
-        // with the default: only the raw value tells "pinned" from "inherited".
-        UlnConfig memory want = _ulnSpec(s);
-        _ulnEq(ILzSendLibRaw(s.sendLib).getAppUlnConfig(s.adapter, s.remoteEid), want, "send ULN");
-        _ulnEq(ILzReceiveLibRaw(s.recvLib).getAppUlnConfig(s.adapter, s.remoteEid), want, "receive ULN");
+        // with the default: only the raw value tells "pinned" from "inherited". The send side is always expected
+        // at 255; the receive side at the count the caller states.
+        _ulnEq(ILzSendLibRaw(s.sendLib).getAppUlnConfig(s.adapter, s.remoteEid), _ulnSpec(s, NIL_DVN_COUNT), "send ULN");
+        _ulnEq(
+            ILzReceiveLibRaw(s.recvLib).getAppUlnConfig(s.adapter, s.remoteEid), _ulnSpec(s, recvOptional), "receive ULN"
+        );
         (uint32 mms, address exec) = ILzSendLibRaw(s.sendLib).executorConfigs(s.adapter, s.remoteEid);
         _ok(mms == s.maxMessageSize && exec == s.executor, "executor + max size pinned (raw)");
 
         if (s.enforce) {
-            (uint256 g, uint256 c) = _gas();
             _ok(
                 keccak256(app.enforcedOptions(s.remoteEid, MSG_SEND)) == keccak256(_optionsSpec(g, c, MSG_SEND)),
                 "enforced options SEND (lzReceive)"
@@ -297,42 +382,76 @@ contract WireLZ is Script {
     // ── hand over: delegate and owner to a secure address ───────────────────────────────────────────────────────
 
     /// @notice Moves the delegate, then the ownership, of the adapter to NEW_OWNER. The delegate goes first
-    ///         because `setDelegate` is owner-only. Both are immediate: a wrong address is final, hence three
-    ///         guards: NEW_OWNER must be a contract (unless ALLOW_EOA_OWNER=true), HANDOVER_CONFIRM must repeat
-    ///         it, and the move is a simulation without --broadcast. After it, `run()` must be signed by
+    ///         because `setDelegate` is owner-only. Both are immediate: a wrong address is final, hence the
+    ///         guards: NEW_OWNER must be a contract (unless ALLOW_EOA_OWNER=true), must not be the adapter, the
+    ///         remote adapter or the endpoint, HANDOVER_CONFIRM must repeat it, and the move is a simulation without
+    ///         --broadcast. It is signed by SIGNER, the adapter's owner. After it, `run()` must be signed by
     ///         NEW_OWNER, so the multisig has to be able to send the transactions `run()` lists.
+    ///
+    ///         Finished by a rerun, from chain state alone: the two moves are two transactions, so a run interrupted
+    ///         after `setDelegate` is mined leaves the delegate at NEW_OWNER and the owner at SIGNER. The rerun accepts
+    ///         a delegate that is SIGNER or already NEW_OWNER, skips `setDelegate` in the second case and sends
+    ///         `transferOwnership` alone. Any other delegate is refused before any write. A handover already complete
+    ///         (NEW_OWNER is the owner) is refused and writes nothing.
     function handover() external {
         Spec memory s = _spec();
         IOAppWiring app = IOAppWiring(s.adapter);
-        address to = vm.envAddress("NEW_OWNER");
-        require(to != address(0) && to != app.owner(), "WireLZ: NEW_OWNER is zero or already the owner");
-        require(vm.envOr("HANDOVER_CONFIRM", address(0)) == to, "WireLZ: HANDOVER_CONFIRM must repeat NEW_OWNER");
+        ILzEndpointWiring ep = ILzEndpointWiring(s.endpoint);
+        require(ep.eid() == s.localEid, "WireLZ: the endpoint does not carry the expected EID");
+        address signer = _requiredAddress("SIGNER");
+        address to = _requiredAddress("NEW_OWNER");
+        require(_requiredAddress("HANDOVER_CONFIRM") == to, "WireLZ: HANDOVER_CONFIRM must repeat NEW_OWNER");
+        require(to != address(0), "WireLZ: NEW_OWNER is the zero address");
+        // An adapter that owned itself, or held by the other chain's adapter or by the endpoint, could never be
+        // configured again.
+        require(to != s.adapter, "WireLZ: NEW_OWNER is the adapter itself (LOCAL_ADAPTER)");
+        require(to != s.remoteAdapter, "WireLZ: NEW_OWNER is the remote adapter (REMOTE_ADAPTER)");
+        require(to != s.endpoint, "WireLZ: NEW_OWNER is the LayerZero endpoint");
+
+        address owner_ = app.owner();
+        require(to != owner_, "WireLZ: NEW_OWNER is already the adapter's owner (nothing to hand over)");
+        require(signer == owner_, "WireLZ: SIGNER is not the adapter's owner");
+        address delegate_ = ep.delegates(s.adapter);
+        require(
+            delegate_ == signer || delegate_ == to, "WireLZ: the adapter's endpoint delegate is neither SIGNER nor NEW_OWNER"
+        );
         require(
             to.code.length > 0 || vm.envOr("ALLOW_EOA_OWNER", false),
             "WireLZ: NEW_OWNER has no code on this chain (multisig or timelock expected)"
         );
-        require(ILzEndpointWiring(s.endpoint).eid() == s.localEid, "WireLZ: the endpoint does not carry the expected EID");
+
         console2.log("== WireLZ handover :", s.name, "adapter", s.adapter);
-        console2.log("   from", app.owner());
-        console2.log("   to  ", to);
-        vm.startBroadcast();
-        app.setDelegate(to);
+        console2.log("   owner    from", owner_);
+        console2.log("   delegate from", delegate_);
+        console2.log("   to           ", to);
+        vm.startBroadcast(signer);
+        if (delegate_ != to) {
+            app.setDelegate(to);
+            console2.log("   set   setDelegate");
+        } else {
+            console2.log("   skip  setDelegate (the delegate is already NEW_OWNER: an interrupted handover is finished)");
+        }
         app.transferOwnership(to);
+        console2.log("   set   transferOwnership");
         vm.stopBroadcast();
-        console2.log("   set   setDelegate + transferOwnership (read back with check() in a separate command)");
+        console2.log("   read back with check() in a separate command");
     }
 
     // ── set: only what differs ───────────────────────────────────────────────────────────────────────────────────
 
+    /// @notice Every variable is read, and SIGNER checked against the adapter's owner and delegate, before the first
+    ///         write. RECEIVE_OPTIONAL_DVN_COUNT is not read: the ULN config written is 255 on both sides.
     function run() external {
         Spec memory s = _spec();
+        (uint128 g, uint128 c) = _gas();
         ILzEndpointWiring ep = ILzEndpointWiring(s.endpoint);
         IOAppWiring app = IOAppWiring(s.adapter);
         require(ep.eid() == s.localEid, "WireLZ: the endpoint does not carry the expected EID");
+        address signer = _signer(s);
         console2.log("== WireLZ run :", s.name, "adapter", s.adapter);
-        console2.log("   expected delegate/owner :", app.owner());
+        console2.log("   signer, owner and delegate :", signer);
 
-        vm.startBroadcast();
+        vm.startBroadcast(signer);
 
         if (app.peers(s.remoteEid) != bytes32(uint256(uint160(s.remoteAdapter)))) {
             app.setPeer(s.remoteEid, bytes32(uint256(uint160(s.remoteAdapter))));
@@ -349,21 +468,22 @@ contract WireLZ is Script {
         }
 
         _setConfig(s, ep);
-        if (s.enforce) _setOptions(s, app);
+        if (s.enforce) _setOptions(s, app, g, c);
 
         vm.stopBroadcast();
 
         // Without --broadcast the read-back below reads the SIMULATED state. With --broadcast it does not prove
         // the chain: the proof is a `check()` run AFTER, in a separate command.
-        _checkAll(s);
+        _checkAll(s, g, c, NIL_DVN_COUNT);
         console2.log(bad == 0 ? "== state after set: conforming (simulated)" : "== state after set: DISCREPANCIES");
         require(bad == 0, "WireLZ: discrepancies after set");
     }
 
     // setConfig and setEnforcedOptions are only set when the RAW value differs from the specification (the same
-    // reads as `check()`): a `run()` replayed on a conforming wiring broadcasts nothing it does not need to.
+    // reads as `check()`): a `run()` replayed on a conforming wiring broadcasts nothing it does not need to. The ULN
+    // config written carries 255 (explicitly no optional DVN) on both sides (ruled on 2026-12-12).
     function _setConfig(Spec memory s, ILzEndpointWiring ep) internal {
-        UlnConfig memory want = _ulnSpec(s);
+        UlnConfig memory want = _ulnSpec(s, NIL_DVN_COUNT);
         (uint32 mms, address exec) = ILzSendLibRaw(s.sendLib).executorConfigs(s.adapter, s.remoteEid);
         bool sendDiff = !_ulnSame(ILzSendLibRaw(s.sendLib).getAppUlnConfig(s.adapter, s.remoteEid), want)
             || mms != s.maxMessageSize || exec != s.executor;
@@ -384,8 +504,7 @@ contract WireLZ is Script {
         }
     }
 
-    function _setOptions(Spec memory s, IOAppWiring app) internal {
-        (uint256 g, uint256 c) = _gas();
+    function _setOptions(Spec memory s, IOAppWiring app, uint128 g, uint128 c) internal {
         bytes memory oSend = _optionsSpec(g, c, MSG_SEND);
         bytes memory oCall = s.compose ? _optionsSpec(g, c, MSG_SEND_AND_CALL) : bytes("");
         bool dSend = keccak256(app.enforcedOptions(s.remoteEid, MSG_SEND)) != keccak256(oSend);

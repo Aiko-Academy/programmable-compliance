@@ -4,7 +4,10 @@
 // Reads the LayerZero pathway of the FX corridor on both public test networks and compares it with the
 // values pinned in deployments/fx-corridor.json under "wiring". For each chain it checks the peer, the
 // send and receive libraries (explicitly set, not the default), the send and receive ULN config, the
-// executor, and the enforced options.
+// executor, and the enforced options. The send side's optional DVN count is expected at 255 (explicitly none);
+// the receive side's at the block's receiveOptionalDVNCount, 255 when the field is absent (0 records a live
+// receive side that inherits LayerZero's default). That field is the number 0 or the number 255: any other value exits
+// 2 before any RPC call.
 //
 // It also DISCOVERS which composers are registered on each adapter (it replays the `ComposerSet` events from
 // `composersFromBlock`) and requires that set to EQUAL the announced list: a registered composer that is not
@@ -58,6 +61,18 @@ if (flag('--generation')) {
 }
 if (!wiring) { console.error('the tracker carries no "wiring" block'); process.exit(2); }
 const ENDPOINT = tracker.lzEndpointV2;
+
+// receiveOptionalDVNCount is the number 0, the number 255, or absent (255). Any other value (a string, null, another
+// number) is a tracker this reader cannot use: refused before any network call, naming the field and the form.
+const blockName = flag('--generation') ? `generations.${opt('--generation')}.wiring` : 'wiring';
+for (const side of ['source', 'destination']) {
+  const p = wiring[side];
+  if (p && typeof p === 'object' && Object.hasOwn(p, 'receiveOptionalDVNCount')
+    && p.receiveOptionalDVNCount !== 0 && p.receiveOptionalDVNCount !== 255) {
+    console.error(`wiring-check: ${blockName}.${side}.receiveOptionalDVNCount must be the number 0 (a receive side that inherits LayerZero's default) or the number 255 (explicitly none), or be absent (255)`);
+    process.exit(2);
+  }
+}
 
 const CHAINS = [
   { key: 'source', name: 'Ethereum Sepolia', meta: 'sepolia', rpc: opt('--rpc-sepolia', 'https://sepolia.gateway.tenderly.co') },
@@ -184,11 +199,16 @@ for (const c of CHAINS) {
     say(BigInt('0x' + rw[1]) === 0n, 'receive library is pinned (not the default)');
     say(lc(addrOf(rw[0])) === lc(p.receiveLibrary), `receive library is ${p.receiveLibrary}`);
 
-    for (const [label, lib] of [['send', p.sendLibrary], ['receive', p.receiveLibrary]]) {
+    // The send side is always expected at an optional DVN count of 255 (explicitly none). The receive side is expected
+    // at the block's receiveOptionalDVNCount, 255 when absent: 0 records a live receive side that inherits LayerZero's
+    // default (ruled on 2026-12-12). Any value other than the number 0 or 255 was refused above, before any read.
+    const receiveOptional = p.receiveOptionalDVNCount ?? 255;
+    for (const [label, lib, optional] of [['send', p.sendLibrary, 255], ['receive', p.receiveLibrary, receiveOptional]]) {
       const u = decodeUln(await ethCall(c.rpc, lib, SEL.getAppUlnConfig + word(adapter) + num(p.remoteEid)));
-      const ok = u.confirmations === p.confirmations && u.requiredCount === p.requiredDVNs.length && u.optionalCount === 255
+      const ok = u.confirmations === p.confirmations && u.requiredCount === p.requiredDVNs.length && u.optionalCount === optional
         && u.threshold === 0 && sameList(u.required, p.requiredDVNs) && sameList(u.optional, p.optionalDVNs);
-      say(ok, `${label} ULN: ${u.confirmations} confirmations, required DVN ${u.required.join(',')} (${p.requiredDVNNames.join(',')}), no optional DVN (explicit)`);
+      say(ok, `${label} ULN: ${u.confirmations} confirmations, required DVN ${u.required.join(',')} (${p.requiredDVNNames.join(',')}), `
+        + (optional === 255 ? 'no optional DVN (explicit)' : `optional DVN count ${u.optionalCount}, expected ${optional} (inherits LayerZero's default)`));
     }
 
     if (dvnMetadata) {

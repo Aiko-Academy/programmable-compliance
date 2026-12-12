@@ -65,8 +65,11 @@ const ADAPTER = { [SEP]: 'SRC_ADAPTER_FX', [ARB]: 'RECV_ADAPTER_EUR' };
 const MANAGER = { [SEP]: 'MANAGER_SRC', [ARB]: 'MANAGER_DST' };
 
 // The fields of a wiring.<side> block that scripts/demo/wiring-check.mjs reads (each p.<field> of its loop; it runs on
-// import, so the list is restated here). The new pair's block copies these only: any other field of the live block
-// (its retired composers, a dated note about the live pair) is about the live adapters.
+// import, so the list is restated here), less one exception. The new pair's block copies these only: any other field
+// of the live block (its retired composers, a dated note about the live pair) is about the live adapters. The
+// exception, read by wiring-check but never copied, is receiveOptionalDVNCount: it records a live receive side that
+// inherits LayerZero's default (0), and the new pair is wired with 255 on both sides (ruled on 2026-12-12), which
+// wiring-check reads when the field is absent. The block's note states that difference (receiveCountNote below).
 const WIRING_FIELDS = new Set(['chainId', 'eid', 'adapter', 'remoteEid', 'remoteAdapter', 'sendLibrary', 'receiveLibrary',
   'executor', 'maxMessageSize', 'confirmations', 'requiredDVNs', 'requiredDVNNames', 'optionalDVNs', 'enforcedOptions',
   'composers', 'composersFromBlock']);
@@ -386,6 +389,18 @@ const mapped = (v, M) => {
   return typeof v === 'string' && M.has(lc(v)) ? M.get(lc(v)) : v;
 };
 
+const CHAIN_NAME = { [SEP]: 'Ethereum Sepolia', [ARB]: 'Arbitrum Sepolia' };
+
+/** The one further difference from the live block, which the copy does not carry: the receive side's optional DVN
+ *  count. Stated from the live block's receiveOptionalDVNCount, never from its dated note (no live block number). */
+function receiveCountNote(pub) {
+  const inherited = CHAINS.filter((c) => pub.wiring[PINNED[c].side].receiveOptionalDVNCount === 0)
+    .map((c) => `the live ${CHAIN_NAME[c]} receive side (wiring.${PINNED[c].side})`);
+  const pair = 'the new pair is wired with 255 (explicitly none) on both sides, so neither side of this block carries receiveOptionalDVNCount (absent means 255)';
+  if (inherited.length === 0) return `The optional DVN count: ${pair}, as the live block records.`;
+  return `One further difference from the live block, the optional DVN count of the receive ULN config: ${inherited.join(' and ')} ${inherited.length === 1 ? 'holds' : 'hold'} 0, inherited from LayerZero's default; ${pair}.`;
+}
+
 function buildRecord(plan, pin, pub, chains, found) {
   const contracts = { source: {}, destination: {} };
   const replaces = {};
@@ -399,7 +414,7 @@ function buildRecord(plan, pin, pub, chains, found) {
     }
   }
   const wiring = {
-    note: `The live pathway (wiring, read on ${pub.wiring.read_on ?? 'an unrecorded date'}) with its adapters and composers mapped from each predecessor to its successor, and composersFromBlock set to the new adapter's creation block. Written from the tracker, never read from the chain: scripts/demo/wiring-check.mjs --generation ${KEY} compares it with the chain.`,
+    note: `The live pathway (wiring, read on ${pub.wiring.read_on ?? 'an unrecorded date'}) with its adapters and composers mapped from each predecessor to its successor, and composersFromBlock set to the new adapter's creation block. Written from the tracker, never read from the chain: scripts/demo/wiring-check.mjs --generation ${KEY} compares it with the chain. ${receiveCountNote(pub)}`,
   };
   for (const c of CHAINS) {
     const side = PINNED[c].side;

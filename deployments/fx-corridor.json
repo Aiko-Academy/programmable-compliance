@@ -1083,6 +1083,8 @@
         "Horizen"
       ],
       "optionalDVNs": [],
+      "receiveOptionalDVNCount": 0,
+      "note": "Read on 2026-12-12 at Arbitrum Sepolia block 337077884: the receive side's raw ULN config holds an optional DVN count of 0, so it inherits LayerZero's default for optional DVNs (the default held none that day). The send side holds 255, explicitly none. receiveOptionalDVNCount records the receive side's count; absent, it means 255. A new adapter pair is wired with 255 on both sides.",
       "enforcedOptions": {
         "SEND": "0x0003010011010000000000000000000000000007a120",
         "SEND_AND_CALL": "0x"
