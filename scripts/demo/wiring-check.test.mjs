@@ -14,9 +14,21 @@
 // - The same holds for a generation's block read with --generation <key>.
 // - The accepted control is the live record's values (deployments/fx-corridor.json, unchanged) against a stub that holds
 //   them: 0 difference, exit 0. A witness beside it: the stub's peer changed is one difference, on the peer line.
+// Readings of unit R2b-2i (the lead's rulings of 2026-12-12), open to contest:
+// - The peer is read as the full 32-byte word peers(remoteEid) answers: a word whose low 20 bytes are the remote adapter
+//   and whose 12 high bytes are not all zero is not that adapter (LayerZero's receive check compares the whole word). It
+//   is one difference, on the peer line ("peer(<eid>)"), exit 1; the other lines are unchanged.
+// - wiring.<side>.remoteAdapter must be wiring.<other side>.adapter of the same block (addresses compared without regard
+//   to letter case): a mismatch is a difference (exit 1, never a refusal), on a DIFF line that names remoteAdapter and
+//   the side. The same holds for a generation's block read with --generation <key>.
+// - No value echoed: the --generation value of an absent key, and the part of an --rpc-sepolia or --rpc-arbitrum value
+//   that fetch's error message carries, are never printed whole; they are named through
+//   examples/corridor-fx/shown.mjs. A 64-hex marker and a base64url marker given as those values are absent from stdout
+//   and stderr, and so is every run of 16 of their characters. The run is still never a pass.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -190,7 +202,7 @@ const readLive = () => JSON.parse(readFileSync(LIVE, 'utf8'));
  * live record's blocks by default), then `chainEdit` applied to the stub chains. Returns the run and the number of RPC
  * calls the two stubs received.
  */
-async function check({ edit = () => {}, chainEdit = () => {}, args = [], blocks } = {}) {
+async function check({ edit = () => {}, chainEdit = () => {}, args = [], blocks, rpc = {} } = {}) {
   const live = readLive();
   const pinned = blocks ?? live.wiring;
   const chains = Object.fromEntries(SIDES.map((side) => [side, chainFor(CHAIN_OF[side], pinned[side], live.lzEndpointV2)]));
@@ -203,7 +215,9 @@ async function check({ edit = () => {}, chainEdit = () => {}, args = [], blocks 
     edit(tracker);
     const file = join(dir, 'fx-corridor.json');
     writeFileSync(file, JSON.stringify(tracker, null, 2) + '\n');
-    const r = await runNode(['--tracker', file, '--rpc-sepolia', servers.source.url, '--rpc-arbitrum', servers.destination.url, ...args]);
+    // rpc.<side>(url): the value given as that side's --rpc option in place of the stub's URL (R2b-2i)
+    const url = (side) => (rpc[side] ? rpc[side](servers[side].url) : servers[side].url);
+    const r = await runNode(['--tracker', file, '--rpc-sepolia', url('source'), '--rpc-arbitrum', url('destination'), ...args]);
     return { ...r, calls: chains.source.calls.length + chains.destination.calls.length };
   } finally {
     await Promise.all(SIDES.map((side) => new Promise((ok) => { servers[side].server.closeAllConnections?.(); servers[side].server.close(() => ok()); })));
@@ -274,4 +288,179 @@ test('--generation: a generation\'s wiring block whose destination remoteAdapter
     args: ['--generation', 'neutral_tag'],
   });
   assertZeroRefused(r, 'destination', 'generations.neutral_tag.wiring.destination.remoteAdapter zero');
+});
+
+// ── R2b-2i, ruling 2: the peer is the full 32-byte word ─────────────────────────────────────────────────────────────
+
+/** The word peers(remoteEid) answers on a stub chain, read through the stub's own eth_call (no RPC call is counted). */
+function peerWordOf(ch, p) {
+  const data = IFACE.adapter.encodeFunctionData('peers', [p.remoteEid]);
+  return lc(rpcAnswer(ch, 'eth_call', [{ to: p.adapter, data }, 'latest']));
+}
+// A peer word whose low 20 bytes are the remote adapter, its high bytes set as named.
+const HIGH_BYTES = [
+  ['every one of its 12 high bytes 0xab', (a) => '0x' + 'ab'.repeat(12) + lc(a).slice(2)],
+  ['only its top byte 0x01', (a) => '0x01' + '00'.repeat(11) + lc(a).slice(2)],
+  ['only the byte just above the address 0x01', (a) => '0x' + '00'.repeat(11) + '01' + lc(a).slice(2)],
+];
+for (const side of SIDES) {
+  for (const [what, wordOf] of HIGH_BYTES) {
+    test(`R2b-2i: the ${side} adapter's peer word holding the remote adapter in its low 20 bytes and ${what} is one difference, on the peer line (exit 1)`, async () => {
+      let witnessed = false;
+      const r = await check({
+        chainEdit: (chains, p) => {
+          const w = wordOf(p[side].remoteAdapter);
+          assert.equal(w.length, 66, 'fixture: a 32-byte word');
+          adapterOf(chains[side], p[side]).peers[p[side].remoteEid] = w;
+          // witness: the stub answers the whole word; its low 20 bytes are the remote adapter, its high bytes not zero
+          const got = peerWordOf(chains[side], p[side]);
+          assert.equal(got, w, 'fixture: the stub answers the 32-byte word as set');
+          assert.equal('0x' + got.slice(26), lc(p[side].remoteAdapter), 'fixture: its low 20 bytes are the remote adapter');
+          assert.notEqual(got.slice(2, 26), '0'.repeat(24), 'fixture: its high bytes are not all zero');
+          witnessed = true;
+        },
+      });
+      assert.ok(witnessed, 'fixture: the witness ran');
+      const eid = readLive().wiring[side].remoteEid;
+      assert.equal(r.status, 1, `a peer word that is not the remote adapter's word is a difference: ${r.out}`);
+      assert.match(lastLine(r.stdout), /^wiring-check: 1 difference/, `one difference: ${r.out}`);
+      assert.match(r.stdout, new RegExp(`DIFF\\s+peer\\(${eid}\\)`), `the difference is on the ${side} peer line: ${r.out}`);
+      assert.ok(!r.out.includes(SECRET), 'an endpoint URL is printed');
+    });
+  }
+}
+
+// ── R2b-2i, ruling 2: remoteAdapter against the other side's adapter ────────────────────────────────────────────────
+
+const OTHER_SIDE = { source: 'destination', destination: 'source' };
+const STRAY = '0x5161000000000000000000000000000000000a1e'; // neither adapter of the block
+/** A DIFF line of the run that holds every one of the needles. */
+const diffNaming = (r, ...needles) => r.out.split('\n').some((l) => /\bDIFF\b/.test(l) && needles.every((n) => l.includes(n)));
+
+for (const side of SIDES) {
+  test(`R2b-2i: wiring.${side}.remoteAdapter that is not wiring.${OTHER_SIDE[side]}.adapter, on a chain whose ${side} adapter peers it, is a difference (exit 1) on a line naming ${side} and remoteAdapter`, async () => {
+    const live = readLive();
+    assert.equal(lc(live.wiring[side].remoteAdapter), lc(live.wiring[OTHER_SIDE[side]].adapter), 'fixture: the live block is consistent');
+    const r = await check({
+      edit: (t) => { t.wiring[side].remoteAdapter = STRAY; },
+      chainEdit: (chains, p) => {
+        adapterOf(chains[side], p[side]).peers[p[side].remoteEid] = lc(STRAY);
+        assert.equal(peerWordOf(chains[side], p[side]), lc(zeroPadValue(STRAY, 32)), 'fixture: the chain peers the tracker\'s remoteAdapter');
+      },
+    });
+    assert.equal(r.status, 1, `a remoteAdapter that is not the other side's adapter is a difference, not a refusal and not a pass: ${r.out}`);
+    assert.match(lastLine(r.stdout), /^wiring-check: [1-9]\d* difference/, r.out);
+    assert.ok(diffNaming(r, 'remoteAdapter', side), `a DIFF line names ${side} and remoteAdapter: ${r.out}`);
+    assert.ok(!r.out.includes(SECRET), 'an endpoint URL is printed');
+  });
+}
+
+test('R2b-2i: --generation: a generation\'s block whose destination remoteAdapter is not its source adapter, peered on chain, is a difference (exit 1) naming destination and remoteAdapter; the consistent block is 0 difference', async () => {
+  const live = readLive();
+  const block = (remote) => {
+    const { source, destination } = structuredClone(live.wiring);
+    destination.remoteAdapter = remote;
+    return { source, destination };
+  };
+  const ok = await check({ edit: (t) => { t.generations = { neutral_tag: { wiring: block(live.wiring.destination.remoteAdapter) } }; }, args: ['--generation', 'neutral_tag'] });
+  assert.equal(ok.status, 0, `control: the generation's consistent block: ${ok.out}`);
+  assert.match(lastLine(ok.stdout), /^wiring-check: 0 difference/, ok.out);
+  const r = await check({
+    edit: (t) => { t.generations = { neutral_tag: { wiring: block(STRAY) } }; },
+    chainEdit: (chains, p) => { adapterOf(chains.destination, p.destination).peers[p.destination.remoteEid] = lc(STRAY); },
+    args: ['--generation', 'neutral_tag'],
+  });
+  assert.equal(r.status, 1, `the generation's remoteAdapter that is not its source adapter is a difference: ${r.out}`);
+  assert.match(lastLine(r.stdout), /^wiring-check: [1-9]\d* difference/, r.out);
+  assert.ok(diffNaming(r, 'remoteAdapter', 'destination'), `a DIFF line names destination and remoteAdapter: ${r.out}`);
+});
+
+test('R2b-2i control: remoteAdapter and the other side\'s adapter written in another letter case are one address: 0 difference', async () => {
+  const r = await check({
+    edit: (t) => {
+      t.wiring.source.remoteAdapter = lc(t.wiring.destination.adapter);
+      t.wiring.destination.remoteAdapter = '0x' + t.wiring.source.adapter.slice(2).toUpperCase();
+      for (const side of SIDES) {
+        const [x, y] = [t.wiring[side].remoteAdapter, t.wiring[OTHER_SIDE[side]].adapter];
+        assert.notEqual(x, y, `fixture: wiring.${side}.remoteAdapter is written in another case than the other adapter`);
+        assert.equal(lc(x), lc(y), `fixture: wiring.${side}.remoteAdapter is the other adapter`);
+      }
+    },
+  });
+  assert.equal(r.status, 0, `one address in two letter cases: ${r.out}`);
+  assert.match(lastLine(r.stdout), /^wiring-check: 0 difference/, r.out);
+});
+
+// ── R2b-2i, ruling 1: no value echoed ───────────────────────────────────────────────────────────────────────────────
+
+const marker64 = () => randomBytes(32).toString('hex');
+/** A base64url marker (43 characters) that starts with a letter, so that no reader takes it for an option. */
+function markerB64() {
+  for (;;) {
+    const m = randomBytes(32).toString('base64url');
+    if (/^[A-Za-z]/.test(m)) return m;
+  }
+}
+const MARKERS = [['a 64-hex marker', marker64], ['a base64url marker', markerB64]];
+/** Neither the marker nor any run of 16 of its characters is printed, in either letter case. */
+function assertNotEchoed(r, marker, label) {
+  const all = lc(r.out);
+  assert.ok(!all.includes(lc(marker)), `${label}: the value is printed whole: ${r.out}`);
+  for (let i = 0; i + 16 <= marker.length; i++) {
+    assert.ok(!all.includes(lc(marker.slice(i, i + 16))), `${label}: 16 characters of the value are printed: ${r.out}`);
+  }
+}
+
+for (const [kind, make] of MARKERS) {
+  test(`R2b-2i no value echoed: --generation <${kind}>, a key the tracker does not hold, exits 2 before any RPC call and is not printed`, async () => {
+    const cases = [
+      ['a tracker without generations', () => {}],
+      ['a tracker holding another generation', (t) => { t.generations = { neutral_tag: { wiring: structuredClone(t.wiring) } }; }],
+    ];
+    for (const [what, edit] of cases) {
+      const m = make();
+      const r = await check({ edit, args: ['--generation', m] });
+      assert.equal(r.status, 2, `${what}: an absent key is refused: ${r.out}`);
+      assert.equal(r.calls, 0, `${what}: no RPC call before the refusal (${r.calls} made)`);
+      assert.match(r.out, /generation/, `${what}: the refusal says what is absent: ${r.out}`);
+      assertNotEchoed(r, m, `${what}, --generation <${kind}>`);
+    }
+  });
+}
+
+const RPC_OPTION = { source: '--rpc-sepolia', destination: '--rpc-arbitrum' };
+for (const [kind, make] of MARKERS) {
+  for (const side of SIDES) {
+    test(`R2b-2i no value echoed: ${RPC_OPTION[side]} <${kind}>, a value fetch cannot parse, is never a pass and is not printed`, async () => {
+      const m = make();
+      assert.throws(() => new URL(m), 'fixture: the value is not a URL');
+      const said = await fetch(m, { method: 'POST' }).then(() => '', (e) => String(e.message));
+      assert.ok(said.includes(m), `fixture: fetch's own error message carries the value (${said.length} characters)`);
+      const r = await check({ rpc: { [side]: () => m } });
+      assert.ok(r.status === 1 || r.status === 2, `exit 1 or 2: ${r.out}`);
+      assert.doesNotMatch(lastLine(r.stdout), /0 difference/, `a value that is no endpoint is not a pass: ${r.out}`);
+      assertNotEchoed(r, m, `${RPC_OPTION[side]} <${kind}>`);
+      assert.ok(!r.out.includes(SECRET), 'an endpoint URL is printed');
+    });
+  }
+}
+
+test('R2b-2i no value echoed: an --rpc value fetch refuses naming the whole URL (credentials in it, a port out of range) is never a pass and its marker is not printed', async () => {
+  const cases = [
+    ['credentials http://fixture:<marker>@host/', (m) => (url) => url.replace('http://', `http://fixture:${m}@`)],
+    ['a port out of range, the marker in the path', (m) => (url) => url.replace(/:\d+\//, ':99999/').replace(SECRET, m)],
+  ];
+  for (const [what, valueOf] of cases) {
+    for (const side of SIDES) {
+      const m = marker64();
+      const value = valueOf(m)('http://127.0.0.1:8545/v2/' + SECRET);
+      assert.ok(value.includes(m), `fixture: ${what}: the value carries the marker`);
+      const said = await fetch(value, { method: 'POST' }).then(() => '', (e) => String(e.message));
+      assert.ok(said.includes(m), `fixture: ${what}: fetch's own error message carries the marker`);
+      const r = await check({ rpc: { [side]: valueOf(m) } });
+      assert.ok(r.status === 1 || r.status === 2, `${what}, ${RPC_OPTION[side]}: exit 1 or 2: ${r.out}`);
+      assert.doesNotMatch(lastLine(r.stdout), /0 difference/, `${what}, ${RPC_OPTION[side]}: not a pass: ${r.out}`);
+      assertNotEchoed(r, m, `${what}, ${RPC_OPTION[side]}`);
+    }
+  }
 });

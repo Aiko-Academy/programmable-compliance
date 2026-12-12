@@ -2352,6 +2352,100 @@ for (const [what, edit] of PIN_ALONE) {
   });
 }
 
+// ── R2b-2i, ruling 1: the --against value and the --snapshot and --out paths are never printed whole ──────────────
+// The lead's ruling of 2026-12-12: a refusal names the --against value and the --snapshot and --out paths through
+// examples/corridor-fx/shown.mjs (shown or shownPath), never whole: a key typed in their place, or a folder named by
+// one, must not reach a log. Below, a 64-hex marker and a base64url marker are the value itself or a folder of the path;
+// the run is refused (exit 2), neither the marker nor any run of 16 of its characters is printed, and nothing is written.
+
+/** A base64url marker (43 characters) that starts with a letter, so that no reader takes it for an option. */
+function markerB64() {
+  for (;;) {
+    const m = randomBytes(32).toString('base64url');
+    if (/^[A-Za-z]/.test(m)) return m;
+  }
+}
+/** Every file and folder under `d`, with the files' contents. */
+function treeOf(d) {
+  const out = {};
+  const walk = (p, at) => {
+    for (const e of readdirSync(p, { withFileTypes: true })) {
+      const rel = at ? `${at}/${e.name}` : e.name;
+      if (e.isDirectory()) { out[`${rel}/`] = ''; walk(join(p, e.name), rel); } else out[rel] = readFileSync(join(p, e.name), 'utf8');
+    }
+  };
+  walk(d, '');
+  return out;
+}
+const KEPT = '{ "record": "written earlier, kept as it is" }\n';
+// [what, the arguments (m the marker, base a folder of the test), what to lay in that folder first]
+const PATH_CASES = [
+  ['--against <marker>, the value itself (a file of the working folder that does not exist)', (m) => ['--against', m], () => {}],
+  ['--against <folder>/<marker>/old-before.json, which does not exist', (m, base) => ['--against', join(base, m, 'old-before.json')], () => {}],
+  ['--against <folder>/<marker>/old-before.json, which is not JSON', (m, base) => ['--against', join(base, m, 'old-before.json')],
+    (m, base) => { mkdirSync(join(base, m)); writeFileSync(join(base, m, 'old-before.json'), '{ "record": '); }],
+  ['--snapshot <folder>/<marker>/old-before.json, whose folder does not exist', (m, base) => ['--snapshot', join(base, m, 'old-before.json')], () => {}],
+  ['--snapshot <folder>/<marker>, a file that exists', (m, base) => ['--snapshot', join(base, m)], (m, base) => writeFileSync(join(base, m), KEPT)],
+  ['--discover --out <folder>/<marker>/discovery.json, whose folder does not exist', (m, base) => ['--discover', '--out', join(base, m, 'discovery.json')], () => {}],
+  ['--discover --out <folder>/<marker>, a file that exists', (m, base) => ['--discover', '--out', join(base, m)], (m, base) => writeFileSync(join(base, m), KEPT)],
+];
+for (const [kind, make] of [['a 64-hex marker', marker64], ['a base64url marker', markerB64]]) {
+  for (const [what, argsOf, lay] of PATH_CASES) {
+    test(`R2b-2i no value echoed: ${what}, the marker ${kind}, is refused (exit 2) without printing it, and nothing is written`, async () => {
+      const m = make();
+      const base = mkdtempSync(join(tmpdir(), 'redeploy-parity-r2b2i-'));
+      try {
+        assert.ok(!existsSync(join(RACINE, m)), 'fixture: the working folder holds no file named by the marker');
+        lay(m, base);
+        const before = treeOf(base);
+        const r = await play(makeWorld('none'), argsOf(m, base));
+        assertRefused(r);
+        assert.match(r.err, new RegExp(`^${NAME}: refused: \\S`, 'm'), `the refusal line\n${show(r)}`);
+        assertNotEchoed(r, m, `${what} (${kind})`);
+        assert.deepEqual(treeOf(base), before, `${what}: nothing is written or changed in the folder`);
+        assert.ok(!existsSync(join(RACINE, m)), `${what}: nothing is written in the working folder`);
+      } finally { rmSync(base, { recursive: true, force: true }); }
+    });
+  }
+}
+
+// R2b-2i (the review of R2b-2f, its minor 2): parity's map M, from each predecessor to its successor, is one map over
+// the two chains, keyed by address (the Sepolia gate names an Arbitrum wrapper, the Arbitrum composer a Sepolia
+// receiver). The one key a Sepolia successor can share is the address of an Arbitrum REPLACED predecessor. In a
+// consistent world where it does, every expected value is still the one-step image of the old value: an old Sepolia
+// value equal to the Sepolia predecessor maps to the Sepolia successor, though that address is itself a key of M; an
+// old value equal to the Arbitrum predecessor maps to the Arbitrum successor. The run gives 0 difference.
+const AT_ARB_PREDECESSOR = [
+  // [the Sepolia successor, its key, the Arbitrum replaced predecessor at whose address it sits, its key, witnesses]
+  ['WRAP_SRC', 'W_S', 'WRAP_SGD', 'W_SGD', (w, X) => {
+    assert.equal(st(w, SEP, X).underlying, lc(R.EURX_S), 'fixture: on Sepolia, X is the new EUR wrapper');
+    assert.equal(st(w, ARB, X).underlying, lc(R.SGDX), 'fixture: on Arbitrum, X is the old SGD wrapper');
+    assert.equal(st(w, SEP, NEW.A_S).wrapper, lc(X), 'fixture: the new source adapter wraps X on Sepolia');
+    assert.equal(st(w, SEP, OLD.G).arrivalWrapper, lc(X), 'fixture: the old gate guards X on Arbitrum');
+    assert.equal(st(w, SEP, NEW.G).arrivalWrapper, lc(NEW.W_SGD), 'fixture: the new gate guards the new Arbitrum SGD wrapper');
+  }],
+  ['RETURN_RECEIVER', 'RR', 'COMPOSER_ARBITRUM_FX', 'C', (w, X) => {
+    assert.equal(w.chains[SEP].contracts.get(lc(X)).kind, 'rr', 'fixture: on Sepolia, X is the new return receiver');
+    assert.equal(w.chains[ARB].contracts.get(lc(X)).kind, 'composer', 'fixture: on Arbitrum, X is the old composer');
+    assert.equal(st(w, SEP, OLD.RR).trustedComposer, lc(X), 'fixture: the old receiver trusts X on Arbitrum');
+    assert.equal(st(w, SEP, X).trustedComposer, lc(NEW.C), 'fixture: the new receiver trusts the new Arbitrum composer');
+    assert.equal(st(w, ARB, NEW.C).returnReceiver, lc(X), 'fixture: the new composer returns to X on Sepolia');
+    assert.equal(st(w, ARB, X).returnReceiver, lc(OLD.RR), 'fixture: the old composer returns to the old receiver');
+  }],
+];
+for (const [name, key, arbName, arbKey, witness] of AT_ARB_PREDECESSOR) {
+  test(`one address on the two chains: a Sepolia successor (${name}) at the address of an Arbitrum replaced predecessor (${arbName}, a key of M), each chain holding its own contract there, keeps the expected values right: 0 difference`, async () => {
+    const world = makeWorld('final');
+    const X = OLD[arbKey];
+    assert.equal(lc(world.pin.predecessor[ARB][arbName]), lc(X), `fixture: X is the pin's Arbitrum predecessor ${arbName}`);
+    assert.equal(lc(world.pin.successor[ARB][arbName]), lc(NEW[arbKey]), `fixture: ${arbName} is replaced, so X is a key of M`);
+    relocate(world, SEP, name, NEW[key], X);
+    assert.equal(lc(world.pin.successor[SEP][name]), lc(X), `fixture: the pin's Sepolia successor ${name} is X`);
+    witness(world, X);
+    assertZero(await play(world, []));
+  });
+}
+
 // Last: the slow witness started in the background above.
 test('rate limit: an endpoint that keeps answering 429 fails the run (exit 2) after seven refusals of one request, backing off', async () => {
   const { r, arrivals } = await exhaustion();

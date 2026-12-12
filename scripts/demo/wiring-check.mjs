@@ -18,6 +18,13 @@
 // It reads the RAW values set by the application (getAppUlnConfig, executorConfigs), not the merged
 // "effective" value, because only the raw value tells a pinned setting from an inherited default.
 //
+// The peer is read as the whole 32-byte word peers(remoteEid) answers, as LayerZero compares it on receive: a word that
+// holds the remote adapter in its low 20 bytes and anything but zero in its 12 high bytes is a difference. Each side's
+// remoteAdapter must also be the other side's adapter in the same block (letter case aside): a mismatch is a difference.
+//
+// An endpoint is never printed: fetch's own error message carries the URL it was given, whole (a key in its path, or a
+// value typed by mistake), so it is dropped; the failure is named by its kind and the value through shown().
+//
 // Read only. No build, no private key, no dependency: JSON-RPC over fetch. Exit code 1 if any check
 // differs, so the verdict is read from the exit code, not from a log.
 //
@@ -30,7 +37,9 @@
 //   --generation <key>     read the expected values of the generation recorded under generations.<key> (written by
 //                          scripts/demo/record-generation.mjs) in place of the top-level "wiring" block; the endpoint
 //                          stays the top-level lzEndpointV2. An absent key, a generation without a wiring block, or
-//                          the flag without a value exits 2 before any RPC call.
+//                          the flag without a value exits 2 before any RPC call. The refusal of an absent key names
+//                          it through shown() (a key typed by mistake, or expanded by the shell, must not reach a
+//                          log) and lists the generation keys the tracker holds, or says it holds none.
 //   --require-contract-owner   fail when the adapter owner (which is also its delegate) is an EOA. The owner can
 //                          replace the DVN set or the peer, so in production it is a multisig or a timelock.
 //                          Without the flag an EOA owner is reported as a warning (acceptable on a demo).
@@ -42,6 +51,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { shown, shownPath } from '../../examples/corridor-fx/shown.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const argv = process.argv.slice(2);
@@ -55,7 +65,11 @@ if (flag('--generation')) {
   const key = opt('--generation');
   if (key === undefined || key.startsWith('--')) { console.error('wiring-check: --generation needs a key (for example neutral_tag)'); process.exit(2); }
   const gen = Object.hasOwn(tracker.generations ?? {}, key) ? tracker.generations[key] : undefined;
-  if (!gen || typeof gen !== 'object') { console.error(`wiring-check: generations.${key} is absent from ${trackerFile}`); process.exit(2); }
+  if (!gen || typeof gen !== 'object') {
+    const held = Object.keys(tracker.generations ?? {}).map((k) => JSON.stringify(k));
+    console.error(`wiring-check: the generation given by --generation, ${shown(key)}, is absent from ${shownPath(trackerFile)}, which holds ${held.length ? `the generations ${held.join(', ')}` : 'none'}`);
+    process.exit(2);
+  }
   wiring = gen.wiring;
   if (!wiring?.source || !wiring?.destination) { console.error(`wiring-check: generations.${key} carries no "wiring" block with a source and a destination`); process.exit(2); }
   console.log(`wiring-check: the expected values are those of generations.${key}.wiring`);
@@ -99,11 +113,24 @@ const num = (n) => BigInt(n).toString(16).padStart(64, '0');
 const lc = (a) => String(a).toLowerCase();
 const addrOf = (w) => '0x' + w.slice(24);
 
+// fetch's own error message carries the URL it was given, whole: it is never kept. The failure is named by its kind,
+// the value through shown(), and the error passes ethCall and the chain's "read failed" line unchanged.
+class EndpointError extends Error {}
+function endpointError(rpc, e) {
+  let u = null;
+  try { u = new URL(rpc); } catch { u = null; }
+  const why = !u ? 'is not a URL' : u.username || u.password ? 'is a URL holding credentials, which fetch refuses'
+    : `could not be fetched (${String(e?.cause?.code ?? e?.name ?? 'an error')})`;
+  return new EndpointError(`the endpoint ${why}: ${shown(String(rpc))}`);
+}
+
 // A public RPC answers "rate limit exceeded" under a burst of reads: retry with a growing pause, then fail loudly
 // (a silent RPC is not a pass). Any other error is not retried.
 async function rpcCall(rpc, method, params) {
   for (let attempt = 1; ; attempt++) {
-    const res = await fetch(rpc, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
+    let res;
+    try { res = await fetch(rpc, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) }); }
+    catch (e) { throw endpointError(rpc, e); }
     const j = await res.json().catch(() => ({ error: { message: `HTTP ${res.status}` } }));
     if (!j.error) return j.result;
     if (attempt < 5 && /rate limit|429|too many|timeout/i.test(j.error.message)) { await new Promise((r) => setTimeout(r, 1000 * attempt)); continue; }
@@ -113,7 +140,7 @@ async function rpcCall(rpc, method, params) {
 
 async function ethCall(rpc, to, data) {
   try { return (await rpcCall(rpc, 'eth_call', [{ to, data }, 'latest'])).replace(/^0x/, ''); }
-  catch (e) { throw new Error(`${to}: ${e.message}`); }
+  catch (e) { throw e instanceof EndpointError ? e : new Error(`${to}: ${e.message}`); }
 }
 const words = (hex) => hex.match(/.{64}/g) ?? [];
 
@@ -181,6 +208,8 @@ const say = (ok, label) => { console.log(`  ${ok ? 'ok  ' : 'DIFF'}  ${label}`);
 for (const c of CHAINS) {
   const p = wiring[c.key];
   console.log(`\n== ${c.name} (chain ${p.chainId}), adapter ${p.adapter}`);
+  const other = c.key === 'source' ? 'destination' : 'source';
+  say(lc(p.remoteAdapter) === lc(wiring[other]?.adapter), `${blockName}.${c.key}.remoteAdapter is ${blockName}.${other}.adapter`);
   try {
     const adapter = p.adapter;
     const eid = BigInt('0x' + (await ethCall(c.rpc, ENDPOINT, SEL.eid))).toString();
@@ -194,7 +223,8 @@ for (const c of CHAINS) {
     else console.log(`  ${ownerIsContract ? 'info' : 'WARN'}  owner ${owner} is ${ownerIsContract ? 'a contract' : 'an EOA: acceptable on a demo, not in production'}`);
 
     const peer = words(await ethCall(c.rpc, adapter, SEL.peers + num(p.remoteEid)))[0];
-    say(addrOf(peer) === lc(p.remoteAdapter), `peer(${p.remoteEid}) is the remote adapter`);
+    // the whole word: high bytes that are not zero make another peer
+    say(peer !== undefined && lc(peer) === word(String(p.remoteAdapter)), `peer(${p.remoteEid}) is the remote adapter`);
 
     const isDefSend = BigInt('0x' + words(await ethCall(c.rpc, ENDPOINT, SEL.isDefaultSendLibrary + word(adapter) + num(p.remoteEid)))[0]) === 1n;
     const sendLib = addrOf(words(await ethCall(c.rpc, ENDPOINT, SEL.getSendLibrary + word(adapter) + num(p.remoteEid)))[0]);
@@ -248,7 +278,7 @@ for (const c of CHAINS) {
       say(got === p.enforcedOptions[label], `enforced options ${label}: ${got === '0x' ? 'none' : got}`);
     }
   } catch (e) {
-    say(false, `read failed (${String(e.message).slice(0, 90)}); a silent RPC is not a pass`);
+    say(false, `read failed (${e instanceof EndpointError ? e.message : String(e.message).slice(0, 90)}); a silent RPC is not a pass`);
   }
 }
 

@@ -47,6 +47,7 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join, dirname, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Interface, keccak256, toUtf8Bytes, toBeHex } from 'ethers';
+import { shownPath } from '../../examples/corridor-fx/shown.mjs';
 
 const NAME = 'redeploy-parity';
 const HERE = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -218,9 +219,15 @@ function parseArgs(argv) {
   return o;
 }
 
-function readJson(path, what) {
-  if (!existsSync(path)) throw new Refusal(`${what} absent: ${rel(path)}`);
-  try { return JSON.parse(readFileSync(path, 'utf8')); } catch (e) { throw new Refusal(`${what} unreadable (${rel(path)}): ${e.message}`); }
+// A path given on the command line (--against, --snapshot, --out) is named through shownPath() in a refusal, and its
+// error by its code: a key typed in its place, or a folder named by one, must not reach a log; fs's own message carries
+// the whole path, and a JSON message may quote the file's text.
+function readJson(path, what, given = false) {
+  const named = given ? shownPath(path) : rel(path);
+  if (!existsSync(path)) throw new Refusal(`${what} absent: ${named}`);
+  try { return JSON.parse(readFileSync(path, 'utf8')); } catch (e) {
+    throw new Refusal(`${what} unreadable (${named}): ${given ? e.code ?? 'not JSON' : e.message}`);
+  }
 }
 
 /** The pin file: every predecessor and every successor an address (a successor may be null), the ten names present. */
@@ -800,9 +807,10 @@ function compare(name, expected, actual, partial) {
 }
 
 // ── modes ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+// path is --snapshot's or --out's: named as readJson names a given path
 function writeRecord(path, data) {
   try { writeFileSync(path, JSON.stringify(data, null, 2) + '\n', { flag: 'wx', mode: 0o600 }); } catch (e) {
-    throw new Refusal(e.code === 'EEXIST' ? `${path} already exists: a record is never overwritten` : `cannot write ${path}: ${e.message}`);
+    throw new Refusal(e.code === 'EEXIST' ? `${shownPath(path)} already exists: a record is never overwritten` : `cannot write ${shownPath(path)}: ${e.code ?? 'an error'}`);
   }
 }
 const readAt = (ctx) => Object.fromEntries([SEP, ARB].map((id) => [id, { block: ctx.chains[id].block, host: ctx.chains[id].host }]));
@@ -965,7 +973,7 @@ async function main() {
   const texts = [FILES.privateTracker, FILES.publicTracker].map((p) => { readJson(p, 'tracker'); return readFileSync(p, 'utf8'); });
   const publicTracker = JSON.parse(texts[1]);
   const newRoot = o.mode === 'compare' ? loadNewRoot() : null;
-  const snapshot = o.mode === 'against' ? readJson(o.against, 'snapshot') : null;
+  const snapshot = o.mode === 'against' ? readJson(o.against, 'snapshot', true) : null;
 
   for (const id of [SEP, ARB]) {
     for (const [n, a] of Object.entries(pin.predecessor[id])) NAMES.set(lc(a), n);

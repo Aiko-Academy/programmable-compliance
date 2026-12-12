@@ -1727,6 +1727,20 @@ test('wiring-check --generation neutral_tag reads the new block, against a stub;
   }
 });
 
+// R2b-2i, the lead's ruling of 2026-12-12 on an absent key: the --generation value is never named (a key typed by
+// mistake, or expanded by the shell, must not reach a log; shown() of examples/corridor-fx/shown.mjs decides, and a
+// snake lower-case key such as neutral_tag is withheld). The refusal says "generation" and lists the generation keys the
+// tracker itself holds, read from the file, so that the operator still sees what exists; a tracker that holds none (no
+// generations block, or an empty one) is said to hold none. The typed key, and every run of 16 characters of a marker
+// typed as the key, are absent from stdout and stderr.
+const SAYS_NONE = /\bnone\b|\bno generations?\b|\b0 generations?\b/i;
+function markerB64() {
+  for (;;) {
+    const m = randomBytes(32).toString('base64url');
+    if (/^[A-Za-z]/.test(m)) return m;
+  }
+}
+
 test('wiring-check --generation: an absent key, a generation without wiring, or the flag without a value exits 2 before any RPC call', async () => {
   const world = makeWorld();
   const chains = await startChains(world);
@@ -1734,8 +1748,6 @@ test('wiring-check --generation: an absent key, a generation without wiring, or 
   try {
     const pub = publicBefore();
     const cases = [
-      ['no generations block (the live tracker today)', undefined, ['--generation', 'neutral_tag'], 'neutral_tag'],
-      ['another generation only', { neutral_tag: { wiring: expectedWiring(pub) } }, ['--generation', 'other_tag'], 'other_tag'],
       ['a generation without a wiring block', { neutral_tag: { date: '2026-12-20' } }, ['--generation', 'neutral_tag'], 'wiring'],
       ['the flag without a value', { neutral_tag: { wiring: expectedWiring(pub) } }, ['--generation'], '--generation'],
     ];
@@ -1746,6 +1758,33 @@ test('wiring-check --generation: an absent key, a generation without wiring, or 
       assert.equal(r.status, 2, `${label}: exit 2: ${r.out}`);
       assert.ok(r.out.includes(named), `${label}: the message names ${named}: ${r.out}`);
       assert.equal(world.chains[SEP].calls.length + world.chains[ARB].calls.length, 0, `${label}: no RPC call before the refusal`);
+    }
+
+    // an absent key: withheld, the tracker's own keys listed (R2b-2i)
+    const TWO = { neutral_tag: { wiring: expectedWiring(pub) }, pilot_tag: { date: '2026-10-18' } };
+    const absent = [
+      ['no generations block (the live tracker today)', undefined, 'neutral_tag', 'none'],
+      ['an empty generations block', {}, 'neutral_tag', 'none'],
+      ['two other generations', TWO, 'other_tag', ['neutral_tag', 'pilot_tag']],
+      ['two generations, the key a 64-hex marker', TWO, randomBytes(32).toString('hex'), ['neutral_tag', 'pilot_tag']],
+      ['two generations, the key a base64url marker', TWO, markerB64(), ['neutral_tag', 'pilot_tag']],
+    ];
+    for (const [label, gens, key, held] of absent) {
+      for (const id of [SEP, ARB]) world.chains[id].calls.length = 0;
+      const { file } = trackerWithGeneration(dir, gens);
+      const keys = Object.keys(JSON.parse(readFileSync(file, 'utf8')).generations ?? {});
+      assert.deepEqual(keys, held === 'none' ? [] : held, `fixture: ${label}: the tracker holds ${held === 'none' ? 'no generation' : held.join(' and ')}`);
+      assert.ok(!keys.some((k) => k.includes(key)), `fixture: ${label}: no key of the tracker holds the typed key`);
+      const r = await wiringCheck(file, chains.urls, ['--generation', key]);
+      assert.equal(r.status, 2, `${label}: exit 2: ${r.out}`);
+      assert.equal(world.chains[SEP].calls.length + world.chains[ARB].calls.length, 0, `${label}: no RPC call before the refusal`);
+      assert.match(r.out, /generation/, `${label}: the refusal names the generation: ${r.out}`);
+      assert.ok(!r.out.includes(key), `${label}: the typed key is withheld, never named: ${r.out}`);
+      for (let i = 0; i + 16 <= key.length; i++) {
+        assert.ok(!lc(r.out).includes(lc(key.slice(i, i + 16))), `${label}: 16 characters of the typed key are printed: ${r.out}`);
+      }
+      if (held === 'none') assert.match(r.out, SAYS_NONE, `${label}: the refusal says the tracker holds no generation: ${r.out}`);
+      else for (const k of held) assert.ok(r.out.includes(k), `${label}: the refusal lists the tracker's generation ${k}: ${r.out}`);
     }
   } finally {
     await chains.close();
@@ -2126,4 +2165,33 @@ test('record-generation refuses an unexpected argument without echoing it (a 64-
     assert.equal(ok.status, 0, `the accepted control (--execute alone): exit 0: ${ok.out}`);
     assert.ok(readJson(tree, PUBLIC).generations?.neutral_tag, 'the accepted control writes generations.neutral_tag');
   });
+});
+
+// R2b-2i (the review of R2b-2f, its minor 1, and the lead's ruling on the tester's question there): a composer of the
+// public tracker's live wiring.<side> block is looked up among the replaced predecessors of that side's chain only. A
+// composer that is a replaced predecessor of the OTHER chain only (an address copied from the other side's list) has no
+// successor on its own chain: refused (exit 2), naming the composers list of its side and the address, writing nothing;
+// beside it the live lists are accepted. A lookup in either chain's map would accept it and copy it into the record
+// unmapped.
+test('record-generation refuses a live wiring composer that is a replaced predecessor of the other chain only, naming the side\'s composers and the address, writes nothing, and accepts the live lists', async () => {
+  const pinned = readJson(ROOT, PIN).predecessor;
+  const onChain = (id, a) => Object.values(pinned[id]).some((x) => lc(x) === lc(a));
+  assert.ok(onChain(ARB, OLD.C) && !onChain(SEP, OLD.C), 'fixture: the composer predecessor is pinned on Arbitrum only');
+  assert.ok(onChain(SEP, OLD.RR) && !onChain(ARB, OLD.RR), 'fixture: the return receiver predecessor is pinned on Sepolia only');
+  assert.ok(STEPS.some((s) => s.old === 'C' && s.chain === ARB) && STEPS.some((s) => s.old === 'RR' && s.chain === SEP), 'fixture: both are replaced, each on its chain');
+  const pub = (fn) => ({ tree }) => editJson(tree, PUBLIC, fn);
+  await refusalsBesideAControl([
+    {
+      label: 'wiring.source.composers holds the Arbitrum composer predecessor beside the live return receiver',
+      apply: pub((p) => { p.wiring.source.composers = [OLD.RR, OLD.C]; }),
+      named: [OLD.C],
+      all: [OLD.C, 'composers', 'source'],
+    },
+    {
+      label: 'wiring.destination.composers holds the Sepolia return receiver predecessor beside the live composer',
+      apply: pub((p) => { p.wiring.destination.composers = [OLD.C, OLD.RR]; }),
+      named: [OLD.RR],
+      all: [OLD.RR, 'composers', 'destination'],
+    },
+  ]);
 });
