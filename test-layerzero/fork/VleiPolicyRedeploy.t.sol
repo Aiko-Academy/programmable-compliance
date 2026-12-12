@@ -10,6 +10,7 @@ import {VleiAttestationPolicy} from "../VleiAttestationPolicy.sol";
 import {ComplianceOFTAdapter} from "../ComplianceOFTAdapter.sol";
 import {ReturnReceiver} from "../ReturnReceiver.sol";
 import {PoseVlei} from "../PoseVlei.s.sol";
+import {IPolicy} from "../../contracts/interfaces/IPolicy.sol";
 
 /// The getters through which a conduit names its wrapper: policyWrapper() on an adapter, wrapper() on a return
 /// receiver, wrapperSgd() on the arrival composer.
@@ -39,6 +40,124 @@ contract AdapterAndReceiverStandIn {
     constructor(address wrapper_) {
         policyWrapper = wrapper_;
         wrapper = wrapper_;
+    }
+}
+
+/// A look-alike of the vLEI policy that anyone can deploy: it answers owner() and policyManager() as the genuine
+/// policy does and takes every write configurePolicy sends, but its run() allows every transfer and its onUninstall()
+/// reverts, so that once appended it decides every transfer of the wrapper and can never leave that manager's list.
+contract VleiPolicyLookAlike is IPolicy {
+    address public owner;
+    address public immutable policyManager;
+    mapping(address subject => VleiAttestationPolicy.Config) private _cfg;
+    mapping(address verifier => bool) public isVerifier;
+    mapping(address subject => mapping(address account => bool)) public isConduit;
+
+    constructor(address manager, address owner_) {
+        policyManager = manager;
+        owner = owner_;
+    }
+
+    function configOf(address subject) external view returns (VleiAttestationPolicy.Config memory) {
+        return _cfg[subject];
+    }
+
+    function setConfig(
+        address subject,
+        uint8 side,
+        uint32 maxAge,
+        uint8 roleMask,
+        bytes32 rootAid,
+        bytes32 termsHash,
+        uint8 allocation,
+        bytes32 disputeRef
+    ) external {
+        _cfg[subject] = VleiAttestationPolicy.Config(
+            true, side, maxAge, roleMask, rootAid, termsHash, allocation, disputeRef
+        );
+    }
+
+    function setVerifier(address verifier, bool active) external {
+        isVerifier[verifier] = active;
+    }
+
+    function setConduit(address subject, address account, bool conduit) external {
+        isConduit[subject][account] = conduit;
+    }
+
+    function onInstall(bytes4) external {}
+
+    function onUninstall(bytes4) external pure {
+        revert("look-alike: never leaves the list");
+    }
+
+    function run(address, address, bytes4, bytes[] calldata, bytes calldata) external pure returns (PolicyResult) {
+        return PolicyResult.Allowed;
+    }
+
+    function postRun(address, address, bytes4, bytes[] calldata, bytes calldata) external {}
+
+    function supportsInterface(bytes4) external pure returns (bool) {
+        return true;
+    }
+}
+
+/// The genuine vLEI policy with one function more: every answer configurePolicy reads is the genuine policy's, yet
+/// anyone can take its ownership, and with it its configuration, its verifiers and its conduits.
+contract VleiPolicyWithOneFunctionMore is VleiAttestationPolicy {
+    constructor(address manager, address owner_) VleiAttestationPolicy(manager, owner_) {}
+
+    function seize() external {
+        owner = msg.sender;
+    }
+}
+
+/// An upgradeable proxy (EIP-1967 slots) over a genuine vLEI policy: every answer is the genuine policy's (the owner in
+/// the proxy's own slot 0, where the policy keeps it; the manager in the implementation's code), yet the code at the
+/// address is the proxy's, and its administrator can point it at other code once configurePolicy has appended it.
+contract VleiPolicyProxy {
+    // bytes32(uint256(keccak256("eip1967.proxy.implementation")) - 1) and (..."eip1967.proxy.admin") - 1, EIP-1967.
+    bytes32 private constant IMPLEMENTATION_SLOT = 0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc;
+    bytes32 private constant ADMIN_SLOT = 0xb53127684a568b3173ae13b9f8a6016e243e63b6e8ee1178d6a717850b5d6103;
+
+    constructor(address implementation, address owner_, address admin) {
+        assembly {
+            sstore(IMPLEMENTATION_SLOT, implementation)
+            sstore(ADMIN_SLOT, admin)
+            sstore(0, owner_)
+        }
+    }
+
+    function upgradeTo(address implementation) external {
+        address admin;
+        assembly {
+            admin := sload(ADMIN_SLOT)
+        }
+        require(msg.sender == admin, "proxy: not the administrator");
+        assembly {
+            sstore(IMPLEMENTATION_SLOT, implementation)
+        }
+    }
+
+    fallback() external {
+        assembly {
+            let implementation := sload(IMPLEMENTATION_SLOT)
+            calldatacopy(0, 0, calldatasize())
+            let ok := delegatecall(gas(), implementation, 0, calldatasize(), 0, 0)
+            returndatacopy(0, 0, returndatasize())
+            switch ok
+            case 0 { revert(0, returndatasize()) }
+            default { return(0, returndatasize()) }
+        }
+    }
+}
+
+/// A contract that answers policyManager() and nothing else: no owner().
+contract PolicyManagerOnlyStandIn {
+    address public immutable policyManager;
+
+    constructor(address manager) {
+        policyManager = manager;
     }
 }
 
@@ -129,6 +248,41 @@ contract OriginForwarder {
 ///         Three older refusals stay told apart from the two rules, which refuse the same input: a SIGNER that owns
 ///         NEW_WRAP but not the manager is refused naming the manager; a conduit mapped to itself is refused saying
 ///         "itself"; a new conduit without code is refused saying "no code".
+///
+///         R2b-9c, NEW_POLICY tied to the model by its code, in configurePolicy() (which alone reads NEW_POLICY);
+///         every refusal comes before any write and names NEW_POLICY:
+///         - NEW_POLICY's runtime code without its CBOR metadata equals MODEL_POLICY's without its metadata. The policy
+///           deployPolicy() creates passes on both chains: this tree's build differs from the predecessors in the
+///           metadata trace only (its IPFS hash; `cast code` at the pinned blocks against `forge inspect`, 2026-12-12),
+///           so a comparison of the whole code would refuse it. Refused: a look-alike that answers owner() S and
+///           policyManager() the manager (its run() allows every transfer and its onUninstall() reverts, so once
+///           appended it could never leave the shared manager), the genuine policy with one function more, a proxy
+///           over the genuine policy, version 1 of the Sepolia policy handed to S on the fork, the genuine code with
+///           another EIP-712 name hash (the same length), the genuine code followed by a metadata length larger than
+///           itself, and one byte of code. Each is a CREATE of S (version 1 is one: S's nonce 271 on Sepolia, `cast
+///           compute-address`), the etched codes replacing on the fork the code of a policy S created, so that the
+///           round-2 rule P1 below passes and only the code rule can refuse them.
+///         - NEW_POLICY equal to MODEL_POLICY is refused by its own rule, whose reason names both variables. At the
+///           pinned blocks the owner check refuses it as well (the old policies belong to another account), so the
+///           reason must name MODEL_POLICY; on the fork only, once the old policies' owner hands the model to S, that
+///           rule alone stands between configurePolicy() and writes to the old policy.
+///         A proxy's answers come through a delegate call made inside a static call, which cannot write: that test
+///         allows those delegate calls to the implementation, and nothing else.
+///
+///         R2b-9c round 2 (lead's rulings P1 and P2), in configurePolicy(), each refusal before any write and naming
+///         NEW_POLICY:
+///         - P1: NEW_POLICY is a CREATE address of SIGNER, vm.computeCreateAddress(SIGNER, n) for some n below SIGNER's
+///           nonce, checked before any configOf. A CREATE of SIGNER ran the genuine constructor with SIGNER as owner
+///           from birth: nothing was planted in it. Refused: (a) the genuine code created by another account, seeded
+///           with its own verifier and a conduit for NEW_WRAP, then handed to S by transferOwnership; (b) the model's
+///           runtime code, byte for byte, etched at an address S did not create, its owner slot set to S and an
+///           isVerifier slot set. Both pass every round-1 rule.
+///         - P2: the owner() read tolerates no answer, as the policyManager() read does: (c) a CREATE of S that answers
+///           policyManager() and no owner() is refused, the reason naming NEW_POLICY and the owner.
+///         So every policy these tests accept is a CREATE of its SIGNER: _newPolicy creates under a prank of S, as
+///         deployPolicy() does. Three older tests change their setup: the policy owned by another account and the
+///         policy built on another manager are created by S, so that only their own rule refuses them; the SIGNER that
+///         owns the twin but not the manager creates its policy itself, so that its accepted control passes P1.
 ///         One refusal of the script has no test here: an empty rootAid in the root file. The script reads a fixed
 ///         path that profile lz opens for reading only, and forge answers a file read before any mock.
 ///
@@ -179,6 +333,9 @@ contract VleiPolicyRedeployTest is ForkBase {
     bytes4 internal constant TRANSFER = 0xa9059cbb;
     bytes4 internal constant TRANSFER_FROM = 0x23b872dd;
     uint256 internal constant CONFIG_SLOT = 1; // VleiAttestationPolicy._cfg (forge inspect ... storageLayout)
+    // VleiAttestationPolicy.owner and .isVerifier (forge inspect ... storageLayout, 2026-12-12: slots 0 and 2).
+    bytes32 internal constant POLICY_OWNER_SLOT = bytes32(uint256(0));
+    uint256 internal constant IS_VERIFIER_SLOT = 2;
     // AtelierPolicyManager._owner: slot 5 holds S on both managers (cast storage at the pinned blocks, 2026-12-12).
     bytes32 internal constant MANAGER_OWNER_SLOT = bytes32(uint256(5));
 
@@ -461,10 +618,13 @@ contract VleiPolicyRedeployTest is ForkBase {
         _refused("configurePolicy()", _words("signer"), "configurePolicy with SIGNER not the owner");
     }
 
+    /// Created by S (round 2: a CREATE of SIGNER) for another owner, so that only the owner check can refuse it.
     function test_Arbitrum_Configure_RefusesANewPolicyNotOwnedBySigner() public {
         Leg memory l = _arbitrum();
         address w = _newWrapper(l, 4);
-        address foreign = address(new VleiAttestationPolicy(l.manager, makeAddr("another owner")));
+        address anotherOwner = makeAddr("another owner");
+        vm.prank(S);
+        address foreign = address(new VleiAttestationPolicy(l.manager, anotherOwner));
         _configureEnv(l, w, foreign);
         _refused("configurePolicy()", _words("signer"), "configurePolicy on a new policy SIGNER does not own");
     }
@@ -981,11 +1141,12 @@ contract VleiPolicyRedeployTest is ForkBase {
         _configureAccepted(l, w, p);
     }
 
-    /// SIGNER owns the new policy, so that only its manager can refuse it.
+    /// SIGNER created and owns the new policy, so that only its manager can refuse it.
     function test_Arbitrum_Configure_RefusesANewPolicyBuiltOnAnotherManager() public {
         Leg memory l = _arbitrum();
         address w = _newWrapper(l, 4);
         address other = address(new AtelierPolicyManager(S, false));
+        vm.prank(S);
         address foreign = address(new VleiAttestationPolicy(other, S));
         assertEq(VleiAttestationPolicy(foreign).owner(), S, "precondition: SIGNER owns the new policy");
         string memory what = "configurePolicy with a new policy built on another manager";
@@ -1085,8 +1246,12 @@ contract VleiPolicyRedeployTest is ForkBase {
     function test_Arbitrum_DeployAndConfigure_RefuseASignerThatOwnsTheTwinButNotTheManager() public {
         Leg memory l = _arbitrum();
         address x = makeAddr("owner of the twin, not of the manager");
-        address w = _twinOwnedBy(l, x);
+        // Round 2: the accepted control needs NEW_POLICY to be a CREATE of its SIGNER, x. It is x's first CREATE (nonce
+        // 0), made before the twin: a CREATE at nonce 0 counts as one.
+        vm.prank(x);
         address p = address(new VleiAttestationPolicy(l.manager, x));
+        assertEq(p, vm.computeCreateAddress(x, 0), "fixture: NEW_POLICY is x's CREATE at nonce 0");
+        address w = _twinOwnedBy(l, x);
         assertEq(AtelierPolicyManager(l.manager).owner(), S, "precondition: S owns the manager, not the signer");
         assertEq(vm.load(l.manager, MANAGER_OWNER_SLOT), bytes32(uint256(uint160(S))), "precondition: the manager's owner slot");
 
@@ -1146,6 +1311,206 @@ contract VleiPolicyRedeployTest is ForkBase {
         _mustSucceed(r, "accepted control: configurePolicy() with NEW_POLICY already last under the model's names");
         assertEq(r.txs, 2, "accepted control: setVerifier and setConfig, no append");
         _listsComplete(l, w, p);
+    }
+
+    // ═════════════════════════════════════════ R2b-9c: NEW_POLICY carries the model's code ═══════════════════════════
+
+    // ── accepted controls: the policy deployPolicy() creates ─────────────────────────────────────────
+
+    function test_Arbitrum_DeployThenConfigure_AcceptsThePolicyDeployPolicyCreated() public {
+        _deployThenConfigure(_arbitrum());
+    }
+
+    function test_Sepolia_DeployThenConfigure_AcceptsThePolicyDeployPolicyCreated() public {
+        _deployThenConfigure(_sepolia());
+    }
+
+    // ── refused: a NEW_POLICY whose code is not the model's ──────────────────────────────────────────
+
+    function test_Arbitrum_Configure_RefusesALookAlikeThatAnswersOwnerAndManager() public {
+        _refusesALookAlike(_arbitrum());
+    }
+
+    function test_Sepolia_Configure_RefusesALookAlikeThatAnswersOwnerAndManager() public {
+        _refusesALookAlike(_sepolia());
+    }
+
+    /// Created by S, so that P1 passes and only the code rule can refuse it.
+    function test_Arbitrum_Configure_RefusesTheGenuinePolicyWithOneFunctionMore() public {
+        Leg memory l = _arbitrum();
+        address w = _newWrapper(l, 4);
+        vm.prank(S);
+        address p = address(new VleiPolicyWithOneFunctionMore(l.manager, S));
+        _answersAsTheGenuinePolicy(l, p);
+        assertTrue(p.code.length > l.modelPolicy.code.length, "precondition: its code is longer than the model's");
+        _refusedAsNewPolicy(l, w, p, "configurePolicy with the genuine policy plus one function as NEW_POLICY");
+        _configureAccepted(l, w, _newPolicy(l));
+    }
+
+    /// The proxy's implementation is a genuine policy on the model's manager: given itself as NEW_POLICY, it is
+    /// accepted (the control); behind the proxy it is not. S creates the proxy, administered by another account, so
+    /// that P1 passes and only the code rule can refuse it.
+    function test_Sepolia_Configure_RefusesAProxyOverTheGenuinePolicy() public {
+        Leg memory l = _sepolia();
+        address w = _newWrapper(l, 4);
+        address implementation = _newPolicy(l);
+        address admin = makeAddr("the proxy's administrator");
+        vm.prank(S);
+        address proxy = address(new VleiPolicyProxy(implementation, S, admin));
+        _answersAsTheGenuinePolicy(l, proxy);
+
+        string memory what = "configurePolicy with a proxy over the genuine policy as NEW_POLICY";
+        _configureEnv(l, w, proxy);
+        Run memory r = _call("configurePolicy()");
+        assertFalse(r.ok, string.concat(what, ": accepted, expected a refusal"));
+        _names(r.reason, _words("NEW_POLICY"), what);
+        _nothingWritten(_withoutStaticDelegationTo(r.diff, implementation, what), what);
+        _listsLeftAsTheModelsFirstFour(l, w, what);
+
+        _configureAccepted(l, w, implementation);
+    }
+
+    /// Version 1 of the Sepolia policy (generation.vlei.replaces), a real contract on the model's manager and a CREATE
+    /// of S, so P1 passes for it. On the fork only, its owner hands it to S: it then answers owner() S and
+    /// policyManager() the manager, and only the code rule can refuse it.
+    function test_Sepolia_Configure_RefusesVersionOneOfThePolicyHandedToS() public {
+        Leg memory l = _sepolia();
+        address w = _newWrapper(l, 4);
+        // `cast compute-address --nonce 271 0x0012b89181499aA91ddc868828bf6025977A08f0` (S's nonce is 331 at the pin).
+        assertEq(vm.computeCreateAddress(S, 271), VLEI_V1_SRC, "precondition: version 1 is S's CREATE at nonce 271");
+        VleiAttestationPolicy v1 = VleiAttestationPolicy(VLEI_V1_SRC);
+        assertEq(v1.owner(), VLEI_POLICIES_OWNER, "precondition: version 1 belongs to the old policies' owner");
+        vm.prank(VLEI_POLICIES_OWNER);
+        v1.transferOwnership(S);
+        _answersAsTheGenuinePolicy(l, VLEI_V1_SRC);
+        _refusedAsNewPolicy(l, w, VLEI_V1_SRC, "configurePolicy with version 1 of the policy as NEW_POLICY");
+        _configureAccepted(l, w, _newPolicy(l));
+    }
+
+    /// The genuine code, byte for byte but for the EIP-712 name hash (keccak256 of "VleiAttestationPolicy") replaced:
+    /// the same length, every answer configurePolicy reads the genuine policy's, yet it checks attestations signed for
+    /// another domain.
+    function test_Sepolia_Configure_RefusesTheGenuineCodeWithAnotherSigningDomain() public {
+        Leg memory l = _sepolia();
+        address w = _newWrapper(l, 4);
+        address genuine = _newPolicy(l);
+        bytes memory code = genuine.code;
+        uint256 replaced = _replaceWord(code, keccak256("VleiAttestationPolicy"), keccak256("AnotherPolicy"));
+        assertGt(replaced, 0, "fixture: the genuine code holds the EIP-712 name hash");
+        // On the fork only, the code of a policy S created is replaced: P1 passes, only the code rule can refuse it.
+        address p = _newPolicy(l);
+        vm.etch(p, code);
+        _answersAsTheGenuinePolicy(l, p);
+        assertEq(p.code.length, genuine.code.length, "precondition: the same length as the genuine code");
+        assertEq(
+            VleiAttestationPolicy(genuine).domainSeparator(),
+            _eip712Domain("VleiAttestationPolicy", genuine),
+            "precondition: the genuine policy signs under the domain named VleiAttestationPolicy"
+        );
+        assertEq(
+            VleiAttestationPolicy(p).domainSeparator(),
+            _eip712Domain("AnotherPolicy", p),
+            "precondition: the tampered code signs under another domain"
+        );
+        _refusedAsNewPolicy(l, w, p, "configurePolicy with the genuine code under another signing domain as NEW_POLICY");
+        _configureAccepted(l, w, genuine);
+    }
+
+    /// The genuine code followed by the two bytes 0xffff: its trace announces 65535 bytes of metadata, more than the
+    /// code holds. The two bytes are never reached, so every answer is the genuine policy's.
+    function test_Arbitrum_Configure_RefusesACodeWhoseMetadataLengthExceedsIt() public {
+        Leg memory l = _arbitrum();
+        address w = _newWrapper(l, 4);
+        address genuine = _newPolicy(l);
+        bytes memory code = bytes.concat(genuine.code, hex"ffff");
+        assertGt(0xffff, code.length, "precondition: the announced metadata is longer than the code");
+        // On the fork only, the code of a policy S created is replaced: P1 passes, only the code rule can refuse it.
+        address p = _newPolicy(l);
+        vm.etch(p, code);
+        _answersAsTheGenuinePolicy(l, p);
+        _refusedAsNewPolicy(l, w, p, "configurePolicy with a code whose metadata length exceeds it as NEW_POLICY");
+        _configureAccepted(l, w, genuine);
+    }
+
+    /// The smallest code there is, one byte (STOP): it answers no getter, and its refusal still names NEW_POLICY. On
+    /// the fork only, it replaces the code of a policy S created, so that P1 passes.
+    function test_Arbitrum_Configure_RefusesANewPolicyWithOneByteOfCode() public {
+        Leg memory l = _arbitrum();
+        address w = _newWrapper(l, 4);
+        address p = _newPolicy(l);
+        vm.etch(p, hex"00");
+        assertEq(p.code.length, 1, "fixture: one byte of code");
+        _refusedAsNewPolicy(l, w, p, "configurePolicy with one byte of code as NEW_POLICY");
+        _configureAccepted(l, w, _newPolicy(l));
+    }
+
+    // ── refused: NEW_POLICY equal to MODEL_POLICY, by its own rule ───────────────────────────────────
+
+    /// At the pinned block the owner check refuses it too (the old policy belongs to another account): the reason
+    /// must be the equality rule's, naming both variables.
+    function test_Arbitrum_Configure_RefusesNewPolicyEqualToModelPolicy() public {
+        Leg memory l = _arbitrum();
+        address w = _newWrapper(l, 4);
+        assertEq(
+            VleiAttestationPolicy(l.modelPolicy).owner(), VLEI_POLICIES_OWNER, "precondition: S does not own the model"
+        );
+        string memory what = "configurePolicy with NEW_POLICY equal to MODEL_POLICY";
+        _configureEnv(l, w, l.modelPolicy);
+        Run memory r = _refused("configurePolicy()", _words("NEW_POLICY"), what);
+        _names(r.reason, _words("MODEL_POLICY"), what);
+        _configureAccepted(l, w, _newPolicy(l));
+    }
+
+    function test_Arbitrum_Configure_RefusesNewPolicyEqualToModelPolicy_OnceSOwnsIt() public {
+        _refusesTheModelOnceSOwnsIt(_arbitrum());
+    }
+
+    function test_Sepolia_Configure_RefusesNewPolicyEqualToModelPolicy_OnceSOwnsIt() public {
+        _refusesTheModelOnceSOwnsIt(_sepolia());
+    }
+
+    // ═════════════════════════════════════════ R2b-9c round 2: NEW_POLICY is a policy SIGNER created ════════════════
+
+    // ── P1: (a) the genuine code, created by another account, seeded, handed to S ───────────────────
+
+    function test_Arbitrum_Configure_RefusesAGenuinePolicyAnotherAccountCreatedSeededAndHandedToS() public {
+        _refusesASeededPolicyHandedToS(_arbitrum());
+    }
+
+    function test_Sepolia_Configure_RefusesAGenuinePolicyAnotherAccountCreatedSeededAndHandedToS() public {
+        _refusesASeededPolicyHandedToS(_sepolia());
+    }
+
+    // ── P1: (b) the model's code at an address S did not create ──────────────────────────────────────
+
+    function test_Arbitrum_Configure_RefusesTheModelsCodeAtAnAddressSDidNotCreate() public {
+        _refusesTheModelsCodeAtAnAddressSDidNotCreate(_arbitrum());
+    }
+
+    function test_Sepolia_Configure_RefusesTheModelsCodeAtAnAddressSDidNotCreate() public {
+        _refusesTheModelsCodeAtAnAddressSDidNotCreate(_sepolia());
+    }
+
+    // ── P2: (c) a NEW_POLICY that answers no owner() ─────────────────────────────────────────────────
+
+    /// A CREATE of S that answers policyManager() with the model's manager and has no owner(): P1 passes, and only the
+    /// owner() read can refuse it. The reason names NEW_POLICY and the owner.
+    function test_Arbitrum_Configure_RefusesANewPolicyThatAnswersNoOwner() public {
+        Leg memory l = _arbitrum();
+        (address w, address genuine) = _readyToConfigure(l);
+        address expected = vm.computeCreateAddress(S, vm.getNonce(S));
+        vm.prank(S);
+        address p = address(new PolicyManagerOnlyStandIn(l.manager));
+        assertEq(p, expected, "fixture: a CREATE of S");
+        assertEq(VleiAttestationPolicy(p).policyManager(), l.manager, "precondition: it answers the model's manager");
+        (bool answered,) = p.staticcall(abi.encodeWithSignature("owner()"));
+        assertFalse(answered, "precondition: it answers no owner()");
+        string memory what = "configurePolicy with a NEW_POLICY that answers no owner()";
+        _configureEnv(l, w, p);
+        Run memory r = _refused("configurePolicy()", _words("NEW_POLICY"), what);
+        _names(r.reason, _words("owner"), what);
+        _listsLeftAsTheModelsFirstFour(l, w, what);
+        _configureAccepted(l, w, genuine);
     }
 
     // ═════════════════════════════════════════ shared bodies ═════════════════════════════════════════════════════════
@@ -1523,6 +1888,197 @@ contract VleiPolicyRedeployTest is ForkBase {
         return keccak256(bytes(sig)) == keccak256("configurePolicy()");
     }
 
+    // ── R2b-9c: shared bodies ────────────────────────────────────────────────────────────────────────
+
+    /// The two steps as the redeploy runs them: deployPolicy() creates the policy, configurePolicy() takes that
+    /// address as NEW_POLICY and is accepted. The created code differs from the model's in its metadata trace only.
+    function _deployThenConfigure(Leg memory l) internal {
+        address w = _newWrapper(l, 4);
+        _deployEnv(l, w);
+        address created = vm.computeCreateAddress(S, vm.getNonce(S));
+        Run memory r = _call("deployPolicy()");
+        _mustSucceed(r, string.concat(l.label, ": deployPolicy()"));
+        assertEq(_creates(r.diff), 1, string.concat(l.label, ": deployPolicy creates one contract"));
+        assertGt(created.code.length, 0, string.concat(l.label, ": the policy sits at S's CREATE address"));
+        assertTrue(
+            keccak256(created.code) != keccak256(l.modelPolicy.code),
+            string.concat(l.label, ": precondition: the created code differs from the model's, in its metadata trace")
+        );
+        assertEq(
+            keccak256(_withoutMetadata(created.code)),
+            keccak256(_withoutMetadata(l.modelPolicy.code)),
+            string.concat(l.label, ": precondition: without their metadata the two codes are equal")
+        );
+        _configureAccepted(l, w, created);
+    }
+
+    /// A look-alike naming S its owner and the model's manager its manager. Anyone can deploy one; here S creates it,
+    /// so that P1 passes and only the code rule can refuse it (one deployed by another account fails P1 as well).
+    function _refusesALookAlike(Leg memory l) internal {
+        address w = _newWrapper(l, 4);
+        vm.prank(S);
+        address lookAlike = address(new VleiPolicyLookAlike(l.manager, S));
+        _answersAsTheGenuinePolicy(l, lookAlike);
+        vm.prank(l.manager);
+        vm.expectRevert(bytes("look-alike: never leaves the list"));
+        IPolicy(lookAlike).onUninstall(TRANSFER);
+        _refusedAsNewPolicy(
+            l, w, lookAlike, "configurePolicy with a look-alike that answers owner() S and policyManager() the manager"
+        );
+        _configureAccepted(l, w, _newPolicy(l));
+    }
+
+    /// On the fork only, the old policies' owner hands the model to S: with NEW_POLICY equal to MODEL_POLICY every
+    /// other rule then passes, and today's script writes the new configuration and the append to the old policy.
+    function _refusesTheModelOnceSOwnsIt(Leg memory l) internal {
+        address w = _newWrapper(l, 4);
+        VleiAttestationPolicy old = VleiAttestationPolicy(l.modelPolicy);
+        assertEq(old.owner(), VLEI_POLICIES_OWNER, "precondition: the model belongs to the old policies' owner");
+        vm.prank(VLEI_POLICIES_OWNER);
+        old.transferOwnership(S);
+        _answersAsTheGenuinePolicy(l, l.modelPolicy);
+        string memory what = "configurePolicy with NEW_POLICY equal to MODEL_POLICY, once S owns the model";
+        _configureEnv(l, w, l.modelPolicy);
+        Run memory r = _refused("configurePolicy()", _words("NEW_POLICY"), what);
+        _names(r.reason, _words("MODEL_POLICY"), what);
+        assertFalse(
+            old.configOf(w).enabled, string.concat(what, ": the old policy holds no configuration for NEW_WRAP")
+        );
+        _listsLeftAsTheModelsFirstFour(l, w, what);
+        _configureAccepted(l, w, _newPolicy(l));
+    }
+
+    /// (a) The genuine code (this tree's build, on the model's manager) created by another account, which registers its
+    /// own verifier and a conduit for NEW_WRAP, then hands the policy to S with the one-step transferOwnership. Every
+    /// round-1 rule passes (not the model, the model's manager, owner S, the model's code), and a write would keep the
+    /// planted entries: a planted verifier signs attestations accepted for NEW_WRAP, a planted conduit lets a wallet
+    /// through unchecked. Only P1 can refuse it.
+    function _refusesASeededPolicyHandedToS(Leg memory l) internal {
+        (address w, address genuine) = _readyToConfigure(l);
+        address other = makeAddr("another deployer");
+        address plantedVerifier = makeAddr("a verifier the other deployer planted");
+        address plantedConduit = makeAddr("a wallet the other deployer planted as a conduit");
+        address expected = vm.computeCreateAddress(other, vm.getNonce(other));
+        vm.startPrank(other);
+        VleiAttestationPolicy seeded = new VleiAttestationPolicy(l.manager, other);
+        seeded.setVerifier(plantedVerifier, true);
+        seeded.setConduit(w, plantedConduit, true);
+        seeded.transferOwnership(S);
+        vm.stopPrank();
+        address p = address(seeded);
+        assertEq(p, expected, "fixture: a CREATE of the other deployer");
+        assertEq(
+            keccak256(_withoutMetadata(p.code)),
+            keccak256(_withoutMetadata(l.modelPolicy.code)),
+            "precondition: the model's code without metadata"
+        );
+        _answersAsTheGenuinePolicy(l, p);
+        assertTrue(seeded.isVerifier(plantedVerifier), "precondition: the planted verifier");
+        assertTrue(seeded.isConduit(w, plantedConduit), "precondition: the planted conduit for NEW_WRAP");
+        _refusedAsNewPolicy(
+            l, w, p, "configurePolicy with a genuine policy another account created, seeded and handed to S"
+        );
+        _configureAccepted(l, w, genuine);
+    }
+
+    /// (b) MODEL_POLICY's runtime code, byte for byte, etched on the fork at an address S did not create, its owner
+    /// slot set to S and an isVerifier slot set. Every round-1 rule passes; only P1 can refuse it.
+    function _refusesTheModelsCodeAtAnAddressSDidNotCreate(Leg memory l) internal {
+        (address w, address genuine) = _readyToConfigure(l);
+        address planted = makeAddr("a verifier planted in storage");
+        address p = makeAddr("the model's code at an address S did not create");
+        vm.etch(p, l.modelPolicy.code);
+        vm.store(p, POLICY_OWNER_SLOT, bytes32(uint256(uint160(S))));
+        vm.store(p, keccak256(abi.encode(planted, IS_VERIFIER_SLOT)), bytes32(uint256(1)));
+        assertEq(
+            keccak256(p.code), keccak256(l.modelPolicy.code), "precondition: byte for byte the model's runtime code"
+        );
+        _answersAsTheGenuinePolicy(l, p);
+        assertTrue(VleiAttestationPolicy(p).isVerifier(planted), "fixture: the planted verifier");
+        _refusedAsNewPolicy(l, w, p, "configurePolicy with the model's code at an address S did not create");
+        _configureAccepted(l, w, genuine);
+    }
+
+    /// The two answers today's script reads from NEW_POLICY: owner() S and policyManager() the model's manager.
+    function _answersAsTheGenuinePolicy(Leg memory l, address p) internal view {
+        assertEq(VleiAttestationPolicy(p).owner(), S, "precondition: NEW_POLICY answers owner() S");
+        assertEq(
+            VleiAttestationPolicy(p).policyManager(), l.manager, "precondition: NEW_POLICY answers the model's manager"
+        );
+    }
+
+    /// configurePolicy() with `p` as NEW_POLICY for the twin `w` is refused before any write, naming NEW_POLICY.
+    function _refusedAsNewPolicy(Leg memory l, address w, address p, string memory what) internal {
+        _configureEnv(l, w, p);
+        _refused("configurePolicy()", _words("NEW_POLICY"), what);
+        _listsLeftAsTheModelsFirstFour(l, w, what);
+    }
+
+    function _listsLeftAsTheModelsFirstFour(Leg memory l, address w, string memory what) internal view {
+        AtelierPolicyManager m = AtelierPolicyManager(l.manager);
+        assertEq(
+            m.getPolicies(w, TRANSFER).length, 4, string.concat(what, ": NEW_WRAP's transfer list is left as it was")
+        );
+        assertEq(
+            m.getPolicies(w, TRANSFER_FROM).length,
+            4,
+            string.concat(what, ": NEW_WRAP's transferFrom list is left as it was")
+        );
+    }
+
+    /// The accesses without the delegate calls to `implementation`, each required to write nothing. A proxy answers a
+    /// static call through such a delegate call, made inside the static call: it cannot write.
+    function _withoutStaticDelegationTo(Vm.AccountAccess[] memory diff, address implementation, string memory what)
+        internal
+        pure
+        returns (Vm.AccountAccess[] memory kept)
+    {
+        kept = new Vm.AccountAccess[](diff.length);
+        uint256 n;
+        for (uint256 i; i < diff.length; ++i) {
+            Vm.AccountAccess memory a = diff[i];
+            if (a.kind == VmSafe.AccountAccessKind.DelegateCall && a.account == implementation) {
+                for (uint256 j; j < a.storageAccesses.length; ++j) {
+                    assertFalse(a.storageAccesses[j].isWrite, string.concat(what, ": a write through the proxy"));
+                }
+                continue;
+            }
+            kept[n++] = a;
+        }
+        assembly {
+            mstore(kept, n)
+        }
+    }
+
+    /// Replaces each 32-byte occurrence of `from` in `code` by `to`, in place; returns the count.
+    function _replaceWord(bytes memory code, bytes32 from, bytes32 to) internal pure returns (uint256 n) {
+        for (uint256 i; i + 32 <= code.length; ++i) {
+            bytes32 word;
+            assembly {
+                word := mload(add(add(code, 32), i))
+            }
+            if (word == from) {
+                assembly {
+                    mstore(add(add(code, 32), i), to)
+                }
+                ++n;
+            }
+        }
+    }
+
+    /// The EIP-712 domain separator of a contract named `name`, version "2", on this chain, at `verifying` (EIP-712).
+    function _eip712Domain(string memory name, address verifying) internal view returns (bytes32) {
+        return keccak256(
+            abi.encode(
+                keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"),
+                keccak256(bytes(name)),
+                keccak256("2"),
+                block.chainid,
+                verifying
+            )
+        );
+    }
+
     // ═════════════════════════════════════════ fixtures ══════════════════════════════════════════════════════════════
 
     function _arbitrum() internal returns (Leg memory l) {
@@ -1596,9 +2152,13 @@ contract VleiPolicyRedeployTest is ForkBase {
         vm.stopPrank();
     }
 
-    /// The stand-in for deployPolicy's output in the configurePolicy tests.
-    function _newPolicy(Leg memory l) internal returns (address) {
-        return address(new VleiAttestationPolicy(l.manager, S));
+    /// The stand-in for deployPolicy's output in the configurePolicy tests: a CREATE of S (SIGNER), owned by S from
+    /// its constructor, as deployPolicy() makes it.
+    function _newPolicy(Leg memory l) internal returns (address p) {
+        address expected = vm.computeCreateAddress(S, vm.getNonce(S));
+        vm.prank(S);
+        p = address(new VleiAttestationPolicy(l.manager, S));
+        assertEq(p, expected, "fixture: _newPolicy is a CREATE of S");
     }
 
     /// The stand-in for R2b-7's adapter(): a ComplianceOFTAdapter over `w` deployed by S on Sepolia, the same one in

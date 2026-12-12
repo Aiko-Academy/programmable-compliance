@@ -38,15 +38,21 @@ interface IVleiSubject {
 ///         address names MODEL_WRAP through a conduit getter (policyWrapper() on an adapter, wrapper() on a return
 ///         receiver, wrapperSgd() on the arrival composer) and the new one names NEW_WRAP through that same getter; an
 ///         old address is named in one pair only.
+///         `configurePolicy()` takes NEW_POLICY only when it is not MODEL_POLICY, SIGNER created it (a CREATE address of
+///         SIGNER) and its runtime code, without the CBOR metadata trace the compiler appends, is MODEL_POLICY's without
+///         its trace: anyone can deploy a contract that answers owner() SIGNER and policyManager() the manager, and once
+///         appended its run() would decide every transfer of NEW_WRAP; a genuine policy another account created could
+///         hold a verifier or a conduit it planted before handing the policy to SIGNER.
 ///         The model wrapper and the old policy are only read: the old policy belongs to another account. Every value
 ///         comes from a getter or from the root file. Each refusal reverts before any write and names what it refused.
 ///
 ///         Env of both: SIGNER (the owner of the manager, the address that signs), MODEL_WRAP (the predecessor wrapper),
 ///         MODEL_POLICY (the predecessor vLEI policy, last in MODEL_WRAP's lists), NEW_WRAP (the successor wrapper:
 ///         MODEL_WRAP's twin, owned by SIGNER, on the model's manager). Env of `configurePolicy()` also: NEW_POLICY
-///         (owned by SIGNER, on the same manager), VERIFIERS (addresses joined by commas, each a verifier of
-///         MODEL_POLICY; empty is refused), CONDUITS (`old:new` address pairs joined by commas, each old a conduit of
-///         MODEL_POLICY for MODEL_WRAP, each new its successor for NEW_WRAP; empty maps nothing).
+///         (created and owned by SIGNER, on the same manager, MODEL_POLICY's code at another address), VERIFIERS
+///         (addresses joined by commas, each a verifier of MODEL_POLICY; empty is refused), CONDUITS (`old:new` address
+///         pairs joined by commas, each old a conduit of MODEL_POLICY for MODEL_WRAP, each new its successor for
+///         NEW_WRAP; empty maps nothing).
 contract PoseVlei is Script {
     bytes4 private constant SEL_TRANSFER = 0xa9059cbb;
     bytes4 private constant SEL_TRANSFER_FROM = 0x23b872dd;
@@ -250,13 +256,20 @@ contract PoseVlei is Script {
         p.newWrap = m.newWrap;
         p.manager = m.manager;
         p.policy = VleiAttestationPolicy(_contract("NEW_POLICY"));
-        if (p.policy.policyManager() != address(m.manager)) revert("PoseVlei: NEW_POLICY's manager is not NEW_WRAP's manager");
-        address policyOwner = p.policy.owner();
+        if (address(p.policy) == m.modelPolicy) revert("PoseVlei: NEW_POLICY is MODEL_POLICY");
+        _createdBySigner(address(p.policy), m.signer);
+        (bool answered, address newPolicyManager) = _addressAnswer(address(p.policy), "policyManager()");
+        if (!answered) revert(string.concat("PoseVlei: NEW_POLICY ", vm.toString(address(p.policy)), " answers no policyManager()"));
+        if (newPolicyManager != address(m.manager)) revert("PoseVlei: NEW_POLICY's manager is not NEW_WRAP's manager");
+        address policyOwner;
+        (answered, policyOwner) = _addressAnswer(address(p.policy), "owner()");
+        if (!answered) revert(string.concat("PoseVlei: NEW_POLICY ", vm.toString(address(p.policy)), " answers no owner()"));
         if (policyOwner != m.signer) {
             revert(
                 string.concat("PoseVlei: SIGNER ", vm.toString(m.signer), " does not own NEW_POLICY (owner ", vm.toString(policyOwner), ")")
             );
         }
+        _modelCode(address(p.policy), m.modelPolicy);
 
         VleiAttestationPolicy model = VleiAttestationPolicy(m.modelPolicy);
         p.c = model.configOf(m.modelWrap);
@@ -277,6 +290,52 @@ contract PoseVlei is Script {
         if (p.config) ++p.writes;
         if (p.append[0]) ++p.writes;
         if (p.append[1]) ++p.writes;
+    }
+
+    /// NEW_POLICY must be a contract SIGNER created: the CREATE address of SIGNER at one of the nonces it has used, 0
+    /// included. A contract another account created, then seeded with its own verifier or a conduit and handed to
+    /// SIGNER, answers and carries what a genuine policy does: only its creator tells it apart.
+    function _createdBySigner(address policy, address signer) internal view {
+        uint256 nonce = vm.getNonce(signer);
+        for (uint256 n; n < nonce; ++n) {
+            if (vm.computeCreateAddress(signer, n) == policy) return;
+        }
+        revert(
+            string.concat(
+                "PoseVlei: NEW_POLICY ", vm.toString(policy), " is not a contract SIGNER ", vm.toString(signer), " created (no CREATE address of SIGNER below its nonce ", vm.toString(nonce), ")"
+            )
+        );
+    }
+
+    /// NEW_POLICY must carry MODEL_POLICY's runtime code, both read without the CBOR metadata trace the compiler appends
+    /// (the hash of the compiler's metadata, sources included: there alone this tree's build differs from the
+    /// predecessors'). Answers do not tie an address to the model: a look-alike, a proxy, an older version or the
+    /// policy with one function more answers owner() and policyManager() as the genuine policy does.
+    function _modelCode(address policy, address model) internal view {
+        (bool traced, bytes32 code) = _codeWithoutMetadata(policy);
+        (bool modelTraced, bytes32 modelCode) = _codeWithoutMetadata(model);
+        if (!traced || !modelTraced || code != modelCode) {
+            revert(
+                string.concat(
+                    "PoseVlei: NEW_POLICY ", vm.toString(policy), " does not carry MODEL_POLICY's code (both read without their metadata trace)"
+                )
+            );
+        }
+    }
+
+    /// keccak256 of the runtime code at `a` without its CBOR metadata trace, whose length the last two bytes give. A
+    /// code shorter than the trace it announces has none: `traced` is then false.
+    function _codeWithoutMetadata(address a) internal view returns (bool traced, bytes32 hash) {
+        bytes memory code = a.code;
+        uint256 n = code.length;
+        if (n < 2) return (false, bytes32(0));
+        uint256 trace = ((uint256(uint8(code[n - 2])) << 8) | uint256(uint8(code[n - 1]))) + 2;
+        if (trace > n) return (false, bytes32(0));
+        uint256 length = n - trace;
+        assembly ("memory-safe") {
+            hash := keccak256(add(code, 32), length)
+        }
+        traced = true;
     }
 
     /// keccak256 of the rootAid string of ROOT_FILE.
