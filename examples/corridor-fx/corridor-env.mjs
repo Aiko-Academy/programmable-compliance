@@ -7,8 +7,9 @@
 //                        MODEL_<NAME> for every predecessor and NEW_<NAME> for every successor recorded. Refused, with
 //                        nothing printed, when the pin file is absent, a name is pinned on both chains, or a value is
 //                        not an address.
-// Any other flag (the plan's old --reprise among them) is refused, exit 2 with nothing printed: a silent fallback to the
-// tracker's exports would let eval "$(...)" run on with the wrong set.
+// Any other flag (the plan's old --reprise among them), and before --extra any argument that is not one of the two
+// flags, is refused, exit 2 with nothing printed: a silent fallback to the tracker's exports would let eval "$(...)" run
+// on with the wrong set.
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -61,9 +62,15 @@ function tracker() {
   };
 }
 
-// --redeploy anywhere; after --extra, every argument that is not a flag is a NAME=value pair.
-for (const a of args) if (a.startsWith('-') && a !== '--redeploy' && a !== '--extra') refuse(`unknown flag ${a}; usage: corridor-env.mjs [--redeploy] [--extra NAME=value ...]`);
-const v = args.includes('--redeploy') ? redeploy() : tracker();
+// --redeploy anywhere; after --extra, every argument that is not a flag is a NAME=value pair. Before --extra, any other
+// argument (a word, a flag typed with an en or em dash, a NAME=value pair, an empty argument) is refused: ignored, it
+// would let eval "$(...)" run on with the tracker's set.
+const USAGE = 'usage: corridor-env.mjs [--redeploy] [--extra NAME=value ...]';
+for (const a of args) if (a.startsWith('-') && a !== '--redeploy' && a !== '--extra') refuse(`unknown flag ${a}; ${USAGE}`);
 const i = args.indexOf('--extra');
+for (const a of i >= 0 ? args.slice(0, i) : args) {
+  if (a !== '--redeploy') refuse(`unexpected argument ${JSON.stringify(a)} before --extra (a NAME=value pair goes after --extra); ${USAGE}`);
+}
+const v = args.includes('--redeploy') ? redeploy() : tracker();
 if (i >= 0) for (const kv of args.slice(i + 1)) { if (kv.startsWith('--')) continue; const [k, ...r] = kv.split('='); v[k] = r.join('='); }
 for (const [k, val] of Object.entries(v)) if (val) console.log(`export ${k}=${val}`);

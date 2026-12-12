@@ -24,8 +24,10 @@
 // the block the trackers record (composersFromBlock, the vLEI policies' block), else a bisection on eth_getCode, which
 // needs an endpoint that keeps historical state; log queries are paged under 100,000 blocks, and pruned history is an
 // error, never an empty set. An eth_getCode answer that is not hex is an RPC error, and the bisection trusts a "no code"
-// only where the LayerZero endpoint, older than the corridor, has code. A log of a queried event that does not decode
-// is an error, never dropped.
+// only where the LayerZero endpoint, older than the corridor, has code; its three witnesses go out in one JSON-RPC
+// batch, the answers matched by id. A log of a queried event that does not decode is an error, never dropped.
+// An eth_call result that is not hex data is an RPC error, never a revert; "0x" means "no such getter" only where the
+// address has code at the block read. An eth_getStorageAt answer other than a word of 64 hex digits is an RPC error.
 //
 // Files: the tree of PC_ROOT, else this repository. RPCs: PC_RPC_11155111 and PC_RPC_421614, else the public endpoints of
 // scripts/check-bytecode-corridor.mjs; each chain id is checked first, every state read of a chain is made at one block,
@@ -295,24 +297,25 @@ const throttled = (ch, attempt) => {
 const answered = (ch) => { if (ch.limit < IN_FLIGHT && ++ch.answers % 25 === 0) ch.limit++; };
 
 let rpcId = 0;
-async function post(ch, method, params) {
+const RATE = /rate limit|too many requests|429/i;
+async function post(ch, body, what) {
   await acquire(ch);
   try {
     let r;
     try {
       r = await fetch(ch.url, { method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ jsonrpc: '2.0', id: ++rpcId, method, params }), signal: AbortSignal.timeout(30_000) });
-    } catch (e) { throw new Refusal(`RPC ${ch.host} unreachable (${method}): ${short(e.cause?.message ?? e.message)}`); }
+        body: JSON.stringify(body), signal: AbortSignal.timeout(30_000) });
+    } catch (e) { throw new Refusal(`RPC ${ch.host} unreachable (${what}): ${short(e.cause?.message ?? e.message)}`); }
     if (r.status === 429) return { limited: true };
-    if (!r.ok) throw new Refusal(`RPC ${ch.host} answered HTTP ${r.status} to ${method}`);
-    try { return { j: await r.json() }; } catch { throw new Refusal(`RPC ${ch.host} answered ${method} with something else than JSON`); }
+    if (!r.ok) throw new Refusal(`RPC ${ch.host} answered HTTP ${r.status} to ${what}`);
+    try { return { j: await r.json() }; } catch { throw new Refusal(`RPC ${ch.host} answered ${what} with something else than JSON`); }
   } finally { release(ch); }
 }
 
 async function rpc(ch, method, params) {
   for (let attempt = 1; ; attempt++) {
-    const { limited, j } = await post(ch, method, params);
-    if (limited || (j?.error && /rate limit|too many requests|429/i.test(String(j.error.message)))) {
+    const { limited, j } = await post(ch, { jsonrpc: '2.0', id: ++rpcId, method, params }, method);
+    if (limited || (j?.error && RATE.test(String(j.error.message)))) {
       if (attempt === ATTEMPTS) throw new Refusal(`RPC ${ch.host} (chain ${ch.id}) answered "rate limit" to ${method} ${ATTEMPTS} times`);
       throttled(ch, attempt);
       continue;
@@ -324,6 +327,44 @@ async function rpc(ch, method, params) {
     }
     if (!j || !('result' in j)) throw new Refusal(`RPC ${ch.host} answered ${method} without a result`);
     return j.result;
+  }
+}
+
+/** Several reads in one JSON-RPC batch request, so that one backend of a load-balanced gateway answers them all. The
+ *  answers are matched by id, in any order (JSON-RPC 2.0, section 6). An answer that is not a list, an answer without
+ *  an id or with an id asked for nothing or twice, a request left without its answer, and an error member (a result
+ *  beside it included) are RPC errors. Returns the results in the order of `calls` ([method, params] each). */
+async function rpcBatch(ch, calls) {
+  const what = `a batch of ${calls.length} (${[...new Set(calls.map(([m]) => m))].join(', ')})`;
+  for (let attempt = 1; ; attempt++) {
+    const body = calls.map(([method, params]) => ({ jsonrpc: '2.0', id: ++rpcId, method, params }));
+    const { limited, j } = await post(ch, body, what);
+    const said = Array.isArray(j) ? j : [j];
+    if (limited || said.some((a) => a?.error && RATE.test(String(a.error.message)))) {
+      if (attempt === ATTEMPTS) throw new Refusal(`RPC ${ch.host} (chain ${ch.id}) answered "rate limit" to ${what} ${ATTEMPTS} times`);
+      throttled(ch, attempt);
+      continue;
+    }
+    answered(ch);
+    const broken = (why) => new Refusal(`RPC ${ch.host} (chain ${ch.id}) answered ${what} ${why}`);
+    if (!Array.isArray(j)) throw broken(j?.error ? `with one error instead of a list: ${short(j.error.message)}` : `with ${short(JSON.stringify(j))}, not a list`);
+    const byId = new Map();
+    for (const a of j) {
+      if (!a || typeof a !== 'object' || a.id === undefined || a.id === null) throw broken(`with an answer without its id: ${short(JSON.stringify(a))}`);
+      if (!body.some((m) => m.id === a.id)) throw broken(`with an answer to the id ${short(JSON.stringify(a.id))}, asked for nothing`);
+      if (byId.has(a.id)) throw broken(`with two answers to the id ${a.id}`);
+      byId.set(a.id, a);
+    }
+    return body.map((m) => {
+      const a = byId.get(m.id);
+      if (!a) throw broken(`without an answer to its ${m.method} (id ${m.id})`);
+      if ('error' in a) {
+        const msg = String(a.error?.message ?? '');
+        throw new RpcError(`RPC ${ch.host} (chain ${ch.id}) ${m.method} in ${what}: ${short(msg || JSON.stringify(a.error))}${'result' in a ? ' (a result beside it)' : ''}`, a.error?.code, msg);
+      }
+      if (!('result' in a)) throw broken(`without a result for its ${m.method} (id ${m.id})`);
+      return a.result;
+    });
   }
 }
 const toInt = (v, what) => {
@@ -360,15 +401,34 @@ function norm(type, v) {
   return v;
 }
 
-/** One getter at the chain's block. A revert, or no data, is a Revert: the contract has no such getter. */
+// The pin names of the contracts, for the messages: an address alone is hard to place.
+const NAMES = new Map();
+const named = (a) => (NAMES.has(lc(a)) ? `${lc(a)} (${NAMES.get(lc(a))})` : lc(a));
+
+/** Whether the address has code at the block read, asked once per address and chain. */
+function codeAtRead(ch, addr) {
+  ch.codeAtRead ??= new Map();
+  if (!ch.codeAtRead.has(lc(addr))) ch.codeAtRead.set(lc(addr), hasCode(ch, addr, ch.block));
+  return ch.codeAtRead.get(lc(addr));
+}
+
+/** One getter at the chain's block. A revert, data that does not decode, or "0x" from a contract (a fallback that
+ *  answers nothing) is a Revert: the contract has no such getter. A result that is not hex, or "0x" from an address
+ *  without code at that block (a wrong address, or state the endpoint no longer serves), is an RPC error. */
 async function call(ch, iface, to, fn, args = []) {
   const f = iface.getFunction(fn);
+  const where = `RPC ${ch.host} (chain ${ch.id}) eth_call ${fn}() on ${named(to)} at block ${ch.block}`;
   let out;
   try { out = await rpc(ch, 'eth_call', [{ to, data: iface.encodeFunctionData(f, args) }, ch.tag]); } catch (e) {
     if (isRevert(e)) throw new Revert(fn);
+    if (e instanceof RpcError) throw new RpcError(`${where}: ${short(e.rpcMessage)}`, e.code, e.rpcMessage);
     throw e;
   }
-  if (typeof out !== 'string' || out === '0x') throw new Revert(fn);
+  if (typeof out !== 'string' || !/^0x(?:[0-9a-fA-F]{2})*$/.test(out)) throw new Refusal(`${where} answered ${short(JSON.stringify(out))}, not hex data`);
+  if (out === '0x') {
+    if (await codeAtRead(ch, to)) throw new Revert(fn);
+    throw new Refusal(`${where} answered "0x", and the endpoint reports no code there at that block: a wrong address, or state the endpoint no longer serves (pass an archive endpoint in PC_RPC_${ch.id})`);
+  }
   let res;
   try { res = iface.decodeFunctionResult(f, out); } catch { throw new Revert(fn); }
   return f.outputs.length === 1 ? norm(f.outputs[0], res[0]) : Object.fromEntries(f.outputs.map((o, i) => [o.name || String(i), norm(o, res[i])]));
@@ -377,17 +437,19 @@ async function tryCall(ch, iface, to, fn, args) {
   try { return await call(ch, iface, to, fn, args); } catch (e) { if (e instanceof Revert) return undefined; throw e; }
 }
 
-async function hasCode(ch, addr, block) {
-  let code;
-  try { code = await rpc(ch, 'eth_getCode', [addr, hex(block)]); } catch (e) {
-    if (e instanceof RpcError && PRUNED.test(e.rpcMessage)) throw historyRefusal(ch, e);
-    throw e;
-  }
-  // null, a number or a string that is not hex is a broken answer, never "no code"
+/** An eth_getCode answer read as "code" or "no code": null, a number or a string that is not hex is a broken answer. */
+function codeIn(ch, addr, block, code) {
   if (typeof code !== 'string' || !/^0x[0-9a-fA-F]*$/.test(code)) {
     throw new Refusal(`RPC ${ch.host} (chain ${ch.id}) answered eth_getCode for ${addr} at block ${block} with ${short(JSON.stringify(code))}, not hex`);
   }
   return !/^0x0*$/.test(code);
+}
+const codeError = (ch, e) => (e instanceof RpcError && PRUNED.test(e.rpcMessage) ? historyRefusal(ch, e) : e);
+
+async function hasCode(ch, addr, block) {
+  let code;
+  try { code = await rpc(ch, 'eth_getCode', [addr, hex(block)]); } catch (e) { throw codeError(ch, e); }
+  return codeIn(ch, addr, block, code);
 }
 
 /** A contract older than the corridor on the chain: the LayerZero endpoint its predecessor adapter names, read once. */
@@ -407,7 +469,9 @@ function endpointOf(ctx, id) {
 /** The first block with code at the address, by bisection (the code is present at the block read). The answer is
  *  probed again, with the block before it: two load-balanced nodes that disagree would otherwise move the start of the
  *  replay past events without a word. The "no code" before it is trusted only if the LayerZero endpoint, older than
- *  the corridor, has code there: an endpoint that prunes state answers "0x" for every address below its horizon. */
+ *  the corridor, has code there: an endpoint that prunes state answers "0x" for every address below its horizon. The
+ *  three witnesses (the address at the block before and at the block found, the endpoint at the block before) go out in
+ *  one batch request, so that one backend of a load-balanced gateway answers all three. */
 async function creationBlock(ctx, ch, addr) {
   let lo = 0;
   let hi = ch.block;
@@ -415,13 +479,19 @@ async function creationBlock(ctx, ch, addr) {
     const mid = Math.floor((lo + hi) / 2);
     if (await hasCode(ch, addr, mid)) hi = mid; else lo = mid + 1;
   }
-  const [before, at] = await Promise.all([hi > 0 ? hasCode(ch, addr, hi - 1) : false, hasCode(ch, addr, hi)]);
-  if (before || !at) throw new Refusal(`${ch.host} (chain ${ch.id}) answers inconsistently about the code of ${addr} at block ${hi}; pass another archive endpoint in PC_RPC_${ch.id}`);
-  if (hi > 0) {
-    const ep = await endpointOf(ctx, ch.id);
-    if (!(await hasCode(ch, ep, hi - 1))) {
-      throw new Refusal(`history unavailable on ${ch.host} for chain ${ch.id}: ${addr} has no code before block ${hi}, nor has the LayerZero endpoint ${ep} (older than the corridor) at block ${hi - 1}, so the state there is pruned; pass an archive endpoint in PC_RPC_${ch.id}`);
-    }
+  const inconsistent = () => new Refusal(`${ch.host} (chain ${ch.id}) answers inconsistently about the code of ${addr} at block ${hi}; pass another archive endpoint in PC_RPC_${ch.id}`);
+  if (hi === 0) {
+    if (!(await hasCode(ch, addr, 0))) throw inconsistent();
+    return 0;
+  }
+  const ep = await endpointOf(ctx, ch.id);
+  const probes = [[addr, hi - 1], [addr, hi], [ep, hi - 1]];
+  let codes;
+  try { codes = await rpcBatch(ch, probes.map(([x, b]) => ['eth_getCode', [x, hex(b)]])); } catch (e) { throw codeError(ch, e); }
+  const [before, at, endpointBefore] = probes.map(([x, b], i) => codeIn(ch, x, b, codes[i]));
+  if (before || !at) throw inconsistent();
+  if (!endpointBefore) {
+    throw new Refusal(`history unavailable on ${ch.host} for chain ${ch.id}: ${addr} has no code before block ${hi}, nor has the LayerZero endpoint ${ep} (older than the corridor) at block ${hi - 1}, so the state there is pruned; pass an archive endpoint in PC_RPC_${ch.id}`);
   }
   return hi;
 }
@@ -486,15 +556,18 @@ async function replayEvents(ctx, entries) {
   }));
 }
 
+/** The kind of a policy, probed once per chain; a probe that fails on an RPC error is never kept as an answer. */
 function kindOf(ctx, ch, policy, subject) {
   const k = `${ch.id}:${policy}`;
   if (!ctx.kinds.has(k)) {
-    ctx.kinds.set(k, (async () => {
+    const probe = (async () => {
       for (const [name, iface, fn, args] of PROBES) {
         if (await tryCall(ch, iface, policy, fn, args(subject)) !== undefined) return name;
       }
       return 'other';
-    })());
+    })();
+    ctx.kinds.set(k, probe);
+    probe.catch(() => { if (ctx.kinds.get(k) === probe) ctx.kinds.delete(k); });
   }
   return ctx.kinds.get(k);
 }
@@ -597,7 +670,14 @@ async function factsOf(ctx, e) {
 
   if (e.kind === 'gate') {
     // the required check codes: a private string[] at slot 2, its elements from keccak256(2), read word for word
-    const word = async (slot) => lc(await rpc(ch, 'eth_getStorageAt', [a, toBeHex(slot, 32), ch.tag]));
+    // a word is "0x" and 64 hex digits: null, "0x", a quantity without its leading zeros or a longer string is broken
+    const word = async (slot) => {
+      const w = await rpc(ch, 'eth_getStorageAt', [a, toBeHex(slot, 32), ch.tag]);
+      if (typeof w !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(w)) {
+        throw new Refusal(`RPC ${ch.host} (chain ${ch.id}) answered eth_getStorageAt for ${named(a)} slot ${toBeHex(slot, 32)} at block ${ch.block} with ${short(JSON.stringify(w))}, not a word of 64 hex digits`);
+      }
+      return lc(w);
+    };
     const words = [await word(2n)];
     const n = BigInt(words[0]);
     if (n > 64n) words.push('more than 64 elements: not read');
@@ -833,6 +913,10 @@ async function main() {
   const newRoot = o.mode === 'compare' ? loadNewRoot() : null;
   const snapshot = o.mode === 'against' ? readJson(o.against, 'snapshot') : null;
 
+  for (const id of [SEP, ARB]) {
+    for (const [n, a] of Object.entries(pin.predecessor[id])) NAMES.set(lc(a), n);
+    for (const [n, a] of Object.entries(pin.successor[id])) if (a) NAMES.set(lc(a), `successor of ${n}`);
+  }
   const M = new Map();
   const P = new Map();
   for (const r of REPLACED) {

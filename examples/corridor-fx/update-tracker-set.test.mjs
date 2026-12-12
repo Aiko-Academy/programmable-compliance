@@ -1314,6 +1314,52 @@ test('corridor-env refuses an unknown flag (the plan\'s old --reprise among them
   } finally { rmSync(tree, { recursive: true, force: true }); }
 });
 
+// Before --extra, only --redeploy and --extra are accepted: any other argument is refused, exit 2, nothing printed. A
+// word that is not a flag would otherwise be ignored, and eval "$(...)" would run on with the tracker's set: the flag
+// typed without its dashes, or with the dash a text editor or a smart-dash substitution puts for "--" (built here from
+// its code point, never typed), a NAME=value pair given without --extra, an empty argument (a quoted variable left
+// unset).
+const EN_DASH = String.fromCodePoint(0x2013);
+const EM_DASH = String.fromCodePoint(0x2014);
+const NOT_A_FLAG = [
+  ['a positional word (the flag without its dashes)', () => ['redeploy']],
+  ['the flag typed with an en dash (U+2013)', () => [`${EN_DASH}redeploy`]],
+  ['the flag typed with an em dash (U+2014)', () => [`${EM_DASH}redeploy`]],
+  ['an en-dash flag before --extra', () => [`${EN_DASH}redeploy`, '--extra', `RETURN_RECEIVER=${addr()}`]],
+  ['a positional word after --redeploy, before --extra', () => ['--redeploy', 'now', '--extra', `RETURN_RECEIVER=${addr()}`]],
+  ['a NAME=value pair without --extra before it', () => [`RETURN_RECEIVER=${addr()}`]],
+  ['an empty argument', () => ['']],
+];
+for (const [what, argsOf] of NOT_A_FLAG) {
+  test(`corridor-env refuses, before --extra, an argument that is not a known flag (exit 2, nothing printed): ${what}`, () => {
+    const tree = treeCopy({ pin: pinFixture() });
+    try {
+      const args = argsOf();
+      const r = envCli(tree, args);
+      assert.equal(r.status, 2, `${JSON.stringify(args)}: exit 2 (stdout: ${r.stdout.slice(0, 120)})`);
+      assert.equal(r.stdout, '', `${JSON.stringify(args)}: nothing printed on stdout`);
+      assert.match(r.stderr, /refused/, `${JSON.stringify(args)}: a refusal on stderr`);
+      const bad = args.find((a) => a !== '--redeploy' && a !== '--extra');
+      if (bad) assert.ok(r.stderr.includes(bad), `${JSON.stringify(args)}: the refusal names ${JSON.stringify(bad)}`);
+    } finally { rmSync(tree, { recursive: true, force: true }); }
+  });
+}
+
+test('control: corridor-env still accepts --redeploy alone and NAME=value pairs after --extra, and prints their exports', () => {
+  const pin = pinFixture();
+  const tree = treeCopy({ pin });
+  try {
+    const a = addr();
+    const b = addr();
+    const r = envCli(tree, ['--redeploy', '--extra', `EXTRA_ONE=${a}`, `EXTRA_TWO=${b}`]);
+    assert.equal(r.status, 0, r.stderr);
+    const got = Object.fromEntries(exportsOf(r.stdout));
+    eqAddr(got.EXTRA_ONE, a, 'the first pair after --extra');
+    eqAddr(got.EXTRA_TWO, b, 'the second pair after --extra');
+    eqAddr(got.MODEL_WRAP_SRC, pin.predecessor[SEPOLIA].WRAP_SRC, '--redeploy exports MODEL_WRAP_SRC');
+  } finally { rmSync(tree, { recursive: true, force: true }); }
+});
+
 test('corridor-env: the known flags still run (--extra NAME=value adds a variable, alone or before --redeploy)', () => {
   const pin = pinFixture();
   const tree = treeCopy({ pin });

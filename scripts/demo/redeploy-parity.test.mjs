@@ -34,10 +34,24 @@
 //   reused manager) has code at that block; otherwise the endpoint prunes state: exit 2, pointing to an archive endpoint.
 // - A log returned for a queried topic and address that does not decode is an error, exit 2, naming the contract (its
 //   address or its pin name) and the topic (the event name or its topic hash); it is never dropped.
-// - --after <chain id>:<block>, at most once per chain, in the modes that compare (final, --partial, --against); this
-//   file does not try it with --discover or --snapshot. The reader keeps its read block behind the head and refuses,
+// - --after <chain id>:<block>, at most once per chain, in the modes that compare (final, --partial, --against); with
+//   --discover or --snapshot it is a usage error. The reader keeps its read block behind the head and refuses,
 //   exit 2, naming the chain and the given block, while that read block is below the given block; at or above it the run
 //   is unchanged. The operator takes the block from the step log's footer (block_after). Any other form is a usage error.
+// Readings added by unit R2b-2c (the last ways to read a broken answer as a fact), also open to contest:
+// - An RPC error, here as in R2b-2b, is exit 2 with the endpoint named by its host only; for eth_call the message also
+//   names the method and the contract called (its address, or its pin name where it has one).
+// - eth_call: a result that is not a hex string (null, a number, an object, "0xzz") is an RPC error wherever it is read,
+//   a probe of a policy's kind included; it is never a revert. "0x" is a revert (no such getter) only when the address
+//   called has code at the block read; "0x" from an address without code there (a wrong address, pruned state) is an RPC
+//   error. A contract whose fallback answers "0x" to a function it does not have still reads as "no such getter".
+// - eth_getStorageAt: a result that is not "0x" and 64 hex digits (null, a number, "0x", a shorter or longer string) is
+//   an RPC error, naming the method.
+// - The read block is the head minus 8: --after <chain>:<head - 8> passes and --after <chain>:<head - 7> is refused.
+// - The three witness probes of a creation block (the address at hi - 1 and at hi, the LayerZero endpoint at hi - 1) go
+//   out in one JSON-RPC batch request, so that one backend answers all three. The batch answer is matched by id, in any
+//   order (JSON-RPC 2.0, section 6); an id without its answer, an answer with an error member, or an answer that is not a
+//   list is an RPC error.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -474,27 +488,37 @@ function rpcAnswer(ch, method, params) {
     }
     case 'eth_getBalance': case 'eth_getTransactionCount': return '0x0';
     case 'eth_call': {
+      // opts.call({ to, selector, block }, truth) stands for an endpoint that answers otherwise (a broken gateway, pruned
+      // state); truth() is the contract's own answer, or throws its revert
       const tx = params[0] ?? {};
       const to = lc(tx.to ?? '');
       const n = at(params[1]);
       if (ch.opts.failCallTo && to === lc(ch.opts.failCallTo)) throw new RpcError(-32603, 'internal error');
-      const c = ch.contracts.get(to);
-      if (!c || c.created > n) return '0x';
-      const iface = IFACE[c.kind];
-      let parsed = null;
-      try { parsed = iface.parseTransaction({ data: tx.data ?? tx.input ?? '0x' }); } catch { parsed = null; }
-      const fn = parsed && KIND[c.kind][parsed.name];
-      if (!fn) throw reverted();
-      return iface.encodeFunctionResult(parsed.fragment, fn(c.s, [...parsed.args], { ch, addr: to, block: n }));
+      const data = tx.data ?? tx.input ?? '0x';
+      const truth = () => {
+        const c = ch.contracts.get(to);
+        if (!c || c.created > n) return '0x';
+        const iface = IFACE[c.kind];
+        let parsed = null;
+        try { parsed = iface.parseTransaction({ data }); } catch { parsed = null; }
+        const fn = parsed && KIND[c.kind][parsed.name];
+        if (!fn) throw reverted();
+        return iface.encodeFunctionResult(parsed.fragment, fn(c.s, [...parsed.args], { ch, addr: to, block: n }));
+      };
+      return ch.opts.call ? ch.opts.call({ to, selector: lc(String(data).slice(0, 10)), block: n }, truth) : truth();
     }
     case 'eth_getStorageAt': {
+      // opts.storage(address, slot, truth) stands for an endpoint that answers otherwise
       const c = ch.contracts.get(lc(params[0]));
       const slot = BigInt(params[1]);
-      if (!c || c.created > at(params[2]) || c.kind !== 'gate') return ZeroHash;
-      const codes = c.s.codes;
-      if (slot === 2n) return toBeHex(codes.length, 32);
-      if (slot >= CODES_BASE && slot < CODES_BASE + BigInt(codes.length)) return shortWord(codes[Number(slot - CODES_BASE)]);
-      return ZeroHash;
+      const truth = (() => {
+        if (!c || c.created > at(params[2]) || c.kind !== 'gate') return ZeroHash;
+        const codes = c.s.codes;
+        if (slot === 2n) return toBeHex(codes.length, 32);
+        if (slot >= CODES_BASE && slot < CODES_BASE + BigInt(codes.length)) return shortWord(codes[Number(slot - CODES_BASE)]);
+        return ZeroHash;
+      })();
+      return ch.opts.storage ? ch.opts.storage(lc(params[0]), slot, truth) : truth;
     }
     case 'eth_getLogs': {
       const f = params[0] ?? {};
@@ -519,9 +543,10 @@ function rpcAnswer(ch, method, params) {
   }
 }
 
-// Besides the answers: ch.arrivals (the time and methods of each HTTP request, in arrival order) and ch.maxInFlight (the
-// most requests held at once). opts.rateLimit(n), for the n-th request, answers 'http' (HTTP 429) or 'json' (a JSON-RPC
-// rate-limit error) or nothing; opts.delayMs holds each answer that long.
+// Besides the answers: ch.arrivals (per HTTP request, in arrival order: its time, its methods, its messages and whether
+// it was a JSON-RPC batch) and ch.maxInFlight (the most requests held at once). opts.rateLimit(n), for the n-th request,
+// answers 'http' (HTTP 429) or 'json' (a JSON-RPC rate-limit error) or nothing; opts.delayMs holds each answer that long;
+// opts.batchAnswer(answers, body) replaces what a batch request is answered (a gateway that answers a batch otherwise).
 function serve(ch) {
   ch.arrivals = [];
   ch.inFlight = 0;
@@ -537,7 +562,9 @@ function serve(ch) {
       if (ch.opts.httpStatus) { res.statusCode = ch.opts.httpStatus; res.end('service unavailable'); return; }
       let body;
       try { body = JSON.parse(raw); } catch { res.statusCode = 400; res.end('{}'); return; }
-      const n = ch.arrivals.push({ t: performance.now(), methods: (Array.isArray(body) ? body : [body]).map((m) => m?.method) });
+      const list = Array.isArray(body) ? body : [body];
+      const n = ch.arrivals.push({ t: performance.now(), methods: list.map((m) => m?.method), batch: Array.isArray(body),
+        messages: list.map((m) => ({ id: m?.id, method: m?.method, params: m?.params ?? [] })) });
       const limited = ch.opts.rateLimit?.(n);
       if (limited === 'http') { res.statusCode = 429; res.end('too many requests'); return; }
       const one = (m) => {
@@ -549,7 +576,9 @@ function serve(ch) {
         }
       };
       res.setHeader('content-type', 'application/json');
-      res.end(JSON.stringify(Array.isArray(body) ? body.map(one) : one(body)));
+      if (!Array.isArray(body)) { res.end(JSON.stringify(one(body))); return; }
+      const answers = body.map(one);
+      res.end(JSON.stringify(ch.opts.batchAnswer ? ch.opts.batchAnswer(answers, body) : answers));
     }
   });
   return new Promise((ok) => server.listen(0, '127.0.0.1', () => ok({ server, url: `http://127.0.0.1:${server.address().port}/v2/${SECRET}` })));
@@ -1531,6 +1560,225 @@ test('--against refuses a snapshot that records other contracts than the pin nam
       assertRefused(r, [needle]);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }
+});
+
+// ── R2b-2c: the last ways to read a broken answer as a fact ───────────────────────────────────────────────────────
+// R2-c runs --partial --after after every broadcast step: a broken answer read as a fact there lets a wrong configuration
+// pass into the new generation. Each refusal below has its accepted control beside it.
+const HOST = /127\.0\.0\.1/;
+const selectorOf = (kind, fn) => lc(IFACE[kind].getFunction(fn).selector);
+
+// 1. eth_call answering a value that is not a hex string
+const NOT_HEX = [['null', null], ['a number', 1], ['an object', {}], ['a string that is not hex', '0xzz']];
+for (const [what, value] of NOT_HEX) {
+  test(`eth_call answering ${what} to a getter of a successor is an RPC error (exit 2) naming the host, the method and the contract`, async () => {
+    // Read as a revert, the new composer's quoteSigner() would be "reverted": a difference (exit 1) blamed on the chain.
+    const world = makeWorld('final');
+    const sel = selectorOf('composer', 'quoteSigner');
+    let asked = 0;
+    world.chains[ARB].opts.call = ({ to, selector }, truth) => {
+      if (to === lc(NEW.C) && selector === sel) { asked++; return value; }
+      return truth();
+    };
+    const r = await play(world, []);
+    assert.ok(asked > 0, `fixture: the new composer's quoteSigner() was never asked\n${show(r)}`);
+    assertRefused(r, [HOST, /eth_call/, anyOf(NEW.C, 'COMPOSER_ARBITRUM_FX')]);
+  });
+}
+
+test('eth_call answering null to a getter of a predecessor is an RPC error naming the host and the method, not a pin that names another contract', async () => {
+  const world = makeWorld('final');
+  const sel = selectorOf('composer', 'quoteSigner');
+  world.chains[ARB].opts.call = ({ to, selector }, truth) => (to === lc(OLD.C) && selector === sel ? null : truth());
+  const r = await play(world, []);
+  assertRefused(r, [HOST, /eth_call/, anyOf(OLD.C, 'COMPOSER_ARBITRUM_FX')]);
+  assert.doesNotMatch(r.err, /pin names another contract/, `a broken answer is blamed on the pin file\n${show(r)}`);
+});
+
+test('a required-checks policy that answers null once, on the probe of its kind, is an RPC error (exit 2), never a policy of another kind', async () => {
+  // Read as a revert, the probe moves on and the policy is taken for "other" on both wrappers: its requiredChecks is
+  // never compared, and the new source wrapper's checks in another order pass as 0 difference.
+  const world = makeWorld('final');
+  st(world, SEP, R.RC_S).codes[lc(NEW.W_S)] = [...CODES].reverse();
+  const sel = selectorOf('rc', 'requiredChecks');
+  let broken = 0;
+  world.chains[SEP].opts.call = ({ to, selector }, truth) => {
+    if (to === lc(R.RC_S) && selector === sel && broken === 0) { broken++; return null; }
+    return truth();
+  };
+  const r = await play(world, []);
+  assert.equal(broken, 1, `fixture: the required-checks policy was never probed\n${show(r)}`);
+  assertRefused(r, [HOST, /eth_call/, anyOf(R.RC_S)]);
+});
+
+test('control: the same checks in another order, every answer whole, are a named difference on the required checks (exit 1)', async () => {
+  const world = makeWorld('final');
+  st(world, SEP, R.RC_S).codes[lc(NEW.W_S)] = [...CODES].reverse();
+  assertDifference(await play(world, []), [/required/i]);
+});
+
+// 2. eth_call answering "0x": no such getter only where the address has code at the block read
+const otherListAge = (w) => { st(w, ARB, R.SAN_D).lists[lc(NEW.W_SGD)][0][2] = 86400; };
+
+test('eth_call answering "0x" from an address without a contract (a wrong address in a policy list) is an RPC error (exit 2)', async () => {
+  // Both wSGDX lists name the reused sanctions policy, and no contract lives at its address. Read as "no such getter",
+  // every probe fails, the policy is "other" on both sides, and the run passes.
+  const world = makeWorld('final');
+  world.chains[ARB].contracts.delete(lc(R.SAN_D));
+  assertRefused(await play(world, []), [HOST, anyOf(R.SAN_D)]);
+});
+
+test('eth_call answering "0x" where the endpoint no longer serves the state (no code at the block read) is an RPC error (exit 2), and hides no difference', async () => {
+  // The new wSGDX's sanctions list carries another maximum root age; the endpoint answers "0x" for the policy's calls and
+  // its code, as a node answers below its state horizon.
+  const world = makeWorld('final');
+  otherListAge(world);
+  let empty = 0;
+  world.chains[ARB].opts.call = ({ to }, truth) => (to === lc(R.SAN_D) ? (empty++, '0x') : truth());
+  world.chains[ARB].opts.getCode = (address, block, truth) => (address === lc(R.SAN_D) ? '0x' : truth);
+  const r = await play(world, []);
+  assert.ok(empty > 0, `fixture: the sanctions policy was never called\n${show(r)}`);
+  assertRefused(r, [HOST, anyOf(R.SAN_D)]);
+});
+
+/** A contract whose fallback answers nothing: a function it does not have returns "0x" instead of reverting. */
+function emptyFallback(world) {
+  const seen = { empty: 0 };
+  for (const id of [SEP, ARB]) {
+    world.chains[id].opts.call = (q, truth) => {
+      try { return truth(); } catch (e) {
+        if (e instanceof RpcError && e.code === 3) { seen.empty++; return '0x'; }
+        throw e;
+      }
+    };
+  }
+  return seen;
+}
+
+test('control: "0x" from a contract with code (a fallback that answers nothing) still reads as "no such getter": 0 difference', async () => {
+  const world = makeWorld('final');
+  const seen = emptyFallback(world);
+  assertZero(await play(world, []));
+  assert.ok(seen.empty > 0, 'fixture: no call reached a function the contract does not have');
+});
+
+test('control: behind the same fallback, a sanctions list with another maximum root age is a named difference (exit 1)', async () => {
+  const world = makeWorld('final');
+  otherListAge(world);
+  emptyFallback(world);
+  assertDifference(await play(world, []), [/list|age/i]);
+});
+
+// 3. eth_getStorageAt answering anything but a word of 64 hex digits
+const BAD_WORDS = [
+  ['null for the length (slot 2)', 2n, () => null],
+  ['"0x" for the length', 2n, () => '0x'],
+  ['a number for the length', 2n, () => 3],
+  ['a quantity without its leading zeros ("0x3") for the length', 2n, () => '0x3'],
+  ['a word one byte too long for the length', 2n, (truth) => truth + '00'],
+  ['null for the second code', CODES_BASE + 1n, () => null],
+  ['a word one hex digit short for the second code', CODES_BASE + 1n, (truth) => truth.slice(0, -1)],
+];
+for (const [what, slotAsked, answer] of BAD_WORDS) {
+  test(`eth_getStorageAt answering ${what} of the new gate is an RPC error (exit 2) naming the host and the method`, async () => {
+    const world = makeWorld('final');
+    let asked = 0;
+    world.chains[SEP].opts.storage = (address, slot, truth) => {
+      if (address === lc(NEW.G) && slot === slotAsked) { asked++; return answer(truth); }
+      return truth;
+    };
+    const r = await play(world, []);
+    assert.ok(asked > 0, `fixture: that word of the new gate was never read\n${show(r)}`);
+    assertRefused(r, [HOST, /eth_getStorageAt/]);
+  });
+}
+
+test('eth_getStorageAt answering quantities (leading zeros dropped) for both gates is an RPC error (exit 2), never a pass', async () => {
+  // Both sides are read through the same broken answers and agree: the comparison alone cannot see it.
+  const world = makeWorld('final');
+  world.chains[SEP].opts.storage = (address, slot, truth) => '0x' + BigInt(truth).toString(16);
+  assertRefused(await play(world, []), [HOST, /eth_getStorageAt/]);
+});
+
+test('control: storage words as a node answers them are read and compared: identical gates give 0 difference', async () => {
+  const r = await play(makeWorld('final'), []);
+  assertZero(r);
+  for (const g of [OLD.G, NEW.G]) {
+    assert.ok(r.calls[SEP].some((c) => c.method === 'eth_getStorageAt' && lc(c.params[0]) === lc(g)), `the storage of the gate ${g} was not read`);
+  }
+});
+
+// 4. --after at the boundary, and outside the modes that compare
+test('--after at the boundary: the read is at the head minus 8, and --after <chain>:<head - 8> on both chains passes', async () => {
+  const r = await play(makeWorld('final'), [...afterArg(SEP, HEAD[SEP] - 8), ...afterArg(ARB, HEAD[ARB] - 8)]);
+  assertZero(r);
+  for (const id of [SEP, ARB]) {
+    const read = [...new Set(r.calls[id].filter((c) => c.method === 'eth_call').map((c) => Number(BigInt(c.params[1]))))];
+    assert.deepEqual(read, [HEAD[id] - 8], `chain ${id}: state read at ${read.join(', ')}, not at the head ${HEAD[id]} minus 8`);
+  }
+});
+
+for (const id of [SEP, ARB]) {
+  test(`--after at the boundary: --after ${id}:<head - 7> is refused (exit 2), the chain and the block named`, async () => {
+    const other = id === SEP ? ARB : SEP;
+    const r = await play(makeWorld('final'), [...afterArg(other, HEAD[other] - 8), ...afterArg(id, HEAD[id] - 7)]);
+    assertRefused(r, [new RegExp(String(id)), numberIn(HEAD[id] - 7)]);
+  });
+}
+
+for (const [mode, args] of [['--discover', ['--discover', '--out', '{out}/discovery.json']], ['--snapshot', ['--snapshot', '{out}/old-before.json']]]) {
+  test(`--after with ${mode} is a usage error (exit 2): the usage is printed and no file is written`, async () => {
+    const r = await play(makeWorld('none'), [...args, ...afterArg(SEP, HEAD[SEP] - 50)]);
+    assertRefused(r, [/usage:/]);
+    assert.deepEqual(Object.keys(r.files), [], `${mode} with --after wrote a file`);
+  });
+}
+
+// 5. the witness probes of a creation block in one JSON-RPC batch
+const atBlock = (tag, n) => typeof tag === 'string' && /^0x[0-9a-f]+$/i.test(tag) && Number(BigInt(tag)) === n;
+const asksCode = (arrival, address, block) => arrival.messages.some((m) => m.method === 'eth_getCode' && lc(m.params[0]) === lc(address) && atBlock(m.params[1], block));
+// contracts whose creation block no tracker records, so the reader bisects it: old and new, on both chains
+const BISECTED = [[SEP, OLD.G], [SEP, NEW.W_S], [ARB, OLD.W_SGD], [ARB, NEW.VD]];
+
+test('bisection: the three witness probes of a creation block go out in one JSON-RPC batch request', async () => {
+  // The address at the block before its creation and at its creation, and the LayerZero endpoint at the block before:
+  // one backend of a load-balanced gateway must answer all three.
+  const world = makeWorld('final');
+  const r = await play(world, []);
+  assertZero(r);
+  for (const [id, address] of BISECTED) {
+    const created = world.chains[id].contracts.get(lc(address)).created;
+    const probes = [[address, created - 1], [address, created], [R.EP, created - 1]];
+    const together = world.chains[id].arrivals.filter((a) => a.batch && probes.every(([x, b]) => asksCode(a, x, b)));
+    const holding = world.chains[id].arrivals.filter((a) => probes.some(([x, b]) => asksCode(a, x, b)));
+    assert.ok(together.length >= 1, `chain ${id}: the witness probes of ${address} (created at ${created}) did not go out in one batch;`
+      + ` ${holding.length} request(s) hold them: ${holding.map((a) => (a.batch ? `batch of ${a.messages.length}` : 'single')).join(', ')}`);
+  }
+});
+
+const BROKEN_BATCHES = [
+  ['an id without its answer', (answers) => answers.slice(1)],
+  ['an answer without its id', (answers) => answers.map((a, i) => (i === 0 ? { jsonrpc: a.jsonrpc, result: a.result } : a))],
+  ['an answer that is an error member', (answers) => answers.map((a, i) => (i === answers.length - 1 ? { jsonrpc: '2.0', id: a.id, error: { code: -32603, message: 'internal error' } } : a))],
+  ['an answer that carries a result and an error member', (answers) => answers.map((a, i) => (i === 0 ? { ...a, error: { code: -32603, message: 'internal error' } } : a))],
+  ['one error object instead of a list (a gateway that takes no batch)', () => ({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'batch requests are not supported' } })],
+];
+for (const [what, answer] of BROKEN_BATCHES) {
+  test(`bisection: a batch answered with ${what} is an RPC error (exit 2), the host named`, async () => {
+    const world = makeWorld('final');
+    world.chains[SEP].opts.batchAnswer = answer;
+    const r = await play(world, []);
+    assert.ok(world.chains[SEP].arrivals.some((a) => a.batch), `no batch request reached chain ${SEP}: the witness probes went out one by one\n${show(r)}`);
+    assertRefused(r, [HOST]);
+  });
+}
+
+test('control: a batch answered in another order is matched by id (JSON-RPC 2.0): identical state still gives 0 difference', async () => {
+  const world = makeWorld('final');
+  let reversed = 0;
+  for (const id of [SEP, ARB]) world.chains[id].opts.batchAnswer = (answers) => { reversed++; return [...answers].reverse(); };
+  assertZero(await play(world, []));
+  assert.ok(reversed > 0, 'no batch request reached the stubs: the witness probes went out one by one');
 });
 
 // Last: the slow witness started in the background above.
