@@ -1,0 +1,1274 @@
+// Witness of scripts/demo/resume-parity.mjs (unit R2b-2 of the plan, "parity reader and discovery", read only) for
+// the neutral-tag corridor generation. The two chains are stub JSON-RPC servers made by the test (no network, no local
+// chain). They answer the getters of the corridor sources (test-layerzero/, abi/), the LayerZero endpoint and message
+// libraries, storage words and event logs, from a state the test sets; an unknown function reverts, as a contract
+// without a fallback does. The old generation carries the addresses the trackers record; the new one is synthetic.
+// Run: node --test scripts/demo/resume-parity.test.mjs
+//
+// Readings of the contract (PLAN.md section 3, R2b-2), stated so a reviewer can contest them:
+// - Name: the plan says reprise-parity; the repository's English-names rule renames it resume-parity, and the output
+//   prefix follows the script name like every neighbour (NAME below, one line to change).
+// - Fixture seam: the script reads the tree named by PC_ROOT (the house convention of live-pass-launcher.mjs), else its
+//   own tree: <root>/test-layerzero/deployments-leg/reprise-neutral-tag.json (the pin), <root>/test-layerzero/
+//   deployments-leg/fx-corridor.json (private tracker), <root>/deployments/fx-corridor.json (public tracker) and
+//   <root>/vlei/sorties/config-verificateur.json (the AID of the new root, as R2b-9 reads it).
+// - Pin shape, as R2b-1 writes it (built here by pinFile()): { generation, pinned_at, source_commit, predecessor:
+//   { "11155111": { NAME: address }, "421614": {...} }, successor: { "11155111": { NAME: address | null }, ... } };
+//   successor keys are the ten replaced contracts, reused ones appear under predecessor only.
+// - Output: the last stdout line is "<NAME>: 0 difference" or "<NAME>: N difference(s)"; a named difference is another
+//   output line that names the getter or the contract. Exit 0, 1 on a difference, 2 on an RPC or reference error (a
+//   silent RPC is not a pass).
+// - "Every getter" means configuration: runtime state (lastRefusal, lastFailure, supply, counters) differs between an
+//   old contract in service and a fresh one and is not a difference; nor is a value bound to the contract's own address
+//   (domainSeparator).
+// - --discover and --snapshot run in phase 0 of the runbook, before any successor exists: they exit 0 with every
+//   successor null. --partial runs after every step: a check that needs a successor still null, or a policy not yet in
+//   the new list (a prefix of the model's), is pending, not a difference.
+// - The discovery file is judged without a fixed layout: each discovered fact must link, in one record or one path,
+//   the contract it was read on (its address; a policy may instead be named by its role, a chain by its id) to its
+//   values, and only the final replayed state is listed (a key, verifier or composer switched off is absent).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Interface, AbiCoder, keccak256, toUtf8Bytes, zeroPadValue, ZeroAddress, ZeroHash, toBeHex, id as hashOf } from 'ethers';
+
+const RACINE = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const SCRIPT = join(RACINE, 'scripts', 'demo', 'resume-parity.mjs');
+const NAME = 'resume-parity';
+const ABI = AbiCoder.defaultAbiCoder();
+
+const lc = (a) => String(a).toLowerCase();
+const SEP = 11155111;
+const ARB = 421614;
+const EID = { [SEP]: 40161, [ARB]: 40231 };
+const T = '0xa9059cbb'; // transfer(address,uint256)
+const TF = '0x23b872dd'; // transferFrom(address,address,uint256)
+
+// A keyed provider carries its key in the URL path: the stubs' URLs do too, and no output or written file may show it.
+const SECRET = ['KEY', 'do', 'not', 'print', '0123456789', 'parity'].join('');
+
+// ── the old generation and the reused contracts, as the trackers record them (case as there) ──────────────────────
+const OLD = {
+  W_S: '0x738DE4A03a18891e07Ff001323cA4d150d4B2C84', // wEURX_PolicyWrapper
+  A_S: '0x6ad8F75cfef4BA21499106acE487c3273902eD91', // SRC_ADAPTER_FX
+  RR: '0xf17029e6129C3dAc1DE2663f3e8761ef45FE6Cc4', // RETURN_RECEIVER
+  G: '0xE833f363AbB0f601eA3d0Fcbb871C1cC589f236B', // BeneficiaryMirrorGate
+  VS: '0x76D62740b6109b7F45249053aa70d51eF83D5280', // source VleiAttestationPolicy
+  W_R: '0x85711D76479fcB145Fa98de4322CA361b129BAe0', // wEURX_reception_PolicyWrapper
+  W_SGD: '0xd8b0f8795141a0B2736BeF452726A39d55638f40', // wSGDX_delivery_PolicyWrapper
+  A_D: '0xbC2060BE78E637E16cD09a856dF2eE2534A59a80', // RECV_ADAPTER_EUR
+  C: '0x36145Dd3E3b8f5dFa4b4044B1d80Ee5c5b9f356a', // COMPOSER_ARBITRUM_FX
+  VD: '0x4172b03746B6C480278AD0394B2a9790181C8b78', // destination VleiAttestationPolicy
+};
+const R = {
+  EURX_S: '0x9731d7b334612e71cf79d3bd37b5e94499cba818', // lower case in the private tracker, checksummed in the public one
+  EURX_S_PUBLIC: '0x9731D7b334612e71cf79D3bD37b5e94499cBa818',
+  SEAL_S: '0x8b924387CB4425B5Bf171AC3235EBfFB670B9Db0',
+  IDS_S: '0x279f48B33cAe3C886A795275AEbfb270CEf7320c',
+  "CREDS_S": "0xF6D517Bf9FeaddCA12D2eE3cE77619938C184688",
+  EXT_S: '0x7828990979591e8A0fCBf5EBc62270Ca6dbc5F1C',
+  MGR_S: '0x9b4Abe496A3F387d2D7723915844C9bEF96C7a26',
+  RC_S: '0x650139Ae7041EB5f1ecaE9FfeA9fEDab6f4cCaeC',
+  EB_S: '0xB00C6179b72B5D47FaB2B0839d16c122F08E3627',
+  TV_S: '0x6fC68FcA0f9FcAe4fCd3D2C36b5D05323EeF85f4',
+  SAN_S: '0xE01A715f3C9bF529f50d93561ec9Ac369fe53376',
+  ROOTS_S: '0xf3E3218B2E7d17d84F02537C80F57578253CbfBC',
+  SANV_S: '0xc96236393530cDF4F54F20C6BB02160Bec3Fa1ee',
+  EURX_D: '0x939731bADd5c55070f563CD0a5293e835586C91F',
+  SGDX: '0x48660bd73791264d1ced1b3451e313a85d58c15b',
+  USDX: '0xb8d6E96387e099f91CD972d9fDEb16F804A45ac0',
+  SEAL_D: '0x50656CE806dC4cC840cF1f849063a02427526FB1',
+  IDS_D: '0x8D244A136C84B1BDeeA15dAF5E05df8034AFb1eb',
+  "CREDS_D": "0xa7AC0D11A3cefB1e1AA85622b39a517ACaC6E84b",
+  EXT_D: '0x164d1B0bB4a878827b2Df525e0192EE01a5F2ad3',
+  MGR_D: '0x21AD6DC26A2F727A7b329cEB1279Ffe64e2AC269',
+  RC_D: '0x125EbDCF73B39a8fb28DC49024d34083FC9eC9f3',
+  EB_D: '0x481f3a553F5481553A6a8dA1D5708A4c91f9aD78',
+  TV_D: '0x73f7587bed5c0988dBA9513e61CACa2016edD98e',
+  SAN_D: '0xF06E68B2ba0596b6b5aceaf14A73e2df46D51057',
+  ROOTS_D: '0x68A4a9172e4858BA8cF2fb714EcEB7CEf1528C44',
+  SANV_D: '0x7918B97EbDdA55b65Bfb0224BBc65a0Fab8f1519',
+  ROUTER: '0x101F443B4d1b059569D643917553c771E1b9663E',
+  EP: '0x6EDCE65403992e310A62460808c4b910D972f10f',
+  SAFE: '0x1C3467fa81202766C949433b1131f2f3eA41B8B7',
+  V1: '0x87aa85fc706B9DFe39482787edc4450dCd9C0CD6',
+};
+// The LayerZero pathway, as the public tracker's "wiring" block pins it.
+const WIRE = {
+  [SEP]: {
+    send: '0xcc1ae8Cf5D3904Cef3360A9532B477529b177cCE', recv: '0xdAf00F5eE2158dD58E0d3857851c432E34A3A851',
+    executor: '0x718B92b5CB0a5552039B593faF724D182A881eDA',
+    dvns: ['0x843139c725c2FB9814dE6A12fB890D8dBf3e1698', '0x8eebf8b423B73bFCa51a1Db4B7354AA0bFCA9193'],
+    options: { 1: '0x0003010011010000000000000000000000000007a120', 2: '0x0003010011010000000000000000000000000007a1200100130300000000000000000000000000000044aa20' },
+  },
+  [ARB]: {
+    send: '0x4f7cd4DA19ABB31b0eC98b9066B9e857B1bf9C0E', recv: '0x75Db67CDab2824970131D5aa9CECfC9F69c69636',
+    executor: '0x5Df3a1cEbBD9c8BA7F8dF51Fd632A9aef8308897',
+    dvns: ['0x53f488E93b4f1b60E8E83aa374dBe1780A1EE8a8', '0xc6cec4e6b8F3DC87E676D06A24864081311EDa15'],
+    options: { 1: '0x0003010011010000000000000000000000000007a120', 2: '0x' },
+  },
+};
+// Two conduit candidates that live in one place only: inside a sentence of the private tracker, and in the public
+// tracker's history. A scan of "every address of both trackers" finds them; a scan of contracts{} does not.
+const RR_V3 = '0x4e6d56d8f40B06fE3dF48B271328Cbed1aeBF983';
+const RR_GEN1 = '0xeCD17DCe61F0d62452a8add68241b093E1b243fb';
+
+// ── synthetic values: the new generation, the signer, keys, retired entries ──────────────────────────────────────
+const syn = (tag, i) => '0x' + tag + i.toString(16).padStart(40 - tag.length, '0');
+const NEW = {
+  W_S: syn('c0de', 1), A_S: syn('c0de', 2), RR: syn('c0de', 3), G: syn('c0de', 4), VS: syn('c0de', 5),
+  W_R: syn('c0de', 6), W_SGD: syn('c0de', 7), A_D: syn('c0de', 8), C: syn('c0de', 9), VD: syn('c0de', 10),
+};
+const S = syn('5161', 1); // the one signer S: owner of every reused contract and of both generations
+const QUOTE_SIGNER = syn('beef', 1);
+const SINK = syn('beef', 2);
+const PARTY = syn('beef', 3);
+const K1 = syn('feed', 1);
+const K2 = syn('feed', 2);
+const K3 = syn('feed', 3); // mirrored, then switched off: never discovered
+const V_OLD = syn('dead', 1); // a verifier set, then unset
+const RETIRED_S = syn('dead', 2); // a composer registered, then removed, on the old source adapter
+const RETIRED_D = syn('dead', 3); // same on the old destination adapter
+const O1 = hashOf('fixture-org-one');
+const O2 = hashOf('fixture-org-two');
+const OLD_ROOT = '0x' + '0d'.repeat(32);
+// The new root: an AID and its keccak256, both read from the public tracker (pinned_root_aid, pinned_root_keccak256),
+// an independent witness of the convention keccak256(utf8(AID)).
+const NEW_AID = 'EN1XCUaHSyD1jyL2KE_CaSw5teI2KHtQqE_8f-X8P-vQ';
+const NEW_ROOT = '0x91e842c42d075f74474f4d818c6204664c073141712a384ecc9555ea9472b686';
+const TERMS = '0xf0d0eeff51175590b4e985e4386fd5a8003f8cb597244e3e4206d4e717bfa71f';
+const DISPUTE = '0x88ea7df5eceeafe877dbbe7de2753f280ae89396fb34e11a004ea1f459d6664d';
+const LIST_ID = hashOf('demo-sanctions-v1');
+const CODES = ['customer-due-diligence', 'sanctions-screening', 'transaction-threshold'];
+const LEG = [hashOf('from'), hashOf('to'), hashOf('amount')];
+const PARAMS = { rc: [], eb: LEG, tv: [], san: LEG, vlei: LEG };
+
+const HEAD = { [SEP]: 12_200_000, [ARB]: 331_000_000 };
+const COMPOSERS_FROM = { [SEP]: 11_935_064, [ARB]: 320_119_792 }; // the public tracker's composersFromBlock
+
+// ── the contracts' read surface ──────────────────────────────────────────────────────────────────────────────────
+const abiJson = (n) => {
+  const j = JSON.parse(readFileSync(join(RACINE, 'abi', `${n}.json`), 'utf8'));
+  return new Interface(Array.isArray(j) ? j : j.abi);
+};
+const ULN = 'tuple(uint64 confirmations, uint8 requiredDVNCount, uint8 optionalDVNCount, uint8 optionalDVNThreshold, address[] requiredDVNs, address[] optionalDVNs)';
+const IFACE = {
+  wrapper: abiJson('PolicyWrapperOZ4'),
+  adapter: abiJson('ComplianceOFTAdapter'),
+  rr: abiJson('ReturnReceiver'),
+  composer: abiJson('ArrivalComposerFX'),
+  vlei: abiJson('VleiAttestationPolicy'),
+  // test-layerzero/AtelierPolicies.sol: AtelierPolicyManager
+  manager: new Interface([
+    'function owner() view returns (address)',
+    'function getPolicies(address target, bytes4 selector) view returns (address[])',
+    'function getPolicyParameterNames(address target, bytes4 selector, address policy) view returns (bytes32[])',
+    'function getExtractor(bytes4 selector) view returns (address)',
+    'function isAttached(address target) view returns (bool)',
+    'function policyVersion(address target) pure returns (uint64)',
+    'function policyVersionLabel(address) pure returns (string)',
+    'function policyDescriptor(address, bytes4) pure returns (bytes32)',
+    'function isActive(address, bytes4) pure returns (bool)',
+    'function scopeOf(address) pure returns (bytes4[])',
+    'function getTargetDefaultAllow(address) pure returns (bool, bool)',
+  ]),
+  // AtelierRequiredChecksPolicy
+  rc: new Interface([
+    'function owner() view returns (address)',
+    'function policyEngine() view returns (address)',
+    'function requiredChecks(address target) view returns (string[])',
+    'function supportsInterface(bytes4) pure returns (bool)',
+  ]),
+  // AtelierEnvelopeBindingPolicy
+  eb: new Interface([
+    'function owner() view returns (address)',
+    'function policyEngine() view returns (address)',
+    'function binding(address target) view returns (tuple(bool enabled, uint32 ttl, uint32 skew, bool singleUse))',
+    'function isRange(address target) view returns (bool)',
+    'function isConsumed(bytes32 key) view returns (bool)',
+    'function BINDING_DOMAIN() view returns (bytes32)',
+    'function BINDING_RANGE_DOMAIN() view returns (bytes32)',
+    'function supportsInterface(bytes4) pure returns (bool)',
+  ]),
+  // TestAttestationValidatorPolicy
+  tv: new Interface([
+    'function owner() view returns (address)',
+    'function policyManager() view returns (address)',
+    'function seal() view returns (address)',
+    'function supportsInterface(bytes4) pure returns (bool)',
+  ]),
+  // AtelierZkSanctionsWrapperPolicy
+  san: new Interface([
+    'function owner() view returns (address)',
+    'function policyManager() view returns (address)',
+    'function verifier() view returns (address)',
+    'function KIND_ZK() view returns (uint8)',
+    'function MAX_LISTS() view returns (uint256)',
+    'function ZK_CODE() view returns (bytes32)',
+    'function isConduit(address subject, address account) view returns (bool)',
+    'function consumed(bytes32) view returns (bool)',
+    'function listsOf(address subject) view returns (tuple(address roots, bytes32 listId, uint32 maxRootAge, string label)[])',
+    'function configOf(address subject) view returns (tuple(bool enabled, bool rangeMode))',
+    'function supportsInterface(bytes4) pure returns (bool)',
+  ]),
+  // BeneficiaryMirrorGate
+  gate: new Interface([
+    'function relayer() view returns (address)',
+    'function foreignChainId() view returns (uint256)',
+    'function arrivalSeal() view returns (address)',
+    'function arrivalWrapper() view returns (address)',
+    'function ttl() view returns (uint32)',
+    'function skew() view returns (uint32)',
+    'function transitMargin() view returns (uint32)',
+    'function quoteLen() view returns (uint16)',
+    'function keyActive(bytes32 orgId, address key) view returns (bool)',
+    'function thresholdOf(bytes32 orgId) view returns (uint256)',
+    'function requireValid(address payer, uint256 amountLD, address to, bytes composeMsg, bytes proofs) view',
+    'event KeyMirrored(bytes32 indexed orgId, address indexed key, bool active)',
+    'event ThresholdMirrored(bytes32 indexed orgId, uint256 threshold)',
+  ]),
+  // LayerZero EndpointV2 (MessageLibManager and EndpointV2 public getters)
+  endpoint: new Interface([
+    'function eid() view returns (uint32)',
+    'function delegates(address oapp) view returns (address)',
+    'function getSendLibrary(address sender, uint32 dstEid) view returns (address)',
+    'function isDefaultSendLibrary(address sender, uint32 dstEid) view returns (bool)',
+    'function getReceiveLibrary(address receiver, uint32 srcEid) view returns (address lib, bool isDefault)',
+    'function defaultSendLibrary(uint32 eid) view returns (address)',
+    'function defaultReceiveLibrary(uint32 eid) view returns (address)',
+    'function isSupportedEid(uint32 eid) view returns (bool)',
+    'function receiveLibraryTimeout(address receiver, uint32 eid) view returns (address lib, uint256 expiry)',
+    'function getConfig(address oapp, address lib, uint32 eid, uint32 configType) view returns (bytes)',
+    'function isRegisteredLibrary(address lib) view returns (bool)',
+    'function lzToken() view returns (address)',
+    'function nativeToken() view returns (address)',
+  ]),
+  // SendUln302 (UlnBase, SendLibBase)
+  sendlib: new Interface([
+    `function getAppUlnConfig(address oapp, uint32 remoteEid) view returns (${ULN})`,
+    `function getUlnConfig(address oapp, uint32 remoteEid) view returns (${ULN})`,
+    'function executorConfigs(address oapp, uint32 eid) view returns (uint32 maxMessageSize, address executor)',
+    'function getExecutorConfig(address oapp, uint32 remoteEid) view returns (tuple(uint32 maxMessageSize, address executor))',
+    'function treasury() view returns (address)',
+  ]),
+  // ReceiveUln302 (UlnBase)
+  recvlib: new Interface([
+    `function getAppUlnConfig(address oapp, uint32 remoteEid) view returns (${ULN})`,
+    `function getUlnConfig(address oapp, uint32 remoteEid) view returns (${ULN})`,
+  ]),
+  token: new Interface([
+    'function name() view returns (string)', 'function symbol() view returns (string)', 'function decimals() view returns (uint8)',
+    'function totalSupply() view returns (uint256)', 'function balanceOf(address) view returns (uint256)',
+  ]),
+  generic: new Interface(['function owner() view returns (address)']),
+};
+
+class RpcError extends Error {
+  constructor(code, message, data) { super(message); this.code = code; this.data = data; }
+}
+const reverted = () => new RpcError(3, 'execution reverted', '0x');
+const DOMAIN_TYPEHASH = hashOf('EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)');
+const domainOf = (name, version, chainId, addr) => keccak256(ABI.encode(['bytes32', 'bytes32', 'bytes32', 'uint256', 'address'],
+  [DOMAIN_TYPEHASH, hashOf(name), hashOf(version), chainId, addr]));
+const ERC165 = '0x01ffc9a7';
+const ZERO_ULN = [0, 0, 0, 0, [], []];
+const rawUln = (id) => [2, 2, 255, 0, WIRE[id].dvns.map(lc), []]; // as set by the application (optional: none, explicit)
+const effUln = (id) => [2, 2, 0, 0, WIRE[id].dvns.map(lc), []]; // as merged by the library
+
+// The last event of a contract, up to the block read.
+const lastEvent = (k, name, pred) => k.ch.events.filter((e) => e.address === k.addr && e.name === name && e.block <= k.block && pred(e))
+  .sort((a, b) => a.block - b.block || a.logIndex - b.logIndex).pop();
+
+const KIND = {
+  wrapper: {
+    name: (s) => [s.name], symbol: (s) => [s.symbol], decimals: (s) => [s.decimals], totalSupply: (s) => [s.totalSupply],
+    balanceOf: () => [0n], allowance: () => [0n], owner: (s) => [s.owner], policyManager: (s) => [s.manager],
+    paused: (s) => [s.paused], underlying: (s) => [s.underlying],
+    isRestricted: (s, [a], k) => [lastEvent(k, 'AddressRestricted', (e) => lc(e.args[0]) === lc(a))?.args[1] ?? false],
+    frozenOf: (s, [a], k) => [lastEvent(k, 'BalanceFrozen', (e) => lc(e.args[0]) === lc(a))?.args[1] ?? 0n],
+  },
+  manager: {
+    owner: (s) => [s.owner],
+    getPolicies: (s, [t, sel]) => [s.lists[lc(t)]?.[lc(sel)] ?? []],
+    getPolicyParameterNames: (s, [t, sel, p]) => [s.params[lc(t)]?.[lc(sel)]?.[lc(p)] ?? []],
+    getExtractor: (s) => [s.extractor],
+    isAttached: (s, [t]) => [!!s.attached[lc(t)]],
+    policyVersion: () => [1n], policyVersionLabel: () => ['atelier'], policyDescriptor: () => [ZeroHash],
+    isActive: () => [true], scopeOf: () => [[]], getTargetDefaultAllow: () => [false, false],
+  },
+  rc: {
+    owner: (s) => [s.owner], policyEngine: (s) => [s.engine],
+    requiredChecks: (s, [t]) => [s.codes[lc(t)] ?? []],
+    supportsInterface: (s, [i]) => [lc(i) === ERC165],
+  },
+  eb: {
+    owner: (s) => [s.owner], policyEngine: (s) => [s.engine],
+    binding: (s, [t]) => [s.cfg[lc(t)] ?? [false, 0, 0, false]],
+    isRange: (s, [t]) => [!!s.range[lc(t)]],
+    isConsumed: () => [false],
+    BINDING_DOMAIN: () => [hashOf('LegBinding/v2')], BINDING_RANGE_DOMAIN: () => [hashOf('LegBinding/range/v1')],
+    supportsInterface: (s, [i]) => [lc(i) === ERC165],
+  },
+  tv: {
+    owner: (s) => [s.owner], policyManager: (s) => [s.manager], seal: (s) => [s.seal],
+    supportsInterface: (s, [i]) => [lc(i) === ERC165],
+  },
+  san: {
+    owner: (s) => [s.owner], policyManager: (s) => [s.manager], verifier: (s) => [s.verifier],
+    KIND_ZK: () => [2], MAX_LISTS: () => [4n], ZK_CODE: () => [hashOf('sanctions-zkp-public')],
+    isConduit: (s, [sub, a]) => [!!s.conduits[lc(sub)]?.has(lc(a))],
+    consumed: () => [false],
+    listsOf: (s, [sub]) => [s.lists[lc(sub)] ?? []],
+    configOf: (s, [sub]) => [s.cfg[lc(sub)] ?? [false, false]],
+    supportsInterface: (s, [i]) => [lc(i) === ERC165],
+  },
+  vlei: {
+    owner: (s) => [s.owner], policyManager: (s) => [s.manager],
+    configOf: (s, [sub]) => [s.cfg[lc(sub)] ?? [false, 0, 0, 0, ZeroHash, ZeroHash, 0, ZeroHash]],
+    isVerifier: (s, [v], k) => [lastEvent(k, 'VerifierSet', (e) => lc(e.args[0]) === lc(v))?.args[1] ?? false],
+    isConduit: (s, [sub, a]) => [!!s.conduits[lc(sub)]?.has(lc(a))],
+    consumed: () => [false],
+    ROLE_OOR: () => [1], ROLE_ECR: () => [2], ROLE_AGENT: () => [3], SIDE_FROM: () => [0], SIDE_TO: () => [1],
+    VLEI_ATTESTATION_TYPEHASH: () => [hashOf('VleiAttestation(fixture)')],
+    domainSeparator: (s, a, k) => [domainOf('VleiAttestationPolicy', '2', k.ch.id, k.addr)],
+    supportsInterface: (s, [i]) => [lc(i) === ERC165],
+  },
+  adapter: {
+    owner: (s) => [s.owner], endpoint: (s) => [s.endpoint], token: (s) => [s.wrapper], policyWrapper: (s) => [s.wrapper],
+    underlyingToken: (s) => [s.underlying], beneficiaryGate: (s) => [s.gate],
+    composers: (s, [x], k) => [lastEvent(k, 'ComposerSet', (e) => lc(e.args[0]) === lc(x))?.args[1] ?? false],
+    peers: (s, [eid]) => [s.peers[Number(eid)] ? zeroPadValue(s.peers[Number(eid)], 32) : ZeroHash],
+    isPeer: (s, [eid, p]) => [lc(s.peers[Number(eid)] ? zeroPadValue(s.peers[Number(eid)], 32) : ZeroHash) === lc(p)],
+    enforcedOptions: (s, [eid, type]) => [s.options[Number(eid)]?.[Number(type)] ?? '0x'],
+    approvalRequired: () => [true], sharedDecimals: () => [6], decimalConversionRate: () => [10n ** 12n],
+    msgInspector: () => [ZeroAddress], preCrime: () => [ZeroAddress], oftVersion: () => ['0x02e49c2c', 1n], oAppVersion: () => [1n, 2n],
+    SEND: () => [1], SEND_AND_CALL: () => [2], nextNonce: () => [0n], oApp: (s, a, k) => [k.addr], stagedContextOf: () => ['0x'],
+    inboundComposer: () => [ZeroAddress], inboundAmount: () => [0n],
+    allowInitializePath: (s, [o]) => [lc(s.peers[Number(o[0])] ? zeroPadValue(s.peers[Number(o[0])], 32) : ZeroHash) === lc(o[1])],
+  },
+  rr: {
+    endpoint: (s) => [s.endpoint], adapter: (s) => [s.adapter], wrapper: (s) => [s.wrapper], owner: (s) => [s.owner],
+    trustedComposer: (s) => [s.trustedComposer], lastFailure: (s) => [s.lastFailure], pending: () => [ZeroAddress, 0n],
+  },
+  composer: {
+    ...Object.fromEntries(['endpoint', 'adapter', 'wrapperEur', 'wrapperSgd', 'eurToken', 'sgdToken', 'router', 'poolFee', 'usdToken',
+      'feeEurUsd', 'feeUsdSgd', 'quoteSigner', 'maxDeviationBps', 'complianceAdmin', 'rescueDelay', 'minReturnReceiveGas',
+      'minReturnComposeGas', 'returnReceiver', 'operator', 'surplusSink', 'lastRefusal', 'rescueCount'].map((n) => [n, (s) => [s[n]]])),
+    quoteUsed: () => [false], refusals: () => [ZeroAddress, 0, 0, 0n], rescues: () => [ZeroAddress, ZeroAddress, 0n, ZeroHash, 0n, false],
+    surplus: () => [0n], ROUTE_DIRECT: () => [0], ROUTE_USD_PIVOT: () => [1], STATE_NONE: () => [0], STATE_REFUSED: () => [1], STATE_RETURNED: () => [2],
+    domainSeparator: (s, a, k) => [domainOf('FXQuote', '1', k.ch.id, k.addr)],
+  },
+  gate: {
+    ...Object.fromEntries(['relayer', 'foreignChainId', 'arrivalSeal', 'arrivalWrapper', 'ttl', 'skew', 'transitMargin', 'quoteLen']
+      .map((n) => [n, (s) => [s[n]]])),
+    keyActive: (s, [org, key], k) => [lastEvent(k, 'KeyMirrored', (e) => lc(e.args[0]) === lc(org) && lc(e.args[1]) === lc(key))?.args[2] ?? false],
+    thresholdOf: (s, [org], k) => [lastEvent(k, 'ThresholdMirrored', (e) => lc(e.args[0]) === lc(org))?.args[1] ?? 0n],
+  },
+  endpoint: {
+    eid: (s) => [s.eid],
+    delegates: (s, [o]) => [s.delegates[lc(o)] ?? ZeroAddress],
+    getSendLibrary: (s, [o, eid]) => [sendOf(s, o, eid).lib],
+    isDefaultSendLibrary: (s, [o, eid]) => [sendOf(s, o, eid).isDefault],
+    getReceiveLibrary: (s, [o, eid]) => { const r = recvOf(s, o, eid); return [r.lib, r.isDefault]; },
+    defaultSendLibrary: (s, [eid]) => [Number(eid) === s.remoteEid ? s.defaultSend : ZeroAddress],
+    defaultReceiveLibrary: (s, [eid]) => [Number(eid) === s.remoteEid ? s.defaultRecv : ZeroAddress],
+    isSupportedEid: (s, [eid]) => [Number(eid) === s.remoteEid],
+    receiveLibraryTimeout: () => [ZeroAddress, 0n],
+    getConfig: (s, [o, lib, eid, type], k) => [configBytes(k.ch, o, lib, eid, type)],
+    isRegisteredLibrary: () => [true], lzToken: () => [ZeroAddress], nativeToken: () => [ZeroAddress],
+  },
+  sendlib: {
+    getAppUlnConfig: (s, [o]) => [s.raw[lc(o)] ?? ZERO_ULN],
+    getUlnConfig: (s, [o]) => [s.eff[lc(o)] ?? s.defEff],
+    executorConfigs: (s, [o]) => s.exec[lc(o)] ?? [0, ZeroAddress],
+    getExecutorConfig: (s, [o]) => [s.exec[lc(o)] ?? s.defExec],
+    treasury: () => [ZeroAddress],
+  },
+  recvlib: {
+    getAppUlnConfig: (s, [o]) => [s.raw[lc(o)] ?? ZERO_ULN],
+    getUlnConfig: (s, [o]) => [s.eff[lc(o)] ?? s.defEff],
+  },
+  token: {
+    name: (s) => [s.name], symbol: (s) => [s.symbol], decimals: (s) => [s.decimals], totalSupply: (s) => [s.totalSupply], balanceOf: () => [0n],
+  },
+  generic: { owner: (s) => [s.owner] },
+};
+
+function sendOf(s, o, eid) {
+  if (Number(eid) !== s.remoteEid) throw reverted();
+  return s.send[lc(o)] ?? { lib: s.defaultSend, isDefault: true };
+}
+function recvOf(s, o, eid) {
+  if (Number(eid) !== s.remoteEid) throw reverted();
+  return s.recv[lc(o)] ?? { lib: s.defaultRecv, isDefault: true };
+}
+function configBytes(ch, o, lib, eid, type) {
+  const c = ch.contracts.get(lc(lib));
+  if (!c || !['sendlib', 'recvlib'].includes(c.kind)) throw reverted();
+  if (Number(type) === 1 && c.kind === 'sendlib') return ABI.encode(['tuple(uint32,address)'], [c.s.exec[lc(o)] ?? c.s.defExec]);
+  if (Number(type) === 2) return ABI.encode([ULN], [c.s.eff[lc(o)] ?? c.s.defEff]);
+  throw reverted();
+}
+
+// Solidity's layout of a short string in storage: the bytes left-aligned, the length times two in the last byte.
+function shortWord(text) {
+  const b = Buffer.from(toUtf8Bytes(text));
+  if (b.length > 31) throw new Error('fixture: long strings are not modelled');
+  return '0x' + b.toString('hex').padEnd(62, '0') + (b.length * 2).toString(16).padStart(2, '0');
+}
+const CODES_BASE = BigInt(keccak256(ABI.encode(['uint256'], [2])));
+
+// ── the stub chains ──────────────────────────────────────────────────────────────────────────────────────────────
+const toQ = (n) => '0x' + BigInt(n).toString(16);
+const FAKE_CODE = '0x6080604052348015600f57600080fd5b50';
+const TAGS = new Set(['latest', 'pending', 'safe', 'finalized']);
+function blockOf(tag, head) {
+  if (tag === undefined || tag === null || TAGS.has(tag)) return head;
+  if (tag === 'earliest') return 0;
+  if (typeof tag === 'object') return tag.blockNumber !== undefined ? Number(BigInt(tag.blockNumber)) : head;
+  return Number(BigInt(tag));
+}
+
+function rpcAnswer(ch, method, params) {
+  const at = (tag) => {
+    const n = blockOf(tag, ch.head);
+    if (n > ch.head) throw new RpcError(-32000, 'header not found');
+    return n;
+  };
+  switch (method) {
+    case 'eth_chainId': return toQ(ch.opts.chainId ?? ch.id);
+    case 'net_version': return String(ch.opts.chainId ?? ch.id);
+    case 'eth_blockNumber': return toQ(ch.head);
+    case 'eth_getBlockByNumber': {
+      const n = at(params[0]);
+      const h = (x) => keccak256(toUtf8Bytes(`block-${ch.id}-${x}`));
+      return {
+        number: toQ(n), hash: h(n), parentHash: h(n - 1), timestamp: toQ(1_760_000_000 + n), nonce: '0x0000000000000000',
+        difficulty: '0x0', totalDifficulty: '0x0', gasLimit: '0x1c9c380', gasUsed: '0x0', miner: ZeroAddress, extraData: '0x',
+        baseFeePerGas: '0x1', logsBloom: '0x' + '00'.repeat(256), sha3Uncles: ZeroHash, stateRoot: ZeroHash,
+        transactionsRoot: ZeroHash, receiptsRoot: ZeroHash, mixHash: ZeroHash, size: '0x0', transactions: [], uncles: [],
+      };
+    }
+    case 'eth_getCode': {
+      const c = ch.contracts.get(lc(params[0]));
+      return c && c.created <= at(params[1]) ? FAKE_CODE : '0x';
+    }
+    case 'eth_getBalance': case 'eth_getTransactionCount': return '0x0';
+    case 'eth_call': {
+      const tx = params[0] ?? {};
+      const to = lc(tx.to ?? '');
+      const n = at(params[1]);
+      if (ch.opts.failCallTo && to === lc(ch.opts.failCallTo)) throw new RpcError(-32603, 'internal error');
+      const c = ch.contracts.get(to);
+      if (!c || c.created > n) return '0x';
+      const iface = IFACE[c.kind];
+      let parsed = null;
+      try { parsed = iface.parseTransaction({ data: tx.data ?? tx.input ?? '0x' }); } catch { parsed = null; }
+      const fn = parsed && KIND[c.kind][parsed.name];
+      if (!fn) throw reverted();
+      return iface.encodeFunctionResult(parsed.fragment, fn(c.s, [...parsed.args], { ch, addr: to, block: n }));
+    }
+    case 'eth_getStorageAt': {
+      const c = ch.contracts.get(lc(params[0]));
+      const slot = BigInt(params[1]);
+      if (!c || c.created > at(params[2]) || c.kind !== 'gate') return ZeroHash;
+      const codes = c.s.codes;
+      if (slot === 2n) return toBeHex(codes.length, 32);
+      if (slot >= CODES_BASE && slot < CODES_BASE + BigInt(codes.length)) return shortWord(codes[Number(slot - CODES_BASE)]);
+      return ZeroHash;
+    }
+    case 'eth_getLogs': {
+      const f = params[0] ?? {};
+      const from = blockOf(f.fromBlock ?? 'latest', ch.head);
+      const to = blockOf(f.toBlock ?? 'latest', ch.head);
+      if (ch.opts.pruned) throw new RpcError(-32000, 'history has been pruned for the requested range; use an archive node');
+      if (ch.opts.cap !== undefined && to - from + 1 > ch.opts.cap) throw new RpcError(-32005, `query exceeds the maximum block range of ${ch.opts.cap}`);
+      const addrs = f.address === undefined || f.address === null ? null : (Array.isArray(f.address) ? f.address : [f.address]).map(lc);
+      const topics = f.topics ?? [];
+      const okTopic = (e) => topics.every((t, i) => t === null || t === undefined
+        || (Array.isArray(t) ? t.map(lc).includes(e.topics[i]) : lc(t) === e.topics[i]));
+      return ch.events.filter((e) => e.block >= from && e.block <= to && (!addrs || addrs.includes(e.address)) && okTopic(e))
+        .sort((a, b) => a.block - b.block || a.logIndex - b.logIndex)
+        .map((e) => ({
+          address: e.address, topics: e.topics, data: e.data, blockNumber: toQ(e.block),
+          blockHash: keccak256(toUtf8Bytes(`block-${ch.id}-${e.block}`)),
+          transactionHash: keccak256(toUtf8Bytes(`tx-${ch.id}-${e.block}-${e.logIndex}`)), transactionIndex: '0x0',
+          logIndex: toQ(e.logIndex), removed: false,
+        }));
+    }
+    default: throw new RpcError(-32601, `the method ${method} does not exist/is not available`);
+  }
+}
+
+function serve(ch) {
+  const server = createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c) => { raw += c; });
+    req.on('end', () => {
+      if (ch.opts.httpStatus) { res.statusCode = ch.opts.httpStatus; res.end('service unavailable'); return; }
+      let body;
+      try { body = JSON.parse(raw); } catch { res.statusCode = 400; res.end('{}'); return; }
+      const one = (m) => {
+        ch.calls.push({ method: m.method, params: m.params ?? [] });
+        try { return { jsonrpc: '2.0', id: m.id, result: rpcAnswer(ch, m.method, m.params ?? []) }; } catch (e) {
+          if (e instanceof RpcError) return { jsonrpc: '2.0', id: m.id, error: { code: e.code, message: e.message, ...(e.data !== undefined ? { data: e.data } : {}) } };
+          return { jsonrpc: '2.0', id: m.id, error: { code: -32603, message: `fixture fault: ${e.message}` } };
+        }
+      };
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify(Array.isArray(body) ? body.map(one) : one(body)));
+    });
+  });
+  return new Promise((ok) => server.listen(0, '127.0.0.1', () => ok({ server, url: `http://127.0.0.1:${server.address().port}/v2/${SECRET}` })));
+}
+
+async function startChains(world) {
+  const out = {};
+  for (const id of [SEP, ARB]) { world.chains[id].calls = []; out[id] = await serve(world.chains[id]); }
+  return {
+    urls: { [SEP]: out[SEP].url, [ARB]: out[ARB].url },
+    close: () => Promise.all([SEP, ARB].map((id) => new Promise((ok) => { out[id].server.closeAllConnections?.(); out[id].server.close(() => ok()); }))),
+  };
+}
+
+// ── the world: both generations, built so that the new one is the exact image of the old under M ─────────────────
+function emit(world, id, addr, kind, name, values, block) {
+  const ch = world.chains[id];
+  const { data, topics } = IFACE[kind].encodeEventLog(IFACE[kind].getEvent(name), values);
+  const logIndex = ch.events.filter((e) => e.block === block).length;
+  ch.events.push({ address: lc(addr), name, args: values, block, logIndex, data: lc(data), topics: topics.map(lc) });
+}
+function dropEvents(world, id, addr, name, pred = () => true) {
+  const ch = world.chains[id];
+  ch.events = ch.events.filter((e) => !(e.address === lc(addr) && e.name === name && pred(e)));
+}
+const st = (world, id, addr) => world.chains[id].contracts.get(lc(addr)).s;
+
+// The ten replaced contracts: chain, name in the pin file, key in OLD and NEW.
+const REPLACED = [
+  [SEP, 'WRAP_SRC', 'W_S'], [SEP, 'SRC_ADAPTER_FX', 'A_S'], [SEP, 'RETURN_RECEIVER', 'RR'],
+  [SEP, 'BENEFICIARY_GATE', 'G'], [SEP, 'VLEI_POLICY_SRC', 'VS'],
+  [ARB, 'WRAP_EUR', 'W_R'], [ARB, 'WRAP_SGD', 'W_SGD'], [ARB, 'RECV_ADAPTER_EUR', 'A_D'],
+  [ARB, 'COMPOSER_ARBITRUM_FX', 'C'], [ARB, 'VLEI_POLICY_DST', 'VD'],
+];
+
+function makeWorld(stage = 'final') {
+  const world = { stage, chains: {}, successors: {} };
+  for (const id of [SEP, ARB]) world.chains[id] = { id, head: HEAD[id], contracts: new Map(), events: [], opts: {}, calls: [] };
+  const put = (id, addr, kind, created, s = {}) => { world.chains[id].contracts.set(lc(addr), { kind, created, s }); return s; };
+  const side = (id) => (id === SEP ? 'S' : 'D');
+  const other = (id) => (id === SEP ? ARB : SEP);
+
+  // infrastructure: endpoint and message libraries; tokens; reused registries
+  for (const id of [SEP, ARB]) {
+    const w = WIRE[id];
+    put(id, R.EP, 'endpoint', 1_000_000, { eid: EID[id], remoteEid: EID[other(id)], delegates: {}, send: {}, recv: {}, defaultSend: lc(w.send), defaultRecv: lc(w.recv) });
+    put(id, w.send, 'sendlib', 1_000_000, { raw: {}, eff: {}, exec: {}, defEff: effUln(id), defExec: [10000, lc(w.executor)] });
+    put(id, w.recv, 'recvlib', 1_000_000, { raw: {}, eff: {}, defEff: effUln(id) });
+  }
+  const base = { [SEP]: 11_900_000, [ARB]: 320_000_000 };
+  put(SEP, R.EURX_S, 'token', base[SEP], { name: 'EURX', symbol: 'EURX', decimals: 18, totalSupply: 10n ** 24n });
+  put(ARB, R.EURX_D, 'token', base[ARB], { name: 'EURX', symbol: 'EURX', decimals: 18, totalSupply: 10n ** 24n });
+  put(ARB, R.SGDX, 'token', base[ARB], { name: 'SGDX', symbol: 'SGDX', decimals: 18, totalSupply: 10n ** 24n });
+  put(ARB, R.USDX, 'token', base[ARB], { name: 'USDX', symbol: 'USDX', decimals: 18, totalSupply: 10n ** 24n });
+  for (const a of [R.SEAL_S, R.IDS_S, R.CREDS_S, R.EXT_S, R.ROOTS_S, R.SANV_S]) put(SEP, a, 'generic', base[SEP], { owner: S });
+  for (const a of [R.SEAL_D, R.IDS_D, R.CREDS_D, R.EXT_D, R.ROOTS_D, R.SANV_D, R.ROUTER]) put(ARB, a, 'generic', base[ARB], { owner: S });
+  for (const id of [SEP, ARB]) {
+    const x = side(id);
+    put(id, R[`MGR_${x}`], 'manager', base[id], { owner: S, lists: {}, params: {}, attached: {}, extractor: lc(R[`EXT_${x}`]) });
+    put(id, R[`RC_${x}`], 'rc', base[id], { owner: S, engine: lc(R[`MGR_${x}`]), codes: {} });
+    put(id, R[`EB_${x}`], 'eb', base[id], { owner: S, engine: lc(R[`MGR_${x}`]), cfg: {}, range: {} });
+    put(id, R[`TV_${x}`], 'tv', base[id], { owner: S, manager: lc(R[`MGR_${x}`]), seal: lc(R[`SEAL_${x}`]) });
+    put(id, R[`SAN_${x}`], 'san', base[id], { owner: S, manager: lc(R[`MGR_${x}`]), verifier: lc(R[`SANV_${x}`]), cfg: {}, lists: {}, conduits: {} });
+  }
+
+  // helpers that lay one contract of either generation
+  const wrapper = (id, addr, created, { underlying, name, symbol, supply }) =>
+    put(id, addr, 'wrapper', created, { name, symbol, decimals: 18, totalSupply: supply, owner: S, manager: lc(R[`MGR_${side(id)}`]), paused: false, underlying: lc(underlying) });
+  const gateWrapper = (id, wrap, roles, range) => {
+    const x = side(id);
+    const addrOf = { rc: R[`RC_${x}`], eb: R[`EB_${x}`], tv: R[`TV_${x}`], san: R[`SAN_${x}`] };
+    const mgr = st(world, id, R[`MGR_${x}`]);
+    mgr.attached[lc(wrap)] = true;
+    mgr.lists[lc(wrap)] = {};
+    mgr.params[lc(wrap)] = {};
+    for (const sel of [T, TF]) {
+      mgr.lists[lc(wrap)][sel] = roles.map(([role, a]) => lc(a ?? addrOf[role]));
+      mgr.params[lc(wrap)][sel] = Object.fromEntries(roles.map(([role, a]) => [lc(a ?? addrOf[role]), [...PARAMS[role]]]));
+    }
+    st(world, id, R[`RC_${x}`]).codes[lc(wrap)] = [...CODES];
+    st(world, id, R[`EB_${x}`]).cfg[lc(wrap)] = [true, 3600, 300, true];
+    st(world, id, R[`EB_${x}`]).range[lc(wrap)] = range;
+  };
+  const sanctions = (id, subject, range, conduits) => {
+    const x = side(id);
+    const san = st(world, id, R[`SAN_${x}`]);
+    san.cfg[lc(subject)] = [true, range];
+    san.lists[lc(subject)] = [[lc(R[`ROOTS_${x}`]), LIST_ID, 604800, 'SAN01']];
+    san.conduits[lc(subject)] = new Set(conduits.map(lc));
+  };
+  const vlei = (id, addr, created, subject, sideOf, mask, root, conduits) =>
+    put(id, addr, 'vlei', created, { owner: S, manager: lc(R[`MGR_${side(id)}`]),
+      cfg: { [lc(subject)]: [true, sideOf, 3600, mask, root, TERMS, 1, DISPUTE] }, conduits: { [lc(subject)]: new Set(conduits.map(lc)) } });
+  const adapter = (id, addr, created, { wrap, underlying, gate, peer }) => {
+    const remote = EID[other(id)];
+    put(id, addr, 'adapter', created, { owner: lc(R.SAFE), endpoint: lc(R.EP), wrapper: lc(wrap), underlying: lc(underlying), gate: lc(gate),
+      peers: { [remote]: lc(peer) }, options: { [remote]: { ...WIRE[id].options } } });
+    const ep = st(world, id, R.EP);
+    ep.delegates[lc(addr)] = lc(R.SAFE);
+    ep.send[lc(addr)] = { lib: lc(WIRE[id].send), isDefault: false };
+    ep.recv[lc(addr)] = { lib: lc(WIRE[id].recv), isDefault: false };
+    const sl = st(world, id, WIRE[id].send);
+    sl.raw[lc(addr)] = rawUln(id); sl.eff[lc(addr)] = effUln(id); sl.exec[lc(addr)] = [10000, lc(WIRE[id].executor)];
+    const rl = st(world, id, WIRE[id].recv);
+    rl.raw[lc(addr)] = rawUln(id); rl.eff[lc(addr)] = effUln(id);
+  };
+  const receiver = (addr, created, { adapterAddr, wrap, trusted, lastFailure }) =>
+    put(SEP, addr, 'rr', created, { endpoint: lc(R.EP), adapter: lc(adapterAddr), wrapper: lc(wrap), owner: S, trustedComposer: lc(trusted), lastFailure });
+  const composer = (addr, created, { adapterAddr, wEur, wSgd, rr, lastRefusal }) =>
+    put(ARB, addr, 'composer', created, {
+      endpoint: lc(R.EP), adapter: lc(adapterAddr), wrapperEur: lc(wEur), wrapperSgd: lc(wSgd), eurToken: lc(R.EURX_D), sgdToken: lc(R.SGDX),
+      router: lc(R.ROUTER), poolFee: 100, usdToken: lc(R.USDX), feeEurUsd: 100, feeUsdSgd: 100, quoteSigner: QUOTE_SIGNER,
+      maxDeviationBps: 50, complianceAdmin: S, rescueDelay: 86400, minReturnReceiveGas: 200000, minReturnComposeGas: 300000,
+      returnReceiver: lc(rr), operator: S, surplusSink: SINK, lastRefusal, rescueCount: 0n,
+    });
+  const mirrorGate = (addr, created, arrivalWrapper) =>
+    put(SEP, addr, 'gate', created, { relayer: S, foreignChainId: 421614n, arrivalSeal: lc(R.SEAL_D), arrivalWrapper: lc(arrivalWrapper),
+      ttl: 3600, skew: 300, transitMargin: 300, quoteLen: 0, codes: [...CODES] });
+
+  // the old generation (in service since 2026-10-18 and 2026-10-23)
+  wrapper(SEP, OLD.W_S, 11_935_000, { underlying: R.EURX_S, name: 'Policy-wrapped EURX', symbol: 'wEURX', supply: 3000n * 10n ** 18n });
+  wrapper(ARB, OLD.W_R, 320_119_700, { underlying: R.EURX_D, name: 'Policy-wrapped EURX (reception)', symbol: 'wEURX', supply: 2000n * 10n ** 18n });
+  wrapper(ARB, OLD.W_SGD, 320_119_710, { underlying: R.SGDX, name: 'Policy-wrapped SGDX', symbol: 'wSGDX', supply: 1n * 10n ** 18n });
+  gateWrapper(SEP, OLD.W_S, [['rc'], ['eb'], ['tv'], ['san'], ['vlei', OLD.VS]], false);
+  gateWrapper(ARB, OLD.W_R, [['rc'], ['eb'], ['tv']], false);
+  gateWrapper(ARB, OLD.W_SGD, [['rc'], ['eb'], ['tv'], ['san'], ['vlei', OLD.VD]], true);
+  sanctions(SEP, OLD.W_S, false, [OLD.A_S, OLD.RR]);
+  sanctions(ARB, OLD.W_SGD, true, [OLD.C]);
+  vlei(SEP, OLD.VS, 11_975_961, OLD.W_S, 0, 10, OLD_ROOT, [OLD.RR, RR_V3, RR_GEN1]);
+  vlei(ARB, OLD.VD, 322_017_949, OLD.W_SGD, 1, 6, OLD_ROOT, []);
+  adapter(SEP, OLD.A_S, COMPOSERS_FROM[SEP], { wrap: OLD.W_S, underlying: R.EURX_S, gate: OLD.G, peer: OLD.A_D });
+  adapter(ARB, OLD.A_D, COMPOSERS_FROM[ARB], { wrap: OLD.W_R, underlying: R.EURX_D, gate: ZeroAddress, peer: OLD.A_S });
+  receiver(OLD.RR, 11_935_070, { adapterAddr: OLD.A_S, wrap: OLD.W_S, trusted: OLD.C, lastFailure: '0xdeadbeef' });
+  composer(OLD.C, 320_119_850, { adapterAddr: OLD.A_D, wEur: OLD.W_R, wSgd: OLD.W_SGD, rr: OLD.RR, lastRefusal: '0x08c379a0cafe' });
+  mirrorGate(OLD.G, 11_936_000, OLD.W_SGD);
+  emit(world, SEP, OLD.A_S, 'adapter', 'ComposerSet', [RETIRED_S, true], 11_935_080);
+  emit(world, SEP, OLD.A_S, 'adapter', 'ComposerSet', [lc(OLD.RR), true], 11_935_090);
+  emit(world, SEP, OLD.A_S, 'adapter', 'ComposerSet', [RETIRED_S, false], 11_940_000);
+  emit(world, ARB, OLD.A_D, 'adapter', 'ComposerSet', [RETIRED_D, true], 320_119_800);
+  emit(world, ARB, OLD.A_D, 'adapter', 'ComposerSet', [lc(OLD.C), true], 320_119_900);
+  emit(world, ARB, OLD.A_D, 'adapter', 'ComposerSet', [RETIRED_D, false], 320_120_000);
+  emit(world, SEP, OLD.G, 'gate', 'KeyMirrored', [O1, K1, true], 11_936_010);
+  emit(world, SEP, OLD.G, 'gate', 'KeyMirrored', [O1, K3, true], 11_936_020);
+  emit(world, SEP, OLD.G, 'gate', 'KeyMirrored', [O2, K2, true], 11_936_030);
+  emit(world, SEP, OLD.G, 'gate', 'ThresholdMirrored', [O1, 2n], 11_936_040);
+  emit(world, SEP, OLD.G, 'gate', 'ThresholdMirrored', [O2, 4n], 11_936_050);
+  emit(world, SEP, OLD.G, 'gate', 'KeyMirrored', [O2, K1, true], 11_950_000);
+  // late events, more than a hundred thousand blocks after the first ones: a capped log query must page to see them
+  emit(world, SEP, OLD.G, 'gate', 'KeyMirrored', [O1, K3, false], 12_150_000);
+  emit(world, SEP, OLD.G, 'gate', 'KeyMirrored', [O2, K1, false], 12_150_001);
+  emit(world, SEP, OLD.G, 'gate', 'ThresholdMirrored', [O1, 3n], 12_150_002);
+  emit(world, SEP, OLD.VS, 'vlei', 'VerifierSet', [lc(R.V1), true], 11_975_962);
+  emit(world, SEP, OLD.VS, 'vlei', 'VerifierSet', [V_OLD, true], 11_975_963);
+  emit(world, SEP, OLD.VS, 'vlei', 'VerifierSet', [V_OLD, false], 12_150_010);
+  emit(world, ARB, OLD.VD, 'vlei', 'VerifierSet', [lc(R.V1), true], 322_017_959);
+
+  // the new generation
+  const nb = { [SEP]: 12_100_000, [ARB]: 330_000_000 };
+  const succeed = (key) => { world.successors[key] = NEW[key]; };
+  if (stage === 'final') {
+    for (const [, , key] of REPLACED) succeed(key);
+    wrapper(SEP, NEW.W_S, nb[SEP] + 10, { underlying: R.EURX_S, name: 'Policy-wrapped EURX', symbol: 'wEURX', supply: 0n });
+    wrapper(ARB, NEW.W_R, nb[ARB] + 10, { underlying: R.EURX_D, name: 'Policy-wrapped EURX (reception)', symbol: 'wEURX', supply: 0n });
+    wrapper(ARB, NEW.W_SGD, nb[ARB] + 20, { underlying: R.SGDX, name: 'Policy-wrapped SGDX', symbol: 'wSGDX', supply: 0n });
+    gateWrapper(SEP, NEW.W_S, [['rc'], ['eb'], ['tv'], ['san'], ['vlei', NEW.VS]], false);
+    gateWrapper(ARB, NEW.W_R, [['rc'], ['eb'], ['tv']], false);
+    gateWrapper(ARB, NEW.W_SGD, [['rc'], ['eb'], ['tv'], ['san'], ['vlei', NEW.VD]], true);
+    sanctions(SEP, NEW.W_S, false, [NEW.A_S, NEW.RR]);
+    sanctions(ARB, NEW.W_SGD, true, [NEW.C]);
+    vlei(SEP, NEW.VS, nb[SEP] + 50, NEW.W_S, 0, 10, NEW_ROOT, [NEW.RR, RR_V3, RR_GEN1]);
+    vlei(ARB, NEW.VD, nb[ARB] + 50, NEW.W_SGD, 1, 6, NEW_ROOT, []);
+    adapter(SEP, NEW.A_S, nb[SEP] + 20, { wrap: NEW.W_S, underlying: R.EURX_S, gate: NEW.G, peer: NEW.A_D });
+    adapter(ARB, NEW.A_D, nb[ARB] + 30, { wrap: NEW.W_R, underlying: R.EURX_D, gate: ZeroAddress, peer: NEW.A_S });
+    receiver(NEW.RR, nb[SEP] + 30, { adapterAddr: NEW.A_S, wrap: NEW.W_S, trusted: NEW.C, lastFailure: '0x' });
+    composer(NEW.C, nb[ARB] + 40, { adapterAddr: NEW.A_D, wEur: NEW.W_R, wSgd: NEW.W_SGD, rr: NEW.RR, lastRefusal: '0x' });
+    mirrorGate(NEW.G, nb[SEP] + 40, NEW.W_SGD);
+    emit(world, SEP, NEW.A_S, 'adapter', 'ComposerSet', [NEW.RR, true], nb[SEP] + 500);
+    emit(world, ARB, NEW.A_D, 'adapter', 'ComposerSet', [NEW.C, true], nb[ARB] + 500);
+    emit(world, SEP, NEW.G, 'gate', 'KeyMirrored', [O1, K1, true], nb[SEP] + 600);
+    emit(world, SEP, NEW.G, 'gate', 'KeyMirrored', [O2, K2, true], nb[SEP] + 601);
+    emit(world, SEP, NEW.G, 'gate', 'ThresholdMirrored', [O1, 3n], nb[SEP] + 602);
+    emit(world, SEP, NEW.G, 'gate', 'ThresholdMirrored', [O2, 4n], nb[SEP] + 603);
+    emit(world, SEP, NEW.VS, 'vlei', 'VerifierSet', [lc(R.V1), true], nb[SEP] + 700);
+    emit(world, ARB, NEW.VD, 'vlei', 'VerifierSet', [lc(R.V1), true], nb[ARB] + 700);
+  } else if (stage === 'destGated') {
+    // runbook steps 3 to 6 done: both destination wrappers deployed and gated with the model's first three policies
+    succeed('W_R');
+    succeed('W_SGD');
+    wrapper(ARB, NEW.W_R, nb[ARB] + 10, { underlying: R.EURX_D, name: 'Policy-wrapped EURX (reception)', symbol: 'wEURX', supply: 0n });
+    wrapper(ARB, NEW.W_SGD, nb[ARB] + 20, { underlying: R.SGDX, name: 'Policy-wrapped SGDX', symbol: 'wSGDX', supply: 0n });
+    gateWrapper(ARB, NEW.W_R, [['rc'], ['eb'], ['tv']], false);
+    gateWrapper(ARB, NEW.W_SGD, [['rc'], ['eb'], ['tv']], true);
+  } else if (stage !== 'none') throw new Error(`fixture: unknown stage ${stage}`);
+
+  world.pin = pinFile(world.successors);
+  world.privateTracker = privateTracker();
+  world.publicTracker = publicTracker();
+  world.vleiConfig = { _note: 'fixture', rootAid: NEW_AID, allowedSchemas: [], witnesses: [] };
+  return world;
+}
+
+// The pin file in the shape R2b-1 writes (lead's note of 2026-12-11): chain ids as keys, successor keys exactly the ten
+// replaced contracts, reused contracts under predecessor only (an extra reused name, USDX, is allowed).
+function pinFile(successors) {
+  const succ = (id) => Object.fromEntries(REPLACED.filter(([c]) => c === id).map(([, name, key]) => [name, successors[key] ?? null]));
+  return {
+    generation: 'neutral-tag',
+    pinned_at: '2026-12-11T17:30:00.000Z',
+    source_commit: null,
+    predecessor: {
+      [SEP]: {
+        WRAP_SRC: OLD.W_S, SRC_ADAPTER_FX: OLD.A_S, RETURN_RECEIVER: OLD.RR, BENEFICIARY_GATE: OLD.G, VLEI_POLICY_SRC: OLD.VS,
+        MANAGER_SRC: R.MGR_S, ZK_POLICY_SRC: R.SAN_S, EURX_SEPOLIA: R.EURX_S, SEAL_SRC: R.SEAL_S, IDS_SRC: R.IDS_S, CREDS_SRC: R.CREDS_S,
+      },
+      [ARB]: {
+        WRAP_SGD: OLD.W_SGD, WRAP_EUR: OLD.W_R, RECV_ADAPTER_EUR: OLD.A_D, COMPOSER_ARBITRUM_FX: OLD.C, VLEI_POLICY_DST: OLD.VD,
+        MANAGER_DST: R.MGR_D, ZK_POLICY_DST: R.SAN_D, EURX_ARBITRUM: R.EURX_D, SGDX_ARBITRUM: R.SGDX, USDX_ARBITRUM: R.USDX,
+        SEAL_DST: R.SEAL_D, IDS_DST: R.IDS_D, CREDS_DST: R.CREDS_D,
+      },
+    },
+    successor: { [SEP]: succ(SEP), [ARB]: succ(ARB) },
+  };
+}
+
+// Shaped like test-layerzero/deployments-leg/fx-corridor.json: mixed case, an address inside a sentence, nested arrays.
+function privateTracker() {
+  return {
+    corridor: 'FX cross-chain EURX -> SGDX (test fixture)',
+    source: {
+      chainId: SEP, eid: EID[SEP],
+      contracts: {
+        EURX_TokenRep: R.EURX_S, wEURX_PolicyWrapper: OLD.W_S, SRC_ADAPTER_FX: OLD.A_S, RETURN_RECEIVER: OLD.RR, TestSeal: R.SEAL_S,
+        RETURN_RECEIVER_v3_superseded: `${RR_V3} (bound to the v3 composer; unregistered from the source adapter on 2026-10-17)`,
+        AtelierIds: R.IDS_S, AtelierCreds: R.CREDS_S, ERC20TransferExtractor: R.EXT_S, AtelierPolicyManager: R.MGR_S,
+        AtelierRequiredChecksPolicy: R.RC_S, AtelierEnvelopeBindingPolicy: R.EB_S, TestAttestationValidatorPolicy: R.TV_S,
+        BeneficiaryMirrorGate: OLD.G, AtelierZkSanctionsWrapperPolicy: R.SAN_S, VleiAttestationPolicy: OLD.VS,
+      },
+    },
+    destination: {
+      chainId: ARB, eid: EID[ARB],
+      contracts: {
+        EURX_reception_TokenRep: R.EURX_D, wEURX_reception_PolicyWrapper: OLD.W_R, RECV_ADAPTER_EUR: OLD.A_D, SGDX_delivery_TokenRep: R.SGDX,
+        wSGDX_delivery_PolicyWrapper: OLD.W_SGD, COMPOSER_ARBITRUM_FX: OLD.C, TestSeal: R.SEAL_D, USDX_pivot_TokenRep: R.USDX,
+        USDX_pivot_deploy_tx: '0x6f98d85bb5cb84fb7e0eb738903d7e28283a2ce5a7639322b50dec4b592055bc',
+        AtelierIds: R.IDS_D, AtelierCreds: R.CREDS_D, ERC20TransferExtractor: R.EXT_D, AtelierPolicyManager: R.MGR_D,
+        AtelierRequiredChecksPolicy: R.RC_D, AtelierEnvelopeBindingPolicy: R.EB_D, TestAttestationValidatorPolicy: R.TV_D,
+        AtelierZkSanctionsWrapperPolicy: R.SAN_D, VleiAttestationPolicy: OLD.VD,
+      },
+    },
+    lzEndpointV2: lc(R.EP),
+    composersRetired: {
+      destination_RECV_ADAPTER_EUR: ['0xB017626c462D8e81e6512Ead7F2b30C3A1A2Fb92', '0x0d3857608634A15a6c92b4947A9BE6e3e858fe9E'],
+      date: '2026-10-17',
+    },
+    generations: [
+      { date: '2026-10-18T02:14:48.313Z', etape: 'dest', remplace: { wSGDX_delivery_PolicyWrapper: '0x50ac4aa1a067dfb22f56f61e04ac048d6ea1f2de' } },
+      { nom: 'vlei-v2', date: '2026-10-23', sepolia: [{ quoi: 'creation VleiAttestationPolicy v2', tx: '0xde40872fe207b617ec83e118db102e9dfa73c72dcad57af5197a6412fd47897c', nonce: 297, bloc: 11975961, statut: 1 }] },
+    ],
+    zk_sanctions: {
+      source: { chainId: SEP, SanctionsRootRegistry: R.ROOTS_S, GnarkSanctionsAdapter: R.SANV_S },
+      destination: { chainId: ARB, SanctionsRootRegistry: R.ROOTS_D, GnarkSanctionsAdapter: R.SANV_D },
+      politique_wrapper: { source: R.SAN_S, destination: R.SAN_D },
+    },
+  };
+}
+
+// Shaped like deployments/fx-corridor.json: the wiring block, a history block, checksummed addresses.
+function publicTracker() {
+  const wire = (id, adapterAddr, remoteAdapter, composers) => ({
+    chainId: id, eid: EID[id], adapter: adapterAddr, remoteEid: EID[id === SEP ? ARB : SEP], remoteAdapter,
+    sendLibrary: WIRE[id].send, receiveLibrary: WIRE[id].recv, executor: WIRE[id].executor, maxMessageSize: 10000, confirmations: 2,
+    requiredDVNs: WIRE[id].dvns, optionalDVNs: [], enforcedOptions: { SEND: WIRE[id].options[1], SEND_AND_CALL: WIRE[id].options[2] },
+    composers, composersFromBlock: COMPOSERS_FROM[id],
+  });
+  return {
+    corridor: 'FX cross-chain EURX -> SGDX (test fixture)',
+    generation: { date: '2026-10-18', vlei: { verifier: R.V1, pinned_root_keccak256: OLD_ROOT, max_age_seconds: 3600, source: { block: 11975961 }, destination: { block: 322017949 } } },
+    source: {
+      chainId: SEP, eid: EID[SEP],
+      contracts: {
+        EURX_TokenRep: R.EURX_S_PUBLIC, wEURX_PolicyWrapper: OLD.W_S, SRC_ADAPTER_FX: OLD.A_S, RETURN_RECEIVER: OLD.RR, TestSeal: R.SEAL_S,
+        ERC20TransferExtractor: R.EXT_S, AtelierPolicyManager: R.MGR_S, AtelierRequiredChecksPolicy: R.RC_S, AtelierEnvelopeBindingPolicy: R.EB_S,
+        TestAttestationValidatorPolicy: R.TV_S, BeneficiaryGate: OLD.G, AtelierZkSanctionsWrapperPolicy: R.SAN_S, VleiAttestationPolicy: OLD.VS,
+      },
+    },
+    destination: {
+      chainId: ARB, eid: EID[ARB],
+      contracts: {
+        EURX_reception_TokenRep: R.EURX_D, wEURX_reception_PolicyWrapper: OLD.W_R, RECV_ADAPTER_EUR: OLD.A_D, SGDX_delivery_TokenRep: R.SGDX,
+        wSGDX_delivery_PolicyWrapper: OLD.W_SGD, COMPOSER_ARBITRUM_FX: OLD.C, TestSeal: R.SEAL_D, USDX_pivot_TokenRep: R.USDX,
+        ERC20TransferExtractor: R.EXT_D, AtelierPolicyManager: R.MGR_D, AtelierRequiredChecksPolicy: R.RC_D, AtelierEnvelopeBindingPolicy: R.EB_D,
+        TestAttestationValidatorPolicy: R.TV_D, AtelierZkSanctionsWrapperPolicy: R.SAN_D, VleiAttestationPolicy: OLD.VD,
+      },
+    },
+    lzEndpointV2: R.EP,
+    wiring: { read_on: '2026-10-20', source: wire(SEP, OLD.A_S, OLD.A_D, [OLD.RR]), destination: wire(ARB, OLD.A_D, OLD.A_S, [OLD.C]) },
+    history: { note: 'previous generation, kept as history', source_contracts: { RETURN_RECEIVER: RR_GEN1 } },
+  };
+}
+
+function writeTree(world) {
+  const root = mkdtempSync(join(tmpdir(), 'resume-parity-root-'));
+  const leg = join(root, 'test-layerzero', 'deployments-leg');
+  mkdirSync(leg, { recursive: true });
+  mkdirSync(join(root, 'deployments'), { recursive: true });
+  mkdirSync(join(root, 'vlei', 'sorties'), { recursive: true });
+  if (world.pin) writeFileSync(join(leg, 'reprise-neutral-tag.json'), JSON.stringify(world.pin, null, 2) + '\n');
+  writeFileSync(join(leg, 'fx-corridor.json'), JSON.stringify(world.privateTracker, null, 2) + '\n');
+  writeFileSync(join(root, 'deployments', 'fx-corridor.json'), JSON.stringify(world.publicTracker, null, 2) + '\n');
+  if (world.vleiConfig) writeFileSync(join(root, 'vlei', 'sorties', 'config-verificateur.json'), JSON.stringify(world.vleiConfig, null, 2) + '\n');
+  return root;
+}
+
+// ── running the script ───────────────────────────────────────────────────────────────────────────────────────────
+// A run against the stubs takes seconds; a script that hangs on a silent RPC is killed and fails its test.
+function run(args, env, timeoutMs = 60_000) {
+  return new Promise((ok) => {
+    const p = spawn(process.execPath, [SCRIPT, ...args], { cwd: RACINE, env: { ...process.env, ...env } });
+    let out = '';
+    let err = '';
+    const timer = setTimeout(() => p.kill('SIGKILL'), timeoutMs);
+    p.stdout.on('data', (c) => { out += c; });
+    p.stderr.on('data', (c) => { err += c; });
+    p.on('close', (status, signal) => { clearTimeout(timer); ok({ status, signal, out, err }); });
+  });
+}
+
+const readDir = (d) => Object.fromEntries(existsSync(d) ? readdirSync(d).map((n) => [n, readFileSync(join(d, n), 'utf8')]) : []);
+
+/** Runs the script against the world. `{out}` in an argument is the output folder; `outDir` keeps one across runs. */
+async function play(world, args, { env = {}, outDir } = {}) {
+  const root = writeTree(world);
+  const out = outDir ?? mkdtempSync(join(tmpdir(), 'resume-parity-out-'));
+  const chains = await startChains(world);
+  try {
+    const r = await run(args.map((a) => a.replaceAll('{out}', out)), {
+      PC_ROOT: root, PC_RPC_11155111: chains.urls[SEP], PC_RPC_421614: chains.urls[ARB], ...env,
+    });
+    r.files = readDir(out);
+    r.calls = { [SEP]: world.chains[SEP].calls, [ARB]: world.chains[ARB].calls };
+    return r;
+  } finally {
+    await chains.close();
+    rmSync(root, { recursive: true, force: true });
+    if (!outDir) rmSync(out, { recursive: true, force: true });
+  }
+}
+
+const ZERO_LINE = `${NAME}: 0 difference`;
+const DIFF_LINE = new RegExp(`^${NAME}: ([1-9]\\d*) difference\\(s\\)$`);
+const ZERO_PARTIAL = new RegExp(`^${NAME}: 0 difference(?!\\(s\\))`);
+const lastLine = (r) => r.out.trimEnd().split('\n').pop().trim();
+const tail = (s) => s.trimEnd().split('\n').slice(-25).join('\n');
+const show = (r) => `exit ${r.status}${r.signal ? ` (killed: ${r.signal})` : ''}\n--- stdout\n${tail(r.out)}\n--- stderr\n${tail(r.err)}`;
+const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** A regex that matches any of the given names or addresses, case-insensitive. */
+const anyOf = (...xs) => new RegExp(xs.map((x) => escape(lc(x))).join('|'), 'i');
+const linesOf = (r) => (r.out + '\n' + r.err).split('\n').filter((l) => l.trim() && l.trim() !== lastLine(r));
+const named = (r, needles) => linesOf(r).some((l) => needles.every((n) => (n instanceof RegExp ? n.test(l) : lc(l).includes(lc(n)))));
+
+function assertZero(r) {
+  assert.equal(r.status, 0, show(r));
+  assert.equal(lastLine(r), ZERO_LINE, show(r));
+}
+function assertDifference(r, needles) {
+  assert.equal(r.status, 1, show(r));
+  assert.match(lastLine(r), DIFF_LINE, show(r));
+  assert.ok(named(r, needles), `no output line names the difference (${needles.map(String).join(' and ')})\n${show(r)}`);
+}
+function assertNoSecret(r) {
+  const all = r.out + r.err + Object.values(r.files ?? {}).join('\n');
+  assert.ok(!all.includes(SECRET), 'an RPC URL (its keyed path) was printed or written: hosts are named, never URLs');
+}
+function assertRefused(r, needles = []) {
+  assert.equal(r.status, 2, show(r));
+  assert.ok(!lastLine(r).startsWith(`${NAME}: 0`), `a refusal must not read as a pass\n${show(r)}`);
+  for (const n of needles) assert.match(r.err, n, show(r));
+  assertNoSecret(r);
+}
+
+// ── the script's own file ────────────────────────────────────────────────────────────────────────────────────────
+test('the script exists, carries the AGPL header, and names no local chain', () => {
+  assert.ok(existsSync(SCRIPT), 'scripts/demo/resume-parity.mjs is absent');
+  const src = readFileSync(SCRIPT, 'utf8');
+  assert.match(src.split('\n').slice(0, 3).join('\n'), /SPDX-License-Identifier: AGPL-3\.0/);
+  assert.ok(!/\b31337\b|\banvil\b/i.test(src), 'a local chain is named outside a test file');
+  assert.ok(!src.includes(String.fromCharCode(0x2014)), 'an em dash is in the script');
+});
+
+// ── final mode: identical state ──────────────────────────────────────────────────────────────────────────────────
+test('identical state gives 0 difference and exit 0; the hosts are named, never the URLs', async () => {
+  // The old composer and receiver carry runtime state (a last refusal, a last failure, a supply): not a difference.
+  const r = await play(makeWorld('final'), []);
+  assertZero(r);
+  assert.match(r.out + r.err, /127\.0\.0\.1/, 'the RPC host is not named');
+  assertNoSecret(r);
+});
+
+test('each chain id is checked first, state is read at one block per chain, and nothing is sent', async () => {
+  const r = await play(makeWorld('final'), []);
+  assertZero(r);
+  for (const id of [SEP, ARB]) {
+    const calls = r.calls[id];
+    const firstChainId = calls.findIndex((c) => c.method === 'eth_chainId');
+    const firstCall = calls.findIndex((c) => c.method === 'eth_call');
+    assert.ok(firstChainId >= 0, `chain ${id}: eth_chainId never asked`);
+    assert.ok(firstCall > firstChainId, `chain ${id}: a state read came before the chain id was checked`);
+    const blocks = new Set(calls.filter((c) => c.method === 'eth_call').map((c) => JSON.stringify(c.params[1] ?? 'latest'))
+      .concat(calls.filter((c) => c.method === 'eth_getStorageAt').map((c) => JSON.stringify(c.params[2] ?? 'latest'))));
+    assert.equal(blocks.size, 1, `chain ${id}: state read at several blocks: ${[...blocks].join(', ')}`);
+    const tag = JSON.parse([...blocks][0]);
+    assert.match(String(tag), /^0x[0-9a-f]+$/i, `chain ${id}: state read at "${tag}", not at a fixed block number`);
+    const block = Number(BigInt(tag));
+    assert.ok(block <= HEAD[id], `chain ${id}: block ${block} beyond the head`);
+    for (const g of calls.filter((c) => c.method === 'eth_getLogs')) {
+      const to = g.params[0]?.toBlock;
+      assert.ok(to !== undefined && /^0x[0-9a-f]+$/i.test(to) && Number(BigInt(to)) <= block,
+        `chain ${id}: a log query reads to ${to}, past the block of the state reads (${block})`);
+    }
+    const writes = calls.filter((c) => /^(eth_send|eth_sign|personal_|eth_accounts)/.test(c.method));
+    assert.deepEqual(writes, [], `chain ${id}: the reader sent or signed`);
+  }
+});
+
+// ── final mode: each difference is named ─────────────────────────────────────────────────────────────────────────
+const WSGDX = [NEW.W_SGD, OLD.W_SGD, 'wSGDX', 'WRAP_SGD'];
+const CASES = [
+  ['two policies swapped in the new wSGDX transferFrom list', (w) => {
+    const l = st(w, ARB, R.MGR_D).lists[lc(NEW.W_SGD)][TF];
+    [l[1], l[2]] = [l[2], l[1]];
+  }, [/transferFrom|0x23b872dd/i, anyOf(...WSGDX)]],
+  ['an unmapped address: the new composer returns to the old return receiver', (w) => {
+    st(w, ARB, NEW.C).returnReceiver = lc(OLD.RR);
+  }, [/returnReceiver/i]],
+  ['an unmapped address: the new wSGDX lists keep the old vLEI policy', (w) => {
+    const m = st(w, ARB, R.MGR_D);
+    for (const sel of [T, TF]) {
+      m.lists[lc(NEW.W_SGD)][sel][4] = lc(OLD.VD);
+      m.params[lc(NEW.W_SGD)][sel][lc(OLD.VD)] = [...LEG];
+    }
+  }, [/polic/i, anyOf(...WSGDX)]],
+  ['an unmapped address: the new source adapter peers the old destination adapter', (w) => {
+    st(w, SEP, NEW.A_S).peers[EID[ARB]] = lc(OLD.A_D);
+  }, [/peer/i]],
+  ['an unmapped address: the new gate guards the old delivery wrapper', (w) => {
+    st(w, SEP, NEW.G).arrivalWrapper = lc(OLD.W_SGD);
+  }, [/arrivalWrapper/i]],
+  ['an unmapped address: the new sanctions conduit is the old source adapter', (w) => {
+    st(w, SEP, R.SAN_S).conduits[lc(NEW.W_S)] = new Set([lc(OLD.A_S), lc(NEW.RR)]);
+  }, [/conduit/i]],
+  ['a quoteSigner of zero', (w) => {
+    st(w, ARB, NEW.C).quoteSigner = ZeroAddress;
+  }, [/quoteSigner/i]],
+  ['the new vLEI policy pinned to the old root (rootAid copied from the model)', (w) => {
+    st(w, ARB, NEW.VD).cfg[lc(NEW.W_SGD)][4] = OLD_ROOT;
+  }, [/root/i]],
+  ['a new vLEI policy without the model verifier', (w) => {
+    dropEvents(w, SEP, NEW.VS, 'VerifierSet');
+  }, [/verifier/i]],
+  ['a mirror key missing on the new gate', (w) => {
+    dropEvents(w, SEP, NEW.G, 'KeyMirrored', (e) => lc(e.args[1]) === lc(K2));
+  }, [/key/i]],
+  ['another threshold on the new gate', (w) => {
+    dropEvents(w, SEP, NEW.G, 'ThresholdMirrored', (e) => lc(e.args[0]) === lc(O1));
+    emit(w, SEP, NEW.G, 'gate', 'ThresholdMirrored', [O1, 2n], 12_100_650);
+  }, [/threshold/i]],
+  ['another code in the new gate storage', (w) => {
+    st(w, SEP, NEW.G).codes[1] = 'sanctions-screening-v2';
+  }, [/code|storage|slot/i]],
+  ['a new adapter on the default send library (the raw setting, not the effective one)', (w) => {
+    st(w, SEP, R.EP).send[lc(NEW.A_S)] = { lib: lc(WIRE[SEP].send), isDefault: true };
+  }, [/send.?lib|default/i]],
+  ['a new adapter whose raw ULN config is unset while the effective one matches', (w) => {
+    st(w, SEP, WIRE[SEP].send).raw[lc(NEW.A_S)] = ZERO_ULN;
+  }, [/uln|dvn|confirmation/i]],
+  ['another executor config on a new adapter', (w) => {
+    st(w, ARB, WIRE[ARB].send).exec[lc(NEW.A_D)] = [20000, lc(WIRE[ARB].executor)];
+  }, [/executor|message/i]],
+  ['other enforced options of one type on a new adapter', (w) => {
+    st(w, ARB, NEW.A_D).options[EID[SEP]][1] = '0x0003010011010000000000000000000000000003d090';
+  }, [/enforced|option/i]],
+  ['a new adapter delegate that is not the model delegate', (w) => {
+    st(w, ARB, R.EP).delegates[lc(NEW.A_D)] = S;
+  }, [/delegate/i]],
+  ['a paused new wrapper', (w) => {
+    st(w, ARB, NEW.W_R).paused = true;
+  }, [/paused/i]],
+  ['the required checks in another order', (w) => {
+    st(w, SEP, R.RC_S).codes[lc(NEW.W_S)] = [...CODES].reverse();
+  }, [/required/i]],
+  ['a delivery binding that is no longer a range', (w) => {
+    st(w, ARB, R.EB_D).range[lc(NEW.W_SGD)] = false;
+  }, [/range|binding/i]],
+  ['a sanctions list with another maximum root age', (w) => {
+    st(w, ARB, R.SAN_D).lists[lc(NEW.W_SGD)][0][2] = 86400;
+  }, [/list|age/i]],
+  ['a composer registered on a new adapter that no old composer maps to', (w) => {
+    emit(w, SEP, NEW.A_S, 'adapter', 'ComposerSet', [syn('beef', 7), true], 12_100_800);
+  }, [/composer/i]],
+  ['the new return receiver not bound to the new composer', (w) => {
+    st(w, SEP, NEW.RR).trustedComposer = ZeroAddress;
+  }, [/trustedComposer/i]],
+  ['another parameter name for one policy', (w) => {
+    st(w, SEP, R.MGR_S).params[lc(NEW.W_S)][T][lc(R.RC_S)] = [hashOf('from')];
+  }, [/param/i]],
+];
+for (const [what, mutate, needles] of CASES) {
+  test(`final mode: ${what} is a named difference (exit 1)`, async () => {
+    const world = makeWorld('final');
+    mutate(world);
+    assertDifference(await play(world, []), needles);
+  });
+}
+
+// ── refusals: exit 2, never a pass ───────────────────────────────────────────────────────────────────────────────
+test('an RPC error exits 2, the endpoint named by its host only', async () => {
+  const world = makeWorld('final');
+  world.chains[ARB].opts.failCallTo = NEW.C;
+  assertRefused(await play(world, []), [/127\.0\.0\.1/]);
+});
+
+test('an RPC that answers HTTP 503 exits 2', async () => {
+  const world = makeWorld('final');
+  world.chains[ARB].opts.httpStatus = 503;
+  assertRefused(await play(world, []), [/127\.0\.0\.1/]);
+});
+
+test('an RPC that cannot be reached exits 2', async () => {
+  const closed = await new Promise((ok) => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  assertRefused(await play(makeWorld('final'), [], { env: { PC_RPC_11155111: `http://127.0.0.1:${closed}/v2/${SECRET}` } }), [/127\.0\.0\.1/]);
+});
+
+test('a wrong chain id exits 2, and that chain is not read', async () => {
+  const world = makeWorld('final');
+  world.chains[ARB].opts.chainId = 1;
+  const r = await play(world, []);
+  assertRefused(r, [/421614/, /127\.0\.0\.1/]);
+  assert.equal(r.calls[ARB].filter((c) => c.method === 'eth_call').length, 0, 'a chain that answered another chain id was read');
+});
+
+test('a missing pin file exits 2', async () => {
+  const world = makeWorld('final');
+  world.pin = null;
+  assertRefused(await play(world, []), [/pin|reprise-neutral-tag/i]);
+});
+
+test('a pin file with a malformed address exits 2', async () => {
+  const world = makeWorld('final');
+  world.pin.predecessor[ARB].COMPOSER_ARBITRUM_FX = '0x3614';
+  assertRefused(await play(world, []));
+});
+
+test('a missing verifier configuration (the new root) exits 2 in final mode', async () => {
+  const world = makeWorld('final');
+  world.vleiConfig = null;
+  assertRefused(await play(world, []), [/config-verificateur|rootAid|root/i]);
+});
+
+test('flags outside the usage exit 2', async () => {
+  for (const args of [['--bogus'], ['--discover'], ['--out', '{out}/d.json'], ['--snapshot', '{out}/a.json', '--against', '{out}/b.json'], ['--against'], ['--snapshot']]) {
+    const r = await play(makeWorld('final'), args);
+    assert.equal(r.status, 2, `${args.join(' ')}\n${show(r)}`);
+  }
+});
+
+// ── partial mode ─────────────────────────────────────────────────────────────────────────────────────────────────
+test('today, every successor null: final exits 1 with each missing successor counted, --partial reports 0 difference', async () => {
+  const world = makeWorld('none');
+  const final = await play(world, []);
+  assert.equal(final.status, 1, show(final));
+  const m = DIFF_LINE.exec(lastLine(final));
+  assert.ok(m, show(final));
+  assert.ok(Number(m[1]) >= 10, `ten successors are missing, ${m[1]} difference(s) reported\n${show(final)}`);
+  const partial = await play(world, ['--partial']);
+  assert.equal(partial.status, 0, show(partial));
+  assert.match(lastLine(partial), ZERO_PARTIAL, show(partial));
+});
+
+test('after the destination wrappers are gated (runbook step 6), --partial accepts the prefix and final refuses it', async () => {
+  const world = makeWorld('destGated');
+  const partial = await play(world, ['--partial']);
+  assert.equal(partial.status, 0, show(partial));
+  assert.match(lastLine(partial), ZERO_PARTIAL, show(partial));
+  assertDifference(await play(world, []), [anyOf(...WSGDX)]);
+});
+
+test('--partial still refuses a list that is not a prefix of the model list', async () => {
+  const world = makeWorld('destGated');
+  const m = st(world, ARB, R.MGR_D);
+  for (const sel of [T, TF]) m.lists[lc(NEW.W_SGD)][sel] = [lc(R.RC_D), lc(R.TV_D), lc(R.EB_D)];
+  assertDifference(await play(world, ['--partial']), [anyOf(...WSGDX)]);
+});
+
+test('--partial still reports a real difference on a successor that exists', async () => {
+  const world = makeWorld('destGated');
+  st(world, ARB, NEW.W_R).symbol = 'wEURX2';
+  assertDifference(await play(world, ['--partial']), [/symbol/i]);
+});
+
+// ── discovery ────────────────────────────────────────────────────────────────────────────────────────────────────
+// Every leaf of the discovery file, with the tokens of its context: the object keys on its path, the primitive values
+// of the objects that hold it, and its own value (hex fragments of a string such as "org:key" count on their own).
+function contexts(json) {
+  const out = [];
+  const tokensOf = (v) => {
+    if (v === null || v === undefined) return [];
+    const s = lc(String(v));
+    return [s, ...(s.match(/0x[0-9a-f]+/g) ?? [])];
+  };
+  const walk = (node, keys, inherited) => {
+    if (node === null || typeof node !== 'object') { out.push({ keys, value: node, tokens: new Set([...inherited, ...tokensOf(node)]) }); return; }
+    const isArr = Array.isArray(node);
+    const own = isArr ? [] : Object.values(node).filter((v) => v === null || typeof v !== 'object').flatMap(tokensOf);
+    for (const [k, v] of Object.entries(node)) walk(v, isArr ? keys : [...keys, lc(k)], [...inherited, ...own, ...(isArr ? [] : tokensOf(k))]);
+  };
+  walk(json, [], []);
+  return out;
+}
+// A term is a value, or a list of alternatives (values or regexes) of which one token must match.
+const hit = (tokens, term) => (Array.isArray(term) ? term : [term]).some((t) => (t instanceof RegExp ? [...tokens].some((x) => t.test(x)) : tokens.has(lc(String(t)))));
+const coOccur = (ctx, terms) => ctx.some((c) => terms.every((t) => hit(c.tokens, t)));
+const countOf = (ctx, terms, n) => ctx.some((c) => c.keys.some((k) => /count/.test(k)) && String(c.value) === String(n) && terms.every((t) => hit(c.tokens, t)));
+
+let discovery;
+/** One discovery run on the world of phase 0 (every successor null), shared by the tests that read its file. */
+function discoverOnce() {
+  discovery ??= play(makeWorld('none'), ['--discover', '--out', '{out}/discovery.json']);
+  return discovery;
+}
+function discoveredFile(r) {
+  assert.equal(r.status, 0, show(r));
+  assert.ok(r.files['discovery.json'], `no discovery file written\n${show(r)}`);
+  return { text: lc(r.files['discovery.json']), ctx: contexts(JSON.parse(r.files['discovery.json'])) };
+}
+
+test('--discover (phase 0, every successor null) writes a JSON file of addresses: no URL, no key', async () => {
+  const r = await discoverOnce();
+  const { text } = discoveredFile(r);
+  assert.ok(!/https?:\/\//.test(text), 'the discovery file carries a URL');
+  assertNoSecret(r);
+});
+
+test('--discover replays the mirror keys and thresholds of the old gate to their final state', async () => {
+  const { text, ctx } = discoveredFile(await discoverOnce());
+  assert.ok(coOccur(ctx, [O1, K1]), 'key K1 of org O1 not discovered');
+  assert.ok(coOccur(ctx, [O2, K2]), 'key K2 of org O2 not discovered');
+  assert.ok(!coOccur(ctx, [O2, K1]), 'key K1 of org O2 was switched off and is listed');
+  assert.ok(!text.includes(lc(K3)), 'key K3 was switched off and is listed');
+  assert.ok(coOccur(ctx, [O1, 3]), 'threshold of O1 is not its last value, 3');
+  assert.ok(coOccur(ctx, [O2, 4]), 'threshold of O2 (4) not discovered');
+});
+
+test('--discover replays the vLEI verifiers and the adapter composers, active only', async () => {
+  const { text, ctx } = discoveredFile(await discoverOnce());
+  assert.ok(coOccur(ctx, [[OLD.VS, String(SEP)], R.V1]), 'the source vLEI verifier is not discovered');
+  assert.ok(coOccur(ctx, [[OLD.VD, String(ARB)], R.V1]), 'the destination vLEI verifier is not discovered');
+  assert.ok(!text.includes(lc(V_OLD)), 'a verifier set then unset is listed');
+  assert.ok(coOccur(ctx, [[OLD.A_S, String(SEP)], OLD.RR]), 'the source adapter composer (the return receiver) is not discovered');
+  assert.ok(coOccur(ctx, [[OLD.A_D, String(ARB)], OLD.C]), 'the destination adapter composer is not discovered');
+  assert.ok(!text.includes(lc(RETIRED_S)) && !text.includes(lc(RETIRED_D)), 'a composer registered then removed is listed');
+});
+
+test('--discover probes every address of both trackers and the pin file for conduits, with their count', async () => {
+  const { ctx } = discoveredFile(await discoverOnce());
+  const san = (x) => [x, /sanction/];
+  const vl = (x) => [x, /vlei/];
+  assert.ok(coOccur(ctx, [san(R.SAN_S), OLD.W_S, OLD.A_S]), 'source sanctions conduit: the adapter');
+  assert.ok(coOccur(ctx, [san(R.SAN_S), OLD.W_S, OLD.RR]), 'source sanctions conduit: the return receiver');
+  assert.ok(coOccur(ctx, [vl(OLD.VS), OLD.W_S, OLD.RR]), 'source vLEI conduit: the return receiver');
+  assert.ok(coOccur(ctx, [vl(OLD.VS), OLD.W_S, RR_V3]), 'a conduit named only inside a sentence of the private tracker is missed');
+  assert.ok(coOccur(ctx, [vl(OLD.VS), OLD.W_S, RR_GEN1]), 'a conduit named only in the public tracker history is missed');
+  assert.ok(coOccur(ctx, [san(R.SAN_D), OLD.W_SGD, OLD.C]), 'destination sanctions conduit: the composer');
+  assert.ok(countOf(ctx, [san(R.SAN_S)], 2), 'the source sanctions policy conduit count (2) is not recorded');
+  assert.ok(countOf(ctx, [vl(OLD.VS)], 3), 'the source vLEI policy conduit count (3) is not recorded');
+  assert.ok(countOf(ctx, [san(R.SAN_D)], 1), 'the destination sanctions policy conduit count (1) is not recorded');
+});
+
+test('--discover pages its log queries when the RPC caps the block range (wiring-check paging)', async () => {
+  const world = makeWorld('none');
+  world.chains[SEP].opts.cap = 100_000;
+  const { text, ctx } = discoveredFile(await play(world, ['--discover', '--out', '{out}/discovery.json']));
+  assert.ok(coOccur(ctx, [O1, K1]) && coOccur(ctx, [O2, K2]), 'keys lost under paging');
+  assert.ok(!text.includes(lc(K3)) && !coOccur(ctx, [O2, K1]), 'a late switch-off was lost under paging');
+  assert.ok(coOccur(ctx, [O1, 3]), 'a late threshold was lost under paging');
+  assert.ok(!text.includes(lc(V_OLD)), 'a late verifier unset was lost under paging');
+});
+
+test('--discover: a log range error that never ends is an error (exit 2), not an empty set', async () => {
+  const world = makeWorld('none');
+  world.chains[SEP].opts.cap = 0;
+  assertRefused(await play(world, ['--discover', '--out', '{out}/discovery.json']));
+});
+
+test('--discover: pruned history is an error (exit 2)', async () => {
+  const world = makeWorld('none');
+  world.chains[ARB].opts.pruned = true;
+  assertRefused(await play(world, ['--discover', '--out', '{out}/discovery.json']), [/histor|prun|archive/i]);
+});
+
+test('--discover stops on a restriction found on an old wrapper (exit 1)', async () => {
+  const world = makeWorld('none');
+  emit(world, SEP, OLD.W_S, 'wrapper', 'AddressRestricted', [PARTY, true, 'fixture restriction'], 11_990_000);
+  const r = await play(world, ['--discover', '--out', '{out}/discovery.json']);
+  assert.equal(r.status, 1, show(r));
+  assert.match(r.out + r.err, /stop: the copy needs the owner/, show(r));
+});
+
+test('--discover stops on a frozen balance found on an old wrapper (exit 1)', async () => {
+  const world = makeWorld('none');
+  emit(world, ARB, OLD.W_SGD, 'wrapper', 'BalanceFrozen', [PARTY, 5n * 10n ** 18n, 'fixture freeze'], 323_000_000);
+  const r = await play(world, ['--discover', '--out', '{out}/discovery.json']);
+  assert.equal(r.status, 1, show(r));
+  assert.match(r.out + r.err, /stop: the copy needs the owner/, show(r));
+});
+
+// ── snapshot of the old generation ───────────────────────────────────────────────────────────────────────────────
+async function snapshotThen(mutate) {
+  const dir = mkdtempSync(join(tmpdir(), 'resume-parity-snap-'));
+  try {
+    const world = makeWorld('none');
+    const snap = await play(world, ['--snapshot', '{out}/old-before.json'], { outDir: dir });
+    assert.equal(snap.status, 0, show(snap));
+    assert.ok(snap.files['old-before.json'], `no snapshot written\n${show(snap)}`);
+    assert.ok(lc(snap.files['old-before.json']).includes(lc(OLD.W_SGD)), 'the snapshot does not name the old wrappers');
+    assertNoSecret(snap);
+    mutate(world);
+    return await play(world, ['--against', '{out}/old-before.json'], { outDir: dir });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+test('--snapshot records the old generation (every successor null) and --against the same state gives 0 difference', async () => {
+  assertZero(await snapshotThen(() => {}));
+});
+
+test('--against: a policy removed from an old wrapper list is a difference', async () => {
+  const r = await snapshotThen((w) => {
+    const m = st(w, ARB, R.MGR_D);
+    m.lists[lc(OLD.W_SGD)][T] = m.lists[lc(OLD.W_SGD)][T].filter((p) => p !== lc(R.SAN_D));
+  });
+  assertDifference(r, [anyOf(...WSGDX)]);
+});
+
+test('--against: a composer registered on an old adapter is a difference', async () => {
+  const r = await snapshotThen((w) => emit(w, SEP, OLD.A_S, 'adapter', 'ComposerSet', [syn('beef', 8), true], 12_150_500));
+  assertDifference(r, [/composer/i]);
+});
+
+test('--against a snapshot that does not exist exits 2', async () => {
+  assertRefused(await play(makeWorld('none'), ['--against', '{out}/missing.json']));
+});
