@@ -20,16 +20,21 @@
 // A variable of the caller's environment named like a key, or whose name holds PRIVATE_KEY or MNEMONIC, is removed.
 // Only the addresses are printed. The temporary folder is removed when the command ends, and a folder left by a helper
 // that died is removed at the next start. Exit: the command's code; 2 on a refusal, before anything runs.
+// ethers, which encrypts the keystores in this process, is loaded only by loadEthers below, once the folder of the
+// ethers package and the folders of its dependencies, and everything inside them, have passed the walk, before any key
+// is read: node_modules/ lies outside git's view. Imported as a module (for cheminSur and fichierSur), this file loads
+// no ethers.
 import { spawn } from 'node:child_process';
-import { lstatSync, mkdtempSync, writeFileSync, rmSync, realpathSync, readdirSync, readlinkSync } from 'node:fs';
+import { lstatSync, statSync, mkdtempSync, writeFileSync, readFileSync, rmSync, realpathSync, readdirSync, readlinkSync } from 'node:fs';
 import { tmpdir, constants } from 'node:os';
 import { join, dirname, basename, sep, isAbsolute } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
-import { Wallet } from 'ethers';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { cleDepuis } from '../examples/corridor-fx/key-file.mjs';
 
 const LIENS_MAX = 8;
+// the variables ws reads at load before it requires its optional modules bufferutil and utf-8-validate
+const WS_OPTIONAL_OFF = ['WS_NO_BUFFER_UTIL', 'WS_NO_UTF_8_VALIDATE'];
 
 function refuse(message) {
   console.error(`with-key: refused: ${message}`);
@@ -92,6 +97,111 @@ export function fichierSur(fichier) {
   return join(cheminSur(dirname(fichier)), nom);
 }
 
+/** The folder of package `name` as node's ESM resolver finds it for a module of the folder `from`: node_modules/<name>
+ *  in `from`, then in each folder above it up to /, the first that is a folder (a link to one counts). Returned as
+ *  found, so that cheminSur walks the links on the way. Throws when no folder holds it. */
+function packageFolder(name, from) {
+  for (let d = from; ; d = dirname(d)) {
+    const p = join(d, 'node_modules', ...name.split('/'));
+    try { if (statSync(p).isDirectory()) return p; } catch { /* not here: the folder above */ }
+    if (dirname(d) === d) throw new Error(`the package ${name} is in no node_modules folder from ${from} up`);
+  }
+}
+
+/** Whether the link `link`, which lies in the physical folder `root` or below it, ends inside `root` when followed as
+ *  the kernel follows it: one component at a time from the link's folder, `..` going back to the physical folder above
+ *  (never above `root`), each link met on the way expanded in turn (an absolute target only when it names `root` or a
+ *  path below it), at most 8 links. A target that is absent, or a file in the middle of a path, does not end inside. Each
+ *  folder crossed lies inside `root`, so the walk of `root` has checked it and the target it ends on. */
+function staysInside(root, link) {
+  const parts = (p) => p.split(sep).filter((x) => x && x !== '.');
+  const inside = (p) => p === root || p.startsWith(root + sep);
+  let current = dirname(link);
+  let rest = [];
+  let links = 0;
+  const expand = (target) => {
+    if (++links > LIENS_MAX) return false;
+    if (isAbsolute(target)) {
+      if (!inside(target)) return false;
+      current = root;
+      rest = [...parts(target.slice(root.length)), ...rest];
+    } else rest = [...parts(target), ...rest];
+    return true;
+  };
+  if (!expand(readlinkSync(link))) return false;
+  while (rest.length) {
+    const part = rest.shift();
+    if (part === '..') {
+      if (current === root) return false;
+      current = dirname(current);
+      continue;
+    }
+    const next = join(current, part);
+    let s;
+    try { s = lstatSync(next); } catch { return false; }
+    if (s.isSymbolicLink()) { if (!expand(readlinkSync(next))) return false; continue; }
+    if (!s.isDirectory() && rest.length) return false;
+    current = next;
+  }
+  return inside(current);
+}
+
+/** Walks everything inside the physical package folder `root` (cheminSur has accepted the folder itself), nested
+ *  node_modules included, with lstat and without following a link: every folder and file belongs to root or the user
+ *  and is writable by neither group nor others, and a link is accepted only when it stays inside `root` (staysInside).
+ *  Throws an Error naming the entry and the reason. */
+function insidePackage(root) {
+  const uid = typeof process.getuid === 'function' ? process.getuid() : null;
+  const folders = [root];
+  while (folders.length) {
+    const folder = folders.pop();
+    for (const name of readdirSync(folder)) {
+      const p = join(folder, name);
+      let s;
+      try { s = lstatSync(p); } catch { throw new Error(`${p} cannot be read`); }
+      if (s.isSymbolicLink()) {
+        if (!staysInside(root, p)) throw new Error(`${p} is a link that does not stay inside its package ${root}`);
+        continue;
+      }
+      if (!s.isDirectory() && !s.isFile()) throw new Error(`${p} is neither a folder, a file nor a link`);
+      if (uid !== null && s.uid !== 0 && s.uid !== uid) throw new Error(`${p} belongs to another user`);
+      if (s.mode & 0o022) throw new Error(`${p} is writable by group or others`);
+      if (s.isDirectory()) folders.push(p);
+    }
+  }
+}
+
+/** Loads ethers under rule F (trust rule F; it is the code that holds the decrypted key): the folder of the ethers
+ *  package this module resolves, then the folder of each package of that ethers' package.json dependencies as resolved
+ *  from its physical folder (a copy nested in ethers/node_modules first), each walked by cheminSur and then inside
+ *  (insidePackage), before any module of them loads. ethers is then imported from the entry node resolves, which must
+ *  lie in the folder walked, with WS_NO_BUFFER_UTIL and WS_NO_UTF_8_VALIDATE at "1" for the time of the import (ws
+ *  then requires no optional module). Throws an Error naming the entry and the reason; returns the ethers module.
+ *  test-layerzero/run-step.mjs loads ethers through it. */
+export async function loadEthers() {
+  const ethers = cheminSur(packageFolder('ethers', dirname(fileURLToPath(import.meta.url))));
+  insidePackage(ethers);
+  const manifest = join(ethers, 'package.json');
+  let dependencies;
+  try { dependencies = Object.keys(JSON.parse(readFileSync(manifest, 'utf8')).dependencies ?? {}); } catch {
+    throw new Error(`${manifest} cannot be read as JSON`);
+  }
+  for (const name of dependencies) insidePackage(cheminSur(packageFolder(name, ethers)));
+  let entry;
+  try { entry = realpathSync(fileURLToPath(import.meta.resolve('ethers'))); } catch {
+    throw new Error(`ethers does not resolve to a file from ${dirname(fileURLToPath(import.meta.url))}`);
+  }
+  if (!entry.startsWith(ethers + sep)) throw new Error(`ethers resolves to ${entry}, outside the folder walked, ${ethers}`);
+  // ws, a dependency of ethers, calls require('bufferutil') and require('utf-8-validate') when it loads unless these
+  // variables are set: optional modules that node would look up in folders the walk never reaches (above the tree,
+  // under the home folder). They hold "1" while ethers loads, then what the caller gave: the command never sees them.
+  const before = WS_OPTIONAL_OFF.map((name) => process.env[name]);
+  for (const name of WS_OPTIONAL_OFF) process.env[name] = '1';
+  try { return await import(pathToFileURL(entry).href); } finally {
+    WS_OPTIONAL_OFF.forEach((name, i) => { if (before[i] === undefined) delete process.env[name]; else process.env[name] = before[i]; });
+  }
+}
+
 async function main() {
   const argv = process.argv.slice(2);
   const fin = argv.indexOf('--');
@@ -109,6 +219,10 @@ async function main() {
   if (!noms.length) refuse('at least one --key NAME is required');
   if (!commande.length) refuse('a command is required after --');
   if (new Set(noms).size !== noms.length) refuse('a key is named twice');
+
+  // ethers and its dependencies, walked before any of their code runs and before any key is read
+  let Wallet;
+  try { ({ Wallet } = await loadEthers()); } catch (e) { refuse(e.message); }
 
   // the key file's folder, and the temporary folder where the keystores and their password live for the command's life:
   // each walked, then used at the physical path the walk returns (never the path as given, which a link may redirect)

@@ -12,18 +12,32 @@
 //      over http on another host than 127.0.0.1, ::1 or localhost (https otherwise); a key file, TMPDIR, log folder,
 //      tree or forge folder whose path is not safe (scripts/with-key.mjs cheminSur), ENV_FILE resolved once to the
 //      physical path of the caller's file; a key file other than a regular file of this user with mode 600; a log
-//      folder of another mode than 700 or inside the tree; a .env at the top of the tree or a $HOME/.foundry/foundry.toml,
-//      whatever their type (forge reads both into its configuration); no forge on PATH, or one that is not a regular file
-//      of root or this user writable by no one else; a runner not at the top of its git tree; another origin; a tracked
-//      file flagged assume-unchanged or skip-worktree; a file other than the two trackers, the pin file and
-//      corridor-reference.json changed against HEAD or against the pin's source_commit (git without fsmonitor), or a
-//      source_commit that is not an ancestor of HEAD; a pin file that is a link, not this user's, or writable by group or
-//      others; a pinned dependency that fails scripts/fetch-corridor-deps.mjs --check; a contract the step creates whose
-//      successor is already recorded; a broadcast with source_commit null; an RPC of another chain;
+//      folder of another mode than 700 or inside the tree; a .env at the top of the tree or a
+//      $HOME/.foundry/foundry.toml, whatever their type (forge reads both into its configuration); no forge on PATH, or
+//      one that is not a regular file of root or this user writable by no one else; a runner not at the top of its git
+//      tree; another origin; a tracked file flagged assume-unchanged or skip-worktree; a remappings.txt at the top of
+//      the tree that git does not track, whatever its type (forge reads it beside foundry.toml);
+//      a file other than the two trackers, the pin file and corridor-reference.json changed against HEAD (submodules
+//      included) or against the pin's source_commit (git without fsmonitor, without the caller's ignore or attributes
+//      file), or a source_commit that is not an ancestor of HEAD; in test-layerzero/, scripts/ and examples/corridor-fx/,
+//      an untracked file whatever rule ignores it; anywhere in the tree, a tracked file other than those four whose
+//      bytes differ from the index (an edit a clean filter hides); a submodule that is not checked out, that is not at
+//      the commit the tree records for it, that has an entry of its own index flagged, or whose folder is not that
+//      commit and nothing else, read from the disk (a file whose bytes differ, an entry the commit does not hold
+//      whatever rule ignores it, a nested gitlink's folder that is not empty); an entry directly under lib/ that git
+//      does not track and scripts/corridor-deps.json does not name as a dependency's destination (forge maps every
+//      folder of lib/); then the folder of the ethers package run-step loads, or of one of its dependencies, whose path
+//      is not safe, or a folder, file or link inside them that fails the rule (ethers is loaded only after that walk,
+//      and after the checks above of the tree against HEAD, its index and its submodules, by scripts/with-key.mjs
+//      loadEthers, ws's optional modules off); one of those four recorded files absent, a link, not a regular file of
+//      this user, or writable by group or others; a pinned dependency that fails scripts/fetch-corridor-deps.mjs
+//      --check; a contract the step creates whose successor is already recorded; a broadcast with source_commit null;
+//      an RPC of another chain;
 //   2. derives the signer's address through scripts/with-key.mjs, which prints an address only;
 //   3. refuses unless every probe's owner() is that address and the pending nonce equals the latest;
 //   4. runs forge, at the absolute path found once on PATH, from an argv array, never through a shell:
-//      `forge script <script> --sig <function> --sender <address>` (Sepolia adds --legacy --gas-estimate-multiplier 900).
+//      `forge script <script> --sig <function> --sender <address> --force` (--force: no artifact of out-lz/ or
+//      cache-lz/, which git ignores, is reused; Sepolia adds --legacy --gas-estimate-multiplier 900).
 //      forge's environment, and with-key's, is an allowlist: PATH and HOME of the caller, TMPDIR at its physical path,
 //      then FOUNDRY_PROFILE=lz, the RPC in FOUNDRY_ETH_RPC_URL (`forge script` ignores ETH_RPC_URL), SIGNER, the step's
 //      MODEL_* and POSE_NAME; every other variable of the caller is left out and named (its name only);
@@ -47,8 +61,11 @@ import { constants as osc, tmpdir, homedir } from 'node:os';
 import { join, dirname, basename, delimiter, isAbsolute, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, randomBytes } from 'node:crypto';
-import { getAddress, parseEther } from 'ethers';
-import { cheminSur, fichierSur } from '../scripts/with-key.mjs';
+import { cheminSur, fichierSur, loadEthers } from '../scripts/with-key.mjs';
+
+// ethers is loaded by main() through loadEthers, once the tree check has passed, then the walk of its folder and of
+// its dependencies'
+let getAddress, parseEther;
 
 const TREE = realpathSync.native(join(dirname(fileURLToPath(import.meta.url)), '..'));
 const WITH_KEY = join(TREE, 'scripts', 'with-key.mjs');
@@ -56,6 +73,10 @@ const PIN = 'test-layerzero/deployments-leg/redeploy-neutral-tag.json';
 // the only files that may differ from HEAD, and from the pin's source_commit: what the redeployment itself records
 const MAY_DIFFER = new Set([PIN, 'test-layerzero/deployments-leg/fx-corridor.json', 'deployments/fx-corridor.json',
   'deployments/corridor-reference.json']);
+// the folders of the sources a step compiles and runs (test-layerzero is profile lz's src, test and script folder):
+// every untracked file there is refused, whatever rule ignores it (every tracked file of the tree is compared with the
+// index by its bytes, without git's filters)
+const SOURCES = ['test-layerzero', 'scripts', 'examples/corridor-fx'];
 const ORIGIN = /^(https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)Aiko-Academy\/programmable-compliance(\.git)?$/;
 const CHAINS = {
   11155111: { flags: ['--legacy', '--gas-estimate-multiplier', '900'] },
@@ -79,8 +100,10 @@ const PASSED = ['PATH', 'HOME'];
 // git runs in this tree, never where the caller's environment points (the list of scripts/fetch-corridor-deps.mjs)
 const GIT_LOCATION = /^GIT_(DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|COMMON_DIR|NAMESPACE|PREFIX|CEILING_DIRECTORIES|CONFIG_PARAMETERS|CONFIG_COUNT|CONFIG_KEY_\d+|CONFIG_VALUE_\d+)$/;
 const GIT_ENV = Object.fromEntries(Object.entries(process.env).filter(([k]) => !GIT_LOCATION.test(k)));
-// no lock taken, and no fsmonitor hook asked: git status reads the files themselves
-const GIT_FLAGS = ['--no-optional-locks', '-c', 'core.fsmonitor=false'];
+// no lock taken, and no fsmonitor hook asked: git status reads the files themselves; no ignore file or attributes file
+// of the caller's configuration (an ignore list hides an untracked file, a clean filter an edit)
+const GIT_FLAGS = ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.excludesFile=/dev/null',
+  '-c', 'core.attributesFile=/dev/null'];
 const UTC = /^\d{4}-\d{2}-\d{2}T\d{6}\.\d{3}Z$/;
 const LINKS_MAX = 8;
 const uid = typeof process.getuid === 'function' ? process.getuid() : null;
@@ -211,13 +234,78 @@ function resolveForge() {
   }
 }
 
-function git(args) {
-  const r = spawnSync('git', [...GIT_FLAGS, ...args], { cwd: TREE, encoding: 'utf8', env: GIT_ENV });
+function git(args, cwd = TREE) {
+  const r = spawnSync('git', [...GIT_FLAGS, ...args], { cwd, encoding: 'utf8', env: GIT_ENV });
   return r.status === 0 ? r.stdout : null;
 }
 
+/** The id git gives what lies at `abs`, read as it is on disk and without any filter: a link by its target, a file by
+ *  its content, hashed as a blob with the hash `like` was made with. Throws when it cannot be read. */
+function blobOnDisk(abs, like) {
+  const bytes = lstatSync(abs).isSymbolicLink() ? readlinkSync(abs, { encoding: 'buffer' }) : readFileSync(abs);
+  return createHash(like.length === 64 ? 'sha256' : 'sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+}
+
+/** A submodule (a gitlink `sub` of the tree's index, recorded at `commit`): forge compiles through it, and git status
+ *  looks into it through its own .git, index, configuration and ignore rules, which can hide an edit or a file. Its
+ *  folder is the top of a git work tree of its own (checked out, its git folder naming no other work tree), at the
+ *  recorded commit, no entry of its index flagged; and the folder holds that commit and nothing else, read from the
+ *  disk and never through the submodule's index, filters or ignore rules: each file of the commit with its bytes, a
+ *  nested gitlink as an empty folder (it is not checked out), its own .git, no other entry. */
+function checkSubmodule(sub, commit) {
+  const dir = join(TREE, sub);
+  const top = git(['rev-parse', '--show-toplevel'], dir);
+  let real = null;
+  try { real = top && realpathSync.native(top.replace(/\n$/, '')); } catch { /* refused below */ }
+  if (real !== dir) refuse('tree', `${sub} is a submodule that is not checked out: its folder is not the top of a git work tree of its own, and git status would not look into it`);
+  if (git(['rev-parse', 'HEAD'], dir)?.trim() !== commit) refuse('tree', `${sub} is not at the commit the tree records for it (${commit.slice(0, 12)})`);
+  const flagged = git(['ls-files', '-v', '-z'], dir);
+  if (flagged === null) refuse('tree', `${sub}: git ls-files failed in the submodule`);
+  for (const entry of flagged.split('\0').filter(Boolean)) {
+    if (entry[0] !== 'H') refuse('tree', `${sub}: ${entry.slice(2)} is flagged ${entry[0] === 'M' ? 'unmerged' : 'skip-worktree or assume-unchanged'} in the submodule's own index: git status would not show its edits`);
+  }
+  const listing = git(['ls-tree', '--full-tree', '-r', '-z', commit], dir);
+  if (listing === null) refuse('tree', `${sub}: git ls-tree failed on the commit the tree records for it`);
+  const files = new Map(), nested = new Set(), folders = new Set();
+  for (const entry of listing.split('\0').filter(Boolean)) {
+    const m = /^([0-7]{6}) (?:blob|commit) ([0-9a-f]{40}|[0-9a-f]{64})\t(.+)$/s.exec(entry);
+    if (!m) refuse('tree', `${sub}: git ls-tree printed an entry it cannot read`);
+    const [, mode, id, p] = m;
+    if (mode === '160000') nested.add(p); else files.set(p, { link: mode === '120000', id });
+    for (let d = dirname(p); d !== '.'; d = dirname(d)) folders.add(d);
+  }
+  // the bytes forge would compile, against the recorded commit's (a link where it records a file is never its bytes)
+  for (const [p, { link, id }] of files) {
+    let same;
+    try {
+      const s = lstatSync(join(dir, p));
+      same = (link ? s.isSymbolicLink() : s.isFile()) && blobOnDisk(join(dir, p), id) === id;
+    } catch { refuse('tree', `${sub}: ${p}, a file of the commit the tree records for it, cannot be read`); }
+    if (!same) refuse('tree', `${sub}: ${p} differs by its bytes from the commit the tree records for it, which git status does not show`);
+  }
+  // nothing else in the folder: forge reads a remappings.txt there, and any source a remapping or an import names
+  const entriesOf = (p) => {
+    try { return lstatSync(join(dir, p)).isDirectory() ? readdirSync(join(dir, p)) : null; } catch { return refuse('tree', `${sub}: ${p} cannot be read`); }
+  };
+  const pending = [['', entriesOf('') ?? []]];
+  while (pending.length) {
+    const [folder, names] = pending.pop();
+    for (const name of names) {
+      const p = folder ? `${folder}/${name}` : name;
+      if (p === '.git' || files.has(p)) continue;
+      const inside = entriesOf(p); // null: not a folder
+      if (nested.has(p)) {
+        if (inside === null || inside.length) refuse('tree', `${sub}: its nested gitlink ${p} ${inside ? `holds ${p}/${inside[0]}` : 'is not a folder'}; a nested submodule is not checked out, its folder stays empty`);
+      } else if (inside !== null && folders.has(p)) pending.push([p, inside]);
+      else refuse('tree', `${sub}: ${p}${inside === null ? '' : '/'} is not in the commit the tree records for it; nothing untracked may lie inside a submodule, whatever rule ignores it`);
+    }
+  }
+}
+
 /** The tree: this runner at the top of its git tree, the public origin, no tracked file hidden from git status, nothing
- *  changed but the four recorded files. Returns HEAD. */
+ *  changed but the four recorded files, each submodule as the tree records it (checkSubmodule), and no remappings.txt
+ *  at the top or entry directly under lib/ that git does not track (a named dependency's folder excepted). Returns
+ *  HEAD. */
 function checkTree() {
   const top = git(['rev-parse', '--show-toplevel']);
   let real = null;
@@ -230,16 +318,62 @@ function checkTree() {
   // keep an edit out of git status, flagged or not.
   const tracked = git(['ls-files', '-v', '-z']);
   if (tracked === null) refuse('tree', 'git ls-files failed');
-  for (const entry of tracked.split('\0').filter(Boolean)) {
+  const trackedPaths = tracked.split('\0').filter(Boolean).map((entry) => {
     if (entry[0] !== 'H') refuse('tree', `${entry.slice(2)} is flagged ${entry[0] === 'M' ? 'unmerged' : 'skip-worktree or assume-unchanged'}: git status would not show its edits`);
+    return entry.slice(2);
+  });
+  // forge reads a remappings.txt at the top beside foundry.toml, and solc takes the longest prefix: one that git does
+  // not track, whatever its type, could send an import anywhere (a tracked one is held to the index like any file)
+  if (present(join(TREE, 'remappings.txt')) && !trackedPaths.includes('remappings.txt')) {
+    refuse('tree', 'remappings.txt lies at the top of the tree and git does not track it: forge would read its remappings (an ignore rule hides it from git status)');
   }
-  const status = git(['status', '--porcelain=v1', '-z', '--untracked-files=all']);
+  // a submodule (lib/forge-std, which every script compiles through) is looked into whatever the configuration says
+  const status = git(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none']);
   if (status === null) refuse('tree', 'git status failed');
   const entries = status.split('\0').filter(Boolean);
   for (let i = 0; i < entries.length; i++) {
     const [xy, path] = [entries[i].slice(0, 2), entries[i].slice(3)];
     const paths = /[RC]/.test(xy) ? [path, entries[++i]] : [path];
     for (const p of paths) if (!MAY_DIFFER.has(p)) refuse('tree', `${p} is changed or untracked; only the trackers, the pin file and corridor-reference.json may be`);
+  }
+  // the source folders are chosen here, never by a pathspec, which the caller's GIT_*_PATHSPECS variables would reread
+  const inSources = (p) => SOURCES.some((d) => p.startsWith(`${d}/`));
+  // in the source folders, an untracked file that an ignore rule hides from git status (a .gitignore that ignores
+  // itself, .git/info/exclude, a rule of the committed .gitignore): ls-files without an exclude option lists them all
+  // (an untracked folder as one entry, so node_modules/ and the build folders are not read through)
+  const others = git(['ls-files', '-z', '--others', '--directory', '--no-empty-directory']);
+  if (others === null) refuse('tree', 'git ls-files --others failed');
+  for (const p of others.split('\0').filter(Boolean)) {
+    if (inSources(p) && !MAY_DIFFER.has(p)) refuse('tree', `${p} is untracked, hidden from git status by an ignore rule; no untracked file may lie in ${SOURCES.join('/, ')}/`);
+  }
+  // anywhere in the tree (forge also reads contracts/ and the root foundry.toml), an edit a clean filter hides (git
+  // status compares what the filter gives back, and trusts the stat a refreshed index records): each tracked file's
+  // bytes, as on disk, hashed as a blob against the index's
+  const index = git(['ls-files', '-s', '-z']);
+  if (index === null) refuse('tree', 'git ls-files -s failed');
+  const gitlinks = [];
+  for (const entry of index.split('\0').filter(Boolean)) {
+    const m = /^([0-7]{6}) ([0-9a-f]{40}|[0-9a-f]{64}) \d\t(.+)$/s.exec(entry);
+    if (!m) refuse('tree', 'git ls-files -s printed an entry it cannot read');
+    const [, mode, blob, p] = m;
+    if (mode === '160000') gitlinks.push([p, blob]); // a submodule: checked below, on its own
+    if (mode === '160000' || MAY_DIFFER.has(p)) continue;
+    let id;
+    try { id = blobOnDisk(join(TREE, p), blob); } catch { refuse('tree', `${p} is tracked and cannot be read`); }
+    if (id !== blob) refuse('tree', `${p} differs from the index by its bytes, which git status does not show (a clean filter)`);
+  }
+  for (const [sub, commit] of gitlinks) checkSubmodule(sub, commit);
+  // forge maps every folder of lib/ (libs = ["lib"]: lib/<name> becomes <name>/=lib/<name>/src/) and reads a
+  // remappings.txt there: an entry directly under lib/ is tracked (the submodules), or the destination of a
+  // dependency that scripts/corridor-deps.json names (a tracked file, held to the index just above)
+  let named = [], inLib = [];
+  try { named = JSON.parse(readFileSync(join(TREE, 'scripts', 'corridor-deps.json'), 'utf8')).dependencies.map((d) => d.dest); } catch { /* no pins file that can be read: it names no destination */ }
+  try { inLib = readdirSync(join(TREE, 'lib')); } catch { /* no lib folder that can be read: nothing forge would map */ }
+  for (const name of inLib) {
+    const p = `lib/${name}`;
+    if (!named.includes(p) && !trackedPaths.some((t) => t === p || t.startsWith(`${p}/`))) {
+      refuse('tree', `${p} is untracked and scripts/corridor-deps.json names no dependency there; no other entry may lie directly under lib/, whatever rule ignores it`);
+    }
   }
   const head = git(['rev-parse', 'HEAD'])?.trim();
   if (!/^[0-9a-f]{40}$/.test(head ?? '')) refuse('tree', 'HEAD cannot be read');
@@ -264,24 +398,33 @@ function checkDependencies() {
   }
 }
 
-/** The pin file, under rule F: a regular file of this user, not a link, writable by no one else, read from the
- *  descriptor that was checked. Gives the step chain's predecessors, the successor of what the step creates (still
- *  null), source_commit, and the bytes read (the simulation digest covers them). */
-function readPin(step, broadcast) {
-  const p = join(TREE, PIN);
+/** A recorded file (the pin file, a tracker, corridor-reference.json), under rule F: present, a regular file of this
+ *  user, not a link, writable by no one else, read from the descriptor that was checked. Returns the bytes read: the
+ *  pin is parsed from them and the simulation digest covers them. */
+function readRecorded(rel) {
+  const component = rel === PIN ? 'pin' : 'recorded';
+  const p = join(TREE, rel);
   let s;
-  try { s = lstatSync(p); } catch { refuse('pin', `${PIN} is absent`); }
-  if (s.isSymbolicLink()) refuse('pin', `${PIN} is a link`);
-  if (!s.isFile()) refuse('pin', `${PIN} is not a regular file`);
+  try { s = lstatSync(p); } catch (e) {
+    refuse(component, e.code === 'ENOENT' || e.code === 'ENOTDIR' ? `${rel} is absent` : `${rel} cannot be read`);
+  }
+  if (s.isSymbolicLink()) refuse(component, `${rel} is a link`);
+  if (!s.isFile()) refuse(component, `${rel} is not a regular file`);
   let fd, bytes;
-  try { fd = openSync(p, fsc.O_RDONLY | fsc.O_NOFOLLOW | fsc.O_NONBLOCK); } catch { refuse('pin', `${PIN} cannot be opened`); }
+  try { fd = openSync(p, fsc.O_RDONLY | fsc.O_NOFOLLOW | fsc.O_NONBLOCK); } catch { refuse(component, `${rel} cannot be opened`); }
   try {
     const st = fstatSync(fd);
-    if (!st.isFile()) refuse('pin', `${PIN} is not a regular file`);
-    if (uid !== null && st.uid !== uid) refuse('pin', `${PIN} is not this user's`);
-    if (st.mode & 0o022) refuse('pin', `${PIN} is writable by group or others`);
+    if (!st.isFile()) refuse(component, `${rel} is not a regular file`);
+    if (uid !== null && st.uid !== uid) refuse(component, `${rel} is not this user's`);
+    if (st.mode & 0o022) refuse(component, `${rel} is writable by group or others`);
     bytes = readFileSync(fd);
   } finally { closeSync(fd); }
+  return bytes;
+}
+
+/** The pin file, from the bytes readRecorded read. Gives the step chain's predecessors, the successor of what the step
+ *  creates (still null) and source_commit. */
+function readPin(step, broadcast, bytes) {
   let pin;
   try { pin = JSON.parse(bytes.toString('utf8')); } catch { refuse('pin', `${PIN} is not JSON`); }
   const chain = String(step.chain);
@@ -299,17 +442,12 @@ function readPin(step, broadcast) {
   const source = pin.source_commit;
   if (source !== null && !/^[0-9a-f]{40}$/.test(source ?? '')) refuse('pin', 'source_commit is neither null nor a full commit');
   if (broadcast && source === null) refuse('pin', 'source_commit is null: the source is sealed before any broadcast');
-  return { address, source, bytes };
+  return { address, source };
 }
 
-/** The digest of the four recorded files as on disk (the pin as read and checked above): a simulation binds them. */
-function filesDigest(pinBytes) {
-  const lines = [...MAY_DIFFER].sort().map((rel) => {
-    let bytes = rel === PIN ? pinBytes : null;
-    if (bytes === null) { try { bytes = readFileSync(join(TREE, rel)); } catch { /* absent or unreadable */ } }
-    return `${rel} ${bytes === null ? 'absent' : sha256(bytes)}`;
-  });
-  return sha256(lines.join('\n'));
+/** The digest of the four recorded files, from the bytes readRecorded read: a simulation binds them. */
+function filesDigest(recorded) {
+  return sha256([...MAY_DIFFER].sort().map((rel) => `${rel} ${sha256(recorded.get(rel))}`).join('\n'));
 }
 
 /** The digest of what the step hands forge besides the files: its variables, the RPC by its host (URL.host: name and
@@ -415,7 +553,11 @@ async function main() {
   checkForgeSettings();
   const forge = resolveForge();
   const head = checkTree();
-  const pin = readPin(step, o.broadcast);
+  // ethers (getAddress, parseEther), loaded only once the tree check has passed, and once its folder and its
+  // dependencies' have passed the walk: in a tree that check refuses, no module of node_modules has run
+  try { ({ getAddress, parseEther } = await loadEthers()); } catch (e) { refuse('ethers', e.message); }
+  const recorded = new Map([...MAY_DIFFER].map((rel) => [rel, readRecorded(rel)]));
+  const pin = readPin(step, o.broadcast, recorded.get(PIN));
   if (pin.source !== null) checkSource(pin.source, head);
   checkDependencies();
   const said = Number(quantity(rpcName, await rpc(url, rpcName, 'eth_chainId', []), 'eth_chainId'));
@@ -444,9 +586,10 @@ async function main() {
   const stepEnv = { FOUNDRY_PROFILE: 'lz', SIGNER: signer };
   for (const [variable, name] of Object.entries(step.model)) stepEnv[variable] = pin.address(name);
   if (step.creates) stepEnv.POSE_NAME = step.creates;
-  const forgeArgs = ['script', step.script, '--sig', step.sig, '--sender', signer, ...CHAINS[chain].flags];
+  // --force: out-lz/ and cache-lz/ lie outside git's view, so no artifact is reused; every source is compiled again
+  const forgeArgs = ['script', step.script, '--sig', step.sig, '--sender', signer, '--force', ...CHAINS[chain].flags];
   const header = { head, source: pin.source ?? 'null', signer, nonce: String(nonce), forge: encodeURI(forge),
-    files: filesDigest(pin.bytes), env: envDigest(stepEnv, url, forge, forgeArgs) };
+    files: filesDigest(recorded), env: envDigest(stepEnv, url, forge, forgeArgs) };
   if (o.broadcast) {
     const estimate = lastSimulation(logs.path, o.step, chain, header);
     const balance = quantity('balance', await rpc(url, rpcName, 'eth_getBalance', [signer, 'latest']), 'the balance');

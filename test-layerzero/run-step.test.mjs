@@ -21,6 +21,17 @@
 // host; a relative ENV_FILE read from the caller's folder; TMPDIR's physical path; the tree and the pin under rule F;
 // forge resolved once; http only on loopback; a run token against a forged footer; git without fsmonitor and without
 // hidden index flags; refusals that come before a key proven to leave with-key unrun.
+// R2b-3b (the residuals of the round-2 security review): the caller's git configuration cannot hide an untracked file or
+// a submodule change from the clean-tree check; both forge runs pass --force; the two trackers and
+// corridor-reference.json are held to the pin's rule.
+// R2b-3b part 2 (the owner's rulings of 2026-12-12): ethers loads only after the walk of its folder and of its
+// dependencies' (Q1); an absent tracker or corridor-reference.json is refused (Q2); an untracked file hidden by an ignore
+// rule of the tree, or an edit hidden by a clean filter, is refused (Q4).
+// R2b-3b round 3 (the lead's rulings R1 to R5 on the reviews of c980fbc2): each submodule checked out at its gitlink, its
+// own index unflagged and its files as on disk, without filters (R1); a top-level remappings.txt that git does not track,
+// or an untracked entry directly under lib/ that scripts/corridor-deps.json does not name, refused (R2); ws's optional
+// native modules off when ethers loads (R4); ethers loaded only after the tree check (R5); nothing untracked inside a
+// submodule, and nothing inside its nested gitlink folders (R6).
 // Run: node --test test-layerzero/run-step.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -28,11 +39,11 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import {
   mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, chmodSync, existsSync, statSync, lstatSync,
-  readdirSync, copyFileSync, symlinkSync, readlinkSync, realpathSync,
+  readdirSync, copyFileSync, symlinkSync, readlinkSync, realpathSync, appendFileSync, cpSync, utimesSync, renameSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, basename, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash, randomBytes } from 'node:crypto';
 import { Wallet, getAddress } from 'ethers';
 
@@ -1434,5 +1445,1108 @@ test("F11: GIT_DIR-style variables of the caller do not change the tree run-step
       { cwd: fx.repo, encoding: 'utf8', env: { ...gitEnv(fx.home), GIT_DIR: join(alt, '.git') } });
     assert.equal(seen.stdout, '', `fixture: with GIT_DIR on the other repository, git still sees a change in the tree: ${seen.stdout}`);
     await refusedBeforeKey(fx, SIM('src-wrap'), 'GIT_DIR names a clean repository', { env: { GIT_DIR: join(alt, '.git') } });
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// R2b-3b: the three residuals of the round-2 security review (approved, none blocking; each needs the same user, or a
+// group member on a shared host).
+//   1. git reads the caller's configuration: an ignore file can hide an untracked file from the clean-tree check, and a
+//      submodule setting can hide a change inside lib/forge-std, which every corridor script compiles through. Contract:
+//      run-step's git calls carry -c core.excludesFile=/dev/null, and its status runs with --ignore-submodules=none.
+//   2. out-lz/ and cache-lz/ lie outside git's view and forge reuses a cached artifact. Contract: both forge runs, the
+//      simulation and the broadcast, pass --force. (Its other half, the ethers folder with-key loads, is witnessed in
+//      scripts/with-key.test.mjs.)
+//   3. the two trackers and corridor-reference.json were read through a link, with no owner or mode check. Contract:
+//      the four recorded files get the pin's rule (a regular file of this user, not a link, writable by no one else),
+//      checked before any key.
+// Each case is a subtest that restores the fixture whatever its outcome, so every case shows its own result. The
+// settings of residual 1 are measured on git 2.54.0: each hides its change from the status run-step ran before R2b-3b,
+// and the two flags of the contract show it again.
+
+/** git status as run-step ran it before R2b-3b, in the caller's configuration: the fixture's HOME (its .gitconfig and
+ *  .config/git/ignore are read), the system file off, `extra` added. A case proves something only when this lists
+ *  nothing of what the case changed. */
+function statusWithoutTheFlags(fx, extra = {}) {
+  const r = spawnSync('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', 'status', '--porcelain=v1', '--untracked-files=all'],
+    { cwd: fx.repo, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: fx.home, GIT_CONFIG_NOSYSTEM: '1', ...extra } });
+  assert.equal(r.status, 0, `fixture: git status failed: ${r.stderr}`);
+  return r.stdout;
+}
+
+test("residual 1: an untracked .sol that the caller's ignore files hide from git status is refused before any key; the same settings with nothing hidden are accepted", async (t) => {
+  await withFixture({}, async (fx) => {
+    const rel = 'test-layerzero/HiddenStep.s.sol';
+    const sol = join(fx.repo, rel);
+    const write = () => {
+      writeFileSync(sol, '// SPDX-License-Identifier: MIT\npragma solidity 0.8.28;\n\ncontract HiddenStep {}\n');
+      chmodSync(sol, 0o644);
+    };
+    const named = /^run-step: refused: tree: .*HiddenStep\.s\.sol/;
+    // control: in plain sight, this .sol is refused by the tree check
+    write();
+    const plain = await refusedBeforeKey(fx, SIM('src-wrap'), 'the untracked .sol in plain sight');
+    assert.match(lastLine(plain.err), named, `the untracked .sol in plain sight: not refused by the tree check naming it: ${lastLine(plain.err)}`);
+    rmSync(sol);
+
+    const list = join(fx.base, 'caller-ignore-list');
+    writeFileSync(list, 'HiddenStep.s.sol\n');
+    chmodSync(list, 0o600);
+    const gitconfig = join(fx.home, '.gitconfig');
+    const xdg = join(fx.home, '.config');
+    const globalFile = join(fx.base, 'caller-global-config');
+    writeFileSync(globalFile, `[core]\n\texcludesFile = ${list}\n`);
+    chmodSync(globalFile, 0o600);
+    // [the setting, the caller's extra environment, set, unset]
+    const cases = [
+      ['core.excludesFile in HOME/.gitconfig', {},
+        () => { writeFileSync(gitconfig, `[core]\n\texcludesFile = ${list}\n`); chmodSync(gitconfig, 0o600); },
+        () => rmSync(gitconfig, { force: true })],
+      ["git's default ignore file HOME/.config/git/ignore, with no core.excludesFile set", {},
+        () => { folder(xdg); folder(join(xdg, 'git')); writeFileSync(join(xdg, 'git', 'ignore'), 'HiddenStep.s.sol\n'); },
+        () => rmSync(xdg, { recursive: true, force: true })],
+      ['core.excludesFile in the file GIT_CONFIG_GLOBAL names', { GIT_CONFIG_GLOBAL: globalFile }, () => {}, () => {}],
+    ];
+    for (const [setting, env, set, unset] of cases) {
+      await t.test(`an untracked .sol hidden by ${setting}`, async () => {
+        set();
+        try {
+          write();
+          assert.equal(statusWithoutTheFlags(fx, env), '', `fixture (${setting}): git status still lists the .sol, so the case proves nothing`);
+          const r = await refusedBeforeKey(fx, SIM('src-wrap'), `an untracked .sol hidden by ${setting}`, { env });
+          assert.match(lastLine(r.err), named, `${setting}: not refused by the tree check naming the .sol: ${lastLine(r.err)}`);
+          rmSync(sol);
+          // the setting itself is not what is refused
+          await simulated(fx, 'src-wrap', `${setting} in place, nothing hidden`, { env });
+        } finally { rmSync(sol, { force: true }); unset(); }
+      });
+    }
+  });
+});
+
+/** lib/forge-std made a submodule of the fixture tree, as it is in this repository (.gitmodules, copied from the
+ *  worktree, names it): a repository of its own at that path, committed in the tree as a gitlink. Returns its folder. */
+function addForgeStd(fx) {
+  assert.match(readFileSync(join(fx.repo, '.gitmodules'), 'utf8'), /\[submodule "lib\/forge-std"\]\s+path = lib\/forge-std\s/,
+    'fixture: .gitmodules does not name the submodule lib/forge-std');
+  const dir = join(fx.repo, 'lib', 'forge-std');
+  mkdirSync(join(dir, 'src'), { recursive: true });
+  writeFileSync(join(dir, 'src', 'Test.sol'), '// SPDX-License-Identifier: MIT\npragma solidity 0.8.28;\n\nabstract contract FixtureTest {}\n');
+  git(dir, fx.home, ['init', '-q', '--initial-branch=main']);
+  git(dir, fx.home, ['add', '-A']);
+  git(dir, fx.home, ['commit', '-q', '--no-verify', '-m', 'a forge-std of the fixture']);
+  fx.git(['-c', 'advice.addEmbeddedRepo=false', 'add', 'lib/forge-std']);
+  fx.git(['commit', '-q', '--no-verify', '-m', 'lib/forge-std as a submodule']);
+  normalize(fx.repo);
+  return dir;
+}
+
+test("residual 1: a change inside the submodule lib/forge-std that a submodule setting hides from git status is refused before any key; the settings with nothing changed are accepted", async (t) => {
+  await withFixture({}, async (fx) => {
+    const dir = addForgeStd(fx);
+    const sol = join(dir, 'src', 'Test.sol');
+    const original = readFileSync(sol, 'utf8');
+    const extra = join(dir, 'src', 'Extra.sol');
+    const gitconfig = join(fx.home, '.gitconfig');
+    const inHome = (text) => [() => { writeFileSync(gitconfig, text); chmodSync(gitconfig, 0o600); }, () => rmSync(gitconfig, { force: true })];
+    const ignore = (value) => inHome(`[submodule "lib/forge-std"]\n\tignore = ${value}\n`);
+    const inTree = [() => fx.git(['config', 'submodule.lib/forge-std.ignore', 'all']),
+      () => fx.git(['config', '--unset-all', 'submodule.lib/forge-std.ignore'])];
+    const edited = ['an edited file',
+      () => { writeFileSync(sol, `${original}// edited inside the submodule\n`); chmodSync(sol, 0o644); },
+      () => { writeFileSync(sol, original); chmodSync(sol, 0o644); }];
+    const untracked = ['an untracked file',
+      () => { writeFileSync(extra, '// an untracked file inside the submodule\n'); chmodSync(extra, 0o644); },
+      () => rmSync(extra, { force: true })];
+    const moved = ['a commit the tree does not record',
+      () => git(dir, fx.home, ['commit', '-q', '--no-verify', '--allow-empty', '-m', 'a commit the tree does not record']),
+      () => git(dir, fx.home, ['reset', '-q', '--hard', 'HEAD~1'])];
+    // [the setting, [set, unset], the change]
+    const cases = [
+      ['submodule.lib/forge-std.ignore=all in HOME/.gitconfig', ignore('all'), edited],
+      ['submodule.lib/forge-std.ignore=dirty in HOME/.gitconfig', ignore('dirty'), edited],
+      ['submodule.lib/forge-std.ignore=untracked in HOME/.gitconfig', ignore('untracked'), untracked],
+      ['submodule.lib/forge-std.ignore=all in HOME/.gitconfig', ignore('all'), moved],
+      ['diff.ignoreSubmodules=all in HOME/.gitconfig', inHome('[diff]\n\tignoreSubmodules = all\n'), edited],
+      ["submodule.lib/forge-std.ignore=all in the tree's own .git/config", inTree, edited],
+    ];
+    await simulated(fx, 'src-wrap', 'lib/forge-std unchanged, no setting');
+    for (const [setting, [set, unset], [what, change, undo]] of cases) {
+      const label = `${what} inside lib/forge-std, hidden by ${setting}`;
+      await t.test(label, async () => {
+        let changed = false;
+        set();
+        try {
+          change();
+          changed = true;
+          assert.equal(statusWithoutTheFlags(fx), '', `fixture (${label}): git status still lists lib/forge-std, so the case proves nothing`);
+          const r = await refusedBeforeKey(fx, SIM('src-wrap'), label);
+          assert.match(lastLine(r.err), /^run-step: refused: tree: .*lib\/forge-std/, `${label}: not refused by the tree check naming lib/forge-std: ${lastLine(r.err)}`);
+          undo();
+          changed = false;
+          // the setting itself is not what is refused
+          await simulated(fx, 'src-wrap', `${setting} in place, lib/forge-std unchanged`);
+        } finally {
+          if (changed) undo();
+          unset();
+        }
+      });
+    }
+  });
+});
+
+test("residual 2: both forge runs, the simulation and the broadcast, pass --force (an artifact cached in out-lz/ or cache-lz/, which git ignores, is never reused)", async (t) => {
+  await withFixture({ sealed: true }, async (fx) => {
+    await simulated(fx, 'src-wrap', 'the Sepolia simulation');
+    await broadcastAccepted(fx, 'the broadcast');
+    await simulated(fx, 'dest-wrap-sgd', 'the Arbitrum simulation');
+    const calls = fx.scripts();
+    assert.equal(calls.length, 3, `fixture: forge script ran ${calls.length} times, expected three`);
+    assert.ok(!calls[0].argv.includes('--broadcast') && calls[1].argv.includes('--broadcast'), 'fixture: the second forge call is not the broadcast');
+    for (const [label, call] of [['the Sepolia simulation', calls[0]], ['the broadcast', calls[1]], ['the Arbitrum simulation', calls[2]]]) {
+      await t.test(`${label} passes --force`, () => {
+        assert.ok(call.argv.includes('--force'), `${label}: forge ran without --force: ${JSON.stringify(call.argv)}`);
+      });
+    }
+  });
+});
+
+// The four files the clean-tree check lets differ from HEAD: a case of residual 3 proves something only when git status
+// lists nothing else, so that the file rule alone can refuse.
+const RECORDED = [PIN, PRIVATE_TRACKER, PUBLIC_TRACKER, REFERENCE];
+
+test("residual 3: each tracker and corridor-reference.json is held to the pin's rule: a link, a mode writable by group or others, or a folder in its place is refused before any key, naming the file", async (t) => {
+  await withFixture({}, async (fx) => {
+    for (const [n, rel] of [PRIVATE_TRACKER, PUBLIC_TRACKER, REFERENCE].entries()) {
+      const p = join(fx.repo, rel);
+      const original = readFileSync(p);
+      // the same bytes, a regular file of this user of mode 600, outside the tree: only "not a link" can refuse the link
+      const outside = join(fx.base, `recorded-copy-${n}.json`);
+      writeFileSync(outside, original);
+      chmodSync(outside, 0o600);
+      const restore = () => { rmSync(p, { recursive: true, force: true }); writeFileSync(p, original); chmodSync(p, 0o644); };
+      const cases = [
+        ['a link to the same bytes outside the tree', () => { rmSync(p); symlinkSync(outside, p); }],
+        ['mode 664', () => chmodSync(p, 0o664)],
+        ['mode 646', () => chmodSync(p, 0o646)],
+        ['an empty folder in its place', () => { rmSync(p); folder(p); }],
+      ];
+      for (const [what, make] of cases) {
+        const label = `${rel}: ${what}`;
+        await t.test(label, async () => {
+          try {
+            make();
+            const listed = statusWithoutTheFlags(fx).split('\n').filter(Boolean).map((l) => l.slice(3));
+            assert.deepEqual(listed.filter((x) => !RECORDED.includes(x)), [], `fixture (${label}): git status lists another file, so the tree check alone would refuse: ${listed.join(', ')}`);
+            const r = await refusedBeforeKey(fx, SIM('src-wrap'), label);
+            assert.ok(lastLine(r.err).includes(rel), `${label}: the refusal does not name ${rel}: ${lastLine(r.err)}`);
+          } finally { restore(); }
+        });
+      }
+    }
+    await simulated(fx, 'src-wrap', 'the three files restored: regular files of this user, mode 644');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// R2b-3b part 2: the owner's rulings of 2026-12-12 (Q1, Q2, Q4; each the recommended option).
+
+/** git status with residual 1's contract flags (-c core.excludesFile=/dev/null, --ignore-submodules=none) in the
+ *  caller's configuration (the fixture's HOME), plus -c core.attributesFile=/dev/null when `attributesOff`. A case of
+ *  Q4 proves something only when this lists nothing: the flags already in the contract would let it through. */
+function statusWithTheFlags(fx, { attributesOff = false } = {}) {
+  const r = spawnSync('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.excludesFile=/dev/null',
+    ...(attributesOff ? ['-c', 'core.attributesFile=/dev/null'] : []),
+    'status', '--porcelain=v1', '--untracked-files=all', '--ignore-submodules=none'],
+  { cwd: fx.repo, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: fx.home, GIT_CONFIG_NOSYSTEM: '1' } });
+  assert.equal(r.status, 0, `fixture: git status failed: ${r.stderr}`);
+  return r.stdout;
+}
+
+// Q1: ethers loads after the walk. run-step.mjs imported ethers statically (getAddress, parseEther), and with-key.mjs,
+// which it imports for cheminSur, did too: a module planted in node_modules ran before any check. Contract: run-step
+// loads no ethers module before it has walked under rule F the folder of the ethers package it will load and the folder
+// of each package of ethers' package.json dependencies as resolved from there (at least @noble/curves, @noble/hashes and
+// aes-js). The fixture's node_modules, a link to this worktree's, is replaced by a folder of full copies; in the copies
+// of ethers and @noble/hashes the modules every import of them reaches end with a planted line that appends its name to
+// a marker file outside the tree: no line in the marker after a run means no planted code ran.
+
+let plants = 0;
+/** Appends to a module a line that records in `marker` that it was loaded, in the module's own syntax. */
+function plant(file, marker, label, esm) {
+  assert.ok(existsSync(file), `fixture: ${file} does not exist, a plant there would prove nothing`);
+  const binding = `plantedAppend${++plants}`;
+  appendFileSync(file, esm
+    ? `\nimport { appendFileSync as ${binding} } from 'node:fs';\n${binding}(${JSON.stringify(marker)}, ${JSON.stringify(`${label}\n`)});\n`
+    : `\nrequire('node:fs').appendFileSync(${JSON.stringify(marker)}, ${JSON.stringify(`${label}\n`)});\n`);
+}
+
+/** The fixture's node_modules link replaced by a folder of copies, ethers and @noble/hashes planted. */
+function plantModules(fx) {
+  const modules = join(fx.repo, 'node_modules');
+  assert.ok(lstatSync(modules).isSymbolicLink(), 'fixture: node_modules is not the link copyTree makes');
+  rmSync(modules); // the link, not its target
+  mkdirSync(modules);
+  for (const name of readdirSync(join(RACINE, 'node_modules'))) {
+    if (name.startsWith('.')) continue; // npm's own lock file
+    cpSync(join(RACINE, 'node_modules', name), join(modules, name), { recursive: true });
+  }
+  const marker = join(fx.base, 'loaded');
+  for (const build of ['lib.esm', 'lib.commonjs']) {
+    for (const m of ['index.js', '_version.js']) plant(join(modules, 'ethers', build, m), marker, `ethers ${build}/${m}`, build === 'lib.esm');
+  }
+  plant(join(modules, '@noble', 'hashes', 'esm', 'utils.js'), marker, '@noble/hashes esm/utils.js', true);
+  plant(join(modules, '@noble', 'hashes', 'utils.js'), marker, '@noble/hashes utils.js', false);
+  normalize(fx.repo);
+  return {
+    modules,
+    loaded: () => (existsSync(marker) ? readFileSync(marker, 'utf8').split('\n').filter(Boolean) : []),
+    forget: () => rmSync(marker, { force: true }),
+  };
+}
+
+test('Q1: run-step loads ethers only after walking the ethers it will load and its dependencies: a planted module in a group-writable folder never runs, and the run is refused before any key, naming the folder', async (t) => {
+  await withFixture({}, async (fx) => {
+    const p = plantModules(fx);
+    // control: the copies, nothing group-writable, are accepted, and the planted lines run when ethers loads
+    await simulated(fx, 'src-wrap', 'control: node_modules copied and planted, nothing group-writable');
+    const seen = p.loaded();
+    assert.ok(seen.some((l) => l.startsWith('ethers ')), `fixture: the planted ethers did not run in an accepted run: ${JSON.stringify(seen)}`);
+    assert.ok(seen.some((l) => l.startsWith('@noble/hashes ')), `fixture: the planted @noble/hashes did not run in an accepted run: ${JSON.stringify(seen)}`);
+    for (const name of ['ethers', '@noble/hashes', '@noble/curves', 'aes-js']) {
+      const dir = join(p.modules, name);
+      const label = `${name} in node_modules group-writable (775)`;
+      await t.test(label, async () => {
+        p.forget();
+        const mode = lstatSync(dir).mode & 0o7777;
+        chmodSync(dir, 0o775);
+        let r;
+        try { r = await refusedBeforeKey(fx, SIM('src-wrap'), label); } finally { chmodSync(dir, mode); }
+        assert.deepEqual(p.loaded(), [], `${label}: a planted module ran: ethers or a dependency was loaded before the walk refused`);
+        const last = lastLine(r.err);
+        assert.ok(last.includes(dir) || last.includes(realpathSync.native(dir)), `${label}: the refusal does not name ${dir}: ${last}`);
+      });
+    }
+    p.forget();
+    await simulated(fx, 'src-wrap', 'the folders restored to their modes');
+  });
+});
+
+// Q2: absent recorded files. An absent pin is refused today; an absent tracker or corridor-reference.json was digested
+// as "absent" and the run went on. Contract: each of the three absent is refused before any key is read, naming it.
+test('Q2: an absent tracker (either) or an absent corridor-reference.json is refused before any key, naming it, as an absent pin is; all present, the run is accepted', async (t) => {
+  await withFixture({}, async (fx) => {
+    await simulated(fx, 'src-wrap', 'control: the four recorded files present');
+    for (const rel of [PIN, PRIVATE_TRACKER, PUBLIC_TRACKER, REFERENCE]) {
+      const label = `${rel} absent${rel === PIN ? ' (refused today, the reference of the three others)' : ''}`;
+      await t.test(label, async () => {
+        const p = join(fx.repo, rel);
+        const original = readFileSync(p);
+        try {
+          rmSync(p);
+          // git status lists the deletion only, a path the clean-tree check lets differ: the tree check cannot refuse it
+          const listed = statusWithTheFlags(fx).split('\n').filter(Boolean);
+          assert.deepEqual(listed, [` D ${rel}`], `fixture (${label}): git status does not list the deletion alone: ${listed.join(', ')}`);
+          const r = await refusedBeforeKey(fx, SIM('src-wrap'), label);
+          assert.ok(lastLine(r.err).includes(rel), `${label}: the refusal does not name ${rel}: ${lastLine(r.err)}`);
+        } finally { writeFileSync(p, original); chmodSync(p, 0o644); }
+      });
+    }
+    await simulated(fx, 'src-wrap', 'the four recorded files restored');
+  });
+});
+
+// Q4: three more ways to hide a file from the clean-tree check, past residual 1's flags (measured on git 2.54.0, each
+// proven again below on the fixture). Contract: an ignored or excluded untracked file under test-layerzero/ (the src,
+// test and script folder of profile lz), scripts/ or examples/corridor-fx/ is refused before any key, whatever rule
+// ignores it; a same-size edit of a tracked source that a clean filter hides is refused before any key, whether the
+// filter comes from a global core.attributesFile or from .git/info/attributes with its driver in .git/config, and
+// whether or not the caller's own git status has since refreshed the index under the filter (after which git status
+// trusts the recorded stat, even with -c core.attributesFile=/dev/null); the committed .gitignore's root build and
+// dependency folders stay accepted.
+test('Q4: an untracked file under test-layerzero/, scripts/ or examples/corridor-fx/ hidden by an ignore rule of the tree (a .gitignore that ignores itself, .git/info/exclude, a rule of the committed .gitignore) is refused before any key, naming it; the rule with nothing hidden is accepted', async (t) => {
+  await withFixture({}, async (fx) => {
+    const exclude = join(fx.repo, '.git', 'info', 'exclude');
+    const excludeBefore = readFileSync(exclude, 'utf8');
+    // a file of mode 644 in folders writable by no one else, whatever the umask
+    const put = (rel, text) => {
+      const p = join(fx.repo, rel);
+      mkdirSync(dirname(p), { recursive: true });
+      for (let d = dirname(p); d.startsWith(fx.repo + sep); d = dirname(d)) chmodSync(d, lstatSync(d).mode & 0o7755);
+      writeFileSync(p, text);
+      chmodSync(p, 0o644);
+    };
+    const drop = (...rels) => { for (const rel of rels) rmSync(join(fx.repo, rel), { recursive: true, force: true }); };
+    const excluding = (line) => writeFileSync(exclude, `${excludeBefore}${line}\n`);
+    const sol = '// SPDX-License-Identifier: MIT\npragma solidity 0.8.28;\n\ncontract HiddenStep {}\n';
+    const mjs = '// SPDX-License-Identifier: AGPL-3.0\nexport const hidden = true;\n';
+    // label; set: the rule and the hidden file; unset; control: the rule alone, nothing hidden (null when the rule is
+    // itself a hidden file); named: what the refusal must name
+    const cases = [
+      { label: 'a .gitignore under test-layerzero/ that ignores itself and a .sol beside it',
+        set: () => { put('test-layerzero/.gitignore', '.gitignore\nHiddenStep.s.sol\n'); put('test-layerzero/HiddenStep.s.sol', sol); },
+        unset: () => drop('test-layerzero/.gitignore', 'test-layerzero/HiddenStep.s.sol'),
+        control: null, named: /test-layerzero\/(\.gitignore|HiddenStep\.s\.sol)/ },
+      { label: "a .sol under test-layerzero/ excluded through the tree's .git/info/exclude",
+        set: () => { excluding('HiddenStep.s.sol'); put('test-layerzero/HiddenStep.s.sol', sol); },
+        unset: () => { writeFileSync(exclude, excludeBefore); drop('test-layerzero/HiddenStep.s.sol'); },
+        control: () => excluding('HiddenStep.s.sol'), named: /test-layerzero\/HiddenStep\.s\.sol/ },
+      { label: "a module under scripts/ excluded through the tree's .git/info/exclude",
+        set: () => { excluding('/scripts/hidden-helper.mjs'); put('scripts/hidden-helper.mjs', mjs); },
+        unset: () => { writeFileSync(exclude, excludeBefore); drop('scripts/hidden-helper.mjs'); },
+        control: () => excluding('/scripts/hidden-helper.mjs'), named: /scripts\/hidden-helper\.mjs/ },
+      { label: 'a .gitignore under examples/corridor-fx/ that ignores itself and a module beside it',
+        set: () => { put('examples/corridor-fx/.gitignore', '.gitignore\nhidden-step.mjs\n'); put('examples/corridor-fx/hidden-step.mjs', mjs); },
+        unset: () => drop('examples/corridor-fx/.gitignore', 'examples/corridor-fx/hidden-step.mjs'),
+        control: null, named: /examples\/corridor-fx\/(\.gitignore|hidden-step\.mjs)/ },
+      { label: "a .sol under test-layerzero/out/, ignored by the committed .gitignore's out/ rule (forge's src folder is test-layerzero)",
+        set: () => {
+          put('test-layerzero/out/HiddenStep.s.sol', sol);
+          assert.match(fx.git(['-c', 'core.excludesFile=/dev/null', 'check-ignore', '-v', 'test-layerzero/out/HiddenStep.s.sol']), /^\.gitignore:\d+:out\/\t/,
+            'fixture: the committed .gitignore does not ignore test-layerzero/out/');
+        },
+        unset: () => drop('test-layerzero/out'),
+        control: null, named: /test-layerzero\/out\// },
+    ];
+    await simulated(fx, 'src-wrap', 'control: nothing hidden');
+    for (const c of cases) {
+      await t.test(c.label, async () => {
+        try {
+          c.set();
+          assert.equal(statusWithTheFlags(fx), '', `fixture (${c.label}): git status with residual 1's flags lists the file, so the case proves nothing`);
+          const r = await refusedBeforeKey(fx, SIM('src-wrap'), c.label);
+          assert.match(lastLine(r.err), c.named, `${c.label}: the refusal does not name the hidden file: ${lastLine(r.err)}`);
+        } finally { c.unset(); }
+        if (c.control) {
+          try {
+            c.control();
+            await simulated(fx, 'src-wrap', `${c.label}: the rule in place, nothing hidden`);
+          } finally { c.unset(); }
+        }
+      });
+    }
+    // the committed .gitignore's root build folders are not a refusal (node_modules is the fixture's link). Round 3: the
+    // dependency folders lib/oz4/, lib/solidity-bytes-utils/ and lib/layerzero-v2/ left this case: under the lead's
+    // ruling R2 an untracked entry directly under lib/ is accepted only when scripts/corridor-deps.json names it, and this
+    // fixture's names lib/fixture-dep alone; the R2 test below accepts the three, fetched and named as in this repository.
+    await t.test("files in the committed .gitignore's root build folders are accepted", async () => {
+      const files = ['out-lz/RedeploySource.s.sol/RedeploySource.json', 'cache-lz/solidity-files-cache.json',
+        'broadcast/RedeploySource.s.sol/11155111/run-latest.json'];
+      try {
+        for (const rel of files) {
+          put(rel, '{}\n');
+          assert.match(fx.git(['-c', 'core.excludesFile=/dev/null', 'check-ignore', '-v', rel]), /^\.gitignore:\d+:/, `fixture: the committed .gitignore does not ignore ${rel}`);
+        }
+        normalize(fx.repo);
+        await simulated(fx, 'src-wrap', 'a file in each of out-lz/, cache-lz/, broadcast/');
+      } finally { drop('out-lz', 'cache-lz', 'broadcast'); }
+    });
+    await simulated(fx, 'src-wrap', 'every rule and file removed');
+  });
+});
+
+test('Q4: a same-size edit of a tracked test-layerzero/ source hidden by a clean filter (a global core.attributesFile, or .git/info/attributes with the filter in .git/config), the index refreshed under the filter or not, is refused before any key, naming the file; the filter set and the file unedited is accepted', async (t) => {
+  await withFixture({}, async (fx) => {
+    const p = join(fx.repo, SOL);
+    const original = readFileSync(p, 'utf8');
+    // the edit inverts the first owner check; the filter gives git the committed text back
+    const from = 'if (msg.sender != owner) revert NotOwner(msg.sender);';
+    const to = 'if (msg.sender == owner) revert NotOwner(msg.sender);';
+    assert.ok(original.includes(from) && !original.includes('msg.sender == owner'), `fixture: ${SOL} does not hold the owner check the edit inverts`);
+    const edited = original.replace(from, to);
+    assert.equal(Buffer.byteLength(edited), Buffer.byteLength(original), 'fixture: the edit changes the size of the file');
+    const filter = join(fx.base, 'clean-filter');
+    writeFileSync(filter, "#!/bin/sh\n# a clean filter that hands git the committed text\nexec sed 's/msg\\.sender == owner/msg.sender != owner/g'\n");
+    chmodSync(filter, 0o700);
+    // the attribute names the one file (another source holds the inverted text and would show as changed)
+    const attribute = `${SOL} filter=hide\n`;
+    const attrs = join(fx.base, 'caller-attributes');
+    writeFileSync(attrs, attribute);
+    chmodSync(attrs, 0o600);
+    const gitconfig = join(fx.home, '.gitconfig');
+    const infoAttributes = join(fx.repo, '.git', 'info', 'attributes');
+    const sources = [
+      ['a global core.attributesFile, the filter in HOME/.gitconfig',
+        () => { writeFileSync(gitconfig, `[core]\n\tattributesFile = ${attrs}\n[filter "hide"]\n\tclean = ${filter}\n`); chmodSync(gitconfig, 0o600); },
+        () => rmSync(gitconfig, { force: true })],
+      [".git/info/attributes, the filter in the tree's .git/config",
+        () => { writeFileSync(infoAttributes, attribute); fx.git(['config', 'filter.hide.clean', filter]); },
+        () => { rmSync(infoAttributes, { force: true }); spawnSync('git', ['config', '--unset-all', 'filter.hide.clean'], { cwd: fx.repo, env: gitEnv(fx.home) }); }],
+    ];
+    const write = (text) => { writeFileSync(p, text); chmodSync(p, 0o644); };
+    // the caller's own git status, as a shell runs it: it takes the index lock and records the edited file's stat
+    // against the committed blob
+    const callerStatus = () => {
+      const r = spawnSync('git', ['status', '--porcelain'], { cwd: fx.repo, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: fx.home, GIT_CONFIG_NOSYSTEM: '1' } });
+      assert.equal(r.status, 0, `fixture: the caller's git status failed: ${r.stderr}`);
+    };
+    await simulated(fx, 'src-wrap', 'control: no filter, the file unedited');
+    for (const [source, set, unset] of sources) {
+      for (const refreshed of [false, true]) {
+        const label = `a same-size edit of ${SOL} hidden by a clean filter from ${source}${refreshed ? ', the index refreshed under the filter' : ''}`;
+        await t.test(label, async () => {
+          set();
+          try {
+            await simulated(fx, 'src-wrap', `${label}: control, the filter set and the file unedited`);
+            write(edited);
+            if (refreshed) {
+              // the file's time set before the index is written: git then trusts the stat it records
+              const past = new Date(Date.now() - 10000);
+              utimesSync(p, past, past);
+              callerStatus();
+            }
+            assert.equal(statusWithTheFlags(fx), '', `fixture (${label}): git status with residual 1's flags lists the edit, so the case proves nothing`);
+            if (refreshed || source.startsWith('.git/')) {
+              assert.equal(statusWithTheFlags(fx, { attributesOff: true }), '', `fixture (${label}): git status with -c core.attributesFile=/dev/null lists the edit, so the case proves nothing beyond that flag`);
+            }
+            const r = await refusedBeforeKey(fx, SIM('src-wrap'), label);
+            assert.ok(lastLine(r.err).includes(SOL), `${label}: the refusal does not name ${SOL}: ${lastLine(r.err)}`);
+          } finally { write(original); unset(); }
+        });
+      }
+    }
+    await simulated(fx, 'src-wrap', 'the filters removed and the file restored');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// R2b-3b part 3: the developer's two reported gaps, ruled by the lead to close in this unit.
+// Gap 1: forge reads more of the tree than the three source folders: profile lz compiles the contracts/ sources that
+// test-layerzero's sources import, and reads the root foundry.toml (its settings and remappings). Contract: every
+// tracked file of the tree, gitlinks and the four recorded files skipped, is compared with the index by its bytes,
+// without filters; an untracked file is still refused in the three source folders only.
+// Gap 2 (with Q1): the walk goes inside each package: every folder and file inside the ethers package and inside each of
+// its dependencies' packages belongs to the user or root and is writable by neither group nor others, checked before any
+// of their code loads and before any key is read.
+
+test("part 3, gap 1: a same-size edit of a tracked file outside the three source folders that forge reads (a contracts/ source that test-layerzero sources import, the root foundry.toml), hidden by a clean filter from .git/info/attributes with its driver in .git/config and the index refreshed by the caller's git status, is refused before any key, naming the file; the filter set and the file unedited is accepted", async (t) => {
+  await withFixture({}, async (fx) => {
+    const infoAttributes = join(fx.repo, '.git', 'info', 'attributes');
+    // the caller's own git status, as a shell runs it: it takes the index lock and records the edited file's stat
+    // against the committed blob
+    const callerStatus = () => {
+      const r = spawnSync('git', ['status', '--porcelain'], { cwd: fx.repo, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: fx.home, GIT_CONFIG_NOSYSTEM: '1' } });
+      assert.equal(r.status, 0, `fixture: the caller's git status failed: ${r.stderr}`);
+    };
+    const EXTRACTOR = 'contracts/extractors/ERC20TransferExtractor.sol';
+    const cases = [
+      // the sender a policy screens becomes the receiver
+      { rel: EXTRACTOR, why: 'a contracts/ source that test-layerzero sources import',
+        from: 'IPolicyManager.Parameter(PARAM_FROM, abi.encode(from));', to: 'IPolicyManager.Parameter(PARAM_FROM, abi.encode(to  ));',
+        fixture: () => {
+          const importers = readdirSync(join(fx.repo, 'test-layerzero')).filter((n) => n.endsWith('.sol')
+            && readFileSync(join(fx.repo, 'test-layerzero', n), 'utf8').includes(`"../${EXTRACTOR}"`));
+          assert.ok(importers.length > 0, `fixture: no test-layerzero source imports ../${EXTRACTOR}`);
+        } },
+      // profile lz compiled for another EVM
+      { rel: 'foundry.toml', why: "the root foundry.toml, read for profile lz's settings and remappings", after: '[profile.lz]',
+        from: 'evm_version = "cancun"', to: 'evm_version = "london"', fixture: () => {} },
+    ];
+    await simulated(fx, 'src-wrap', 'control: no filter, nothing edited');
+    let n = 0;
+    for (const c of cases) {
+      const label = `a same-size edit of ${c.rel} (${c.why}) hidden by a clean filter from .git/info/attributes, the index refreshed by the caller's git status`;
+      await t.test(label, async () => {
+        const p = join(fx.repo, c.rel);
+        const original = readFileSync(p, 'utf8');
+        fx.git(['ls-files', '--error-unmatch', c.rel]); // tracked
+        c.fixture();
+        const start = c.after ? original.indexOf(c.after) : 0;
+        const at = start >= 0 ? original.indexOf(c.from, start) : -1;
+        assert.ok(at >= 0 && !original.includes(c.to), `fixture: ${c.rel} does not hold the text the edit changes, or already holds the edited text`);
+        const edited = original.slice(0, at) + c.to + original.slice(at + c.from.length);
+        assert.equal(Buffer.byteLength(edited), Buffer.byteLength(original), `fixture: the edit changes the size of ${c.rel}`);
+        // the clean filter hands git the committed text wherever the file holds the edited one
+        const filter = join(fx.base, `clean-filter-${++n}`);
+        writeFileSync(filter, `#!${process.execPath}\nlet s = '';\nprocess.stdin.setEncoding('utf8');\nprocess.stdin.on('data', (c) => { s += c; });\nprocess.stdin.on('end', () => process.stdout.write(s.split(${JSON.stringify(c.to)}).join(${JSON.stringify(c.from)})));\n`);
+        chmodSync(filter, 0o700);
+        const mode = lstatSync(p).mode & 0o777;
+        const write = (text) => { writeFileSync(p, text); chmodSync(p, mode); };
+        writeFileSync(infoAttributes, `${c.rel} filter=hide\n`);
+        fx.git(['config', 'filter.hide.clean', filter]);
+        try {
+          await simulated(fx, 'src-wrap', `${label}: control, the filter set and the file unedited`);
+          write(edited);
+          // the file's time set before the index is written: git then trusts the stat it records
+          const past = new Date(Date.now() - 10000);
+          utimesSync(p, past, past);
+          callerStatus();
+          assert.equal(statusWithTheFlags(fx, { attributesOff: true }), '', `fixture (${label}): git status with -c core.attributesFile=/dev/null lists the edit, so the case proves nothing`);
+          const r = await refusedBeforeKey(fx, SIM('src-wrap'), label);
+          assert.ok(lastLine(r.err).includes(c.rel), `${label}: the refusal does not name ${c.rel}: ${lastLine(r.err)}`);
+        } finally {
+          write(original);
+          rmSync(infoAttributes, { force: true });
+          spawnSync('git', ['config', '--unset-all', 'filter.hide.clean'], { cwd: fx.repo, env: gitEnv(fx.home) });
+        }
+      });
+    }
+    await simulated(fx, 'src-wrap', 'the filter removed and the files restored');
+  });
+});
+
+test('part 3, gap 2: run-step refuses a folder or a module inside ethers or inside a dependency of ethers that group or others may write, before any key and before any of their code loads, naming it; the same tree with modes 755 and 644 is accepted', async (t) => {
+  await withFixture({}, async (fx) => {
+    const p = plantModules(fx);
+    // control: the copies (folders 755, files 644) are accepted, and the planted lines run when ethers loads
+    await simulated(fx, 'src-wrap', 'control: node_modules copied and planted, modes 755 and 644');
+    const seen = p.loaded();
+    assert.ok(seen.some((l) => l.startsWith('ethers ')) && seen.some((l) => l.startsWith('@noble/hashes ')), `fixture: the planted modules did not run in an accepted run: ${JSON.stringify(seen)}`);
+    const ethers = join(p.modules, 'ethers');
+    const hashes = join(p.modules, '@noble', 'hashes');
+    const cases = [
+      ['a folder inside ethers, lib.esm, group-writable (775)', join(ethers, 'lib.esm'), 0o775],
+      ['a module inside ethers, lib.esm/_version.js, group-writable (664)', join(ethers, 'lib.esm', '_version.js'), 0o664],
+      ['a folder inside @noble/hashes, esm, group-writable (775)', join(hashes, 'esm'), 0o775],
+      ['a module inside @noble/hashes, esm/utils.js, writable by others (646)', join(hashes, 'esm', 'utils.js'), 0o646],
+    ];
+    for (const [label, path, unsafe] of cases) {
+      await t.test(label, async () => {
+        p.forget();
+        const mode = lstatSync(path).mode & 0o7777;
+        assert.equal(mode & 0o022, 0, `fixture: ${path} is already writable by group or others`);
+        chmodSync(path, unsafe);
+        let r;
+        try { r = await refusedBeforeKey(fx, SIM('src-wrap'), label); } finally { chmodSync(path, mode); }
+        assert.deepEqual(p.loaded(), [], `${label}: a planted module ran: ethers or a dependency was loaded before the walk refused`);
+        const last = lastLine(r.err);
+        assert.ok(last.includes(path) || last.includes(realpathSync.native(path)), `${label}: the refusal does not name ${path}: ${last}`);
+      });
+    }
+    p.forget();
+    await simulated(fx, 'src-wrap', 'the folders and modules restored to their modes');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// R2b-3b round 3: the lead's rulings of 2026-12-12 on the reviews of c980fbc2. R1, R2, R4 and R5 here; R3 (the link rule
+// inside a walked package) and R4 run directly in scripts/with-key.test.mjs.
+//
+// R1 (the reviewer's finding 1, the security reviewer's F1). git status looks into a submodule through the submodule's
+// own .git, index, config and info/attributes, which run-step did not check, and its byte check skipped gitlinks: an
+// edit inside lib/forge-std, which every corridor script compiles through, could hide. Measured on git 2.54.0 with
+// run-step's flags, then proven again on the fixture by each case: the edit hides when the submodule's .git is removed or
+// its folder is empty, under an assume-unchanged or skip-worktree flag of its own index, behind a clean filter of its own
+// info/attributes and config, under the caller's core.trustctime=false or core.checkStat=minimal with the mtime
+// restored, and when its own core.worktree names an unedited copy elsewhere; a moved HEAD stays visible. Contract: for
+// each gitlink of the tree's index, refused before any key, naming the submodule's path, unless the submodule is checked
+// out (its .git present and a git directory), its HEAD is the recorded gitlink, every entry of its own index reads H in
+// git ls-files -v, and every file of the gitlink's commit (git ls-tree -r) hashes as on disk, without filters, to its
+// blob; run-step's git calls also pin core.trustctime=true and core.checkStat=default. The fixture lays the submodules
+// out as a clone does (git folders absorbed under the tree's .git/modules, core.worktree set): lib/forge-std with this
+// worktree's own forge-std files; lib/openzeppelin-contracts with a few of its files and, as in this worktree, its own
+// nested gitlinks recorded and not checked out; and a third gitlink, outside .gitmodules, at a path with a space.
+
+const FORGE_STD = 'lib/forge-std';
+const OZ = 'lib/openzeppelin-contracts';
+const ODD = 'lib/odd dep';
+
+/** The files of this worktree's checkout of the submodule `rel` as on disk (only the paths `only` names, when given), and
+ *  the nested gitlinks its own index records. */
+function checkedOut(rel, only) {
+  const r = spawnSync('git', ['-C', join(RACINE, rel), 'ls-files', '-s', '-z'],
+    { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: tmpdir(), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' } });
+  assert.equal(r.status, 0, `fixture: ${rel} is not a checked-out submodule of this worktree: ${r.stderr}`);
+  const files = {}, nested = [];
+  for (const entry of r.stdout.split('\0').filter(Boolean)) {
+    const m = /^(\d{6}) [0-9a-f]+ \d\t(.+)$/s.exec(entry);
+    assert.ok(m && m[1] !== '120000', `fixture: ${rel} holds an entry this fixture does not copy: ${entry}`);
+    if (m[1] === '160000') nested.push(m[2]);
+    else if (!only || only.includes(m[2])) files[m[2]] = { bytes: readFileSync(join(RACINE, rel, m[2])), mode: m[1] === '100755' ? 0o755 : 0o644 };
+  }
+  if (only) assert.deepEqual(Object.keys(files).sort(), [...only].sort(), `fixture: ${rel} does not hold ${only.join(', ')}`);
+  return { files, nested };
+}
+
+/** A repository at `rel` in the fixture tree holding `files`, its own commit recording the gitlinks `nested`, left not
+ *  checked out (empty folders, as a clone without --recursive leaves them); committed in the tree as a gitlink and, when
+ *  `absorb`, its git folder moved under the tree's .git/modules (git submodule absorbgitdirs: <rel>/.git becomes a file
+ *  naming it, and its config sets core.worktree, as in this worktree). Returns its folder. */
+function addSubmodule(fx, rel, files, { nested = [], absorb = true } = {}) {
+  const dir = join(fx.repo, rel);
+  mkdirSync(dir, { recursive: true });
+  for (const [p, { bytes, mode }] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, p)), { recursive: true });
+    writeFileSync(join(dir, p), bytes);
+    chmodSync(join(dir, p), mode);
+  }
+  git(dir, fx.home, ['init', '-q', '--initial-branch=main']);
+  for (const n of nested) {
+    const nd = join(dir, n);
+    mkdirSync(nd, { recursive: true });
+    writeFileSync(join(nd, 'README.md'), `${n}, a nested submodule of the fixture\n`);
+    git(nd, fx.home, ['init', '-q', '--initial-branch=main']);
+    git(nd, fx.home, ['add', '-A']);
+    git(nd, fx.home, ['commit', '-q', '--no-verify', '-m', n]);
+  }
+  git(dir, fx.home, ['-c', 'advice.addEmbeddedRepo=false', 'add', '-A']);
+  git(dir, fx.home, ['commit', '-q', '--no-verify', '-m', `${rel} of the fixture`]);
+  for (const n of nested) { rmSync(join(dir, n), { recursive: true, force: true }); mkdirSync(join(dir, n)); }
+  fx.git(['-c', 'advice.addEmbeddedRepo=false', 'add', rel]);
+  fx.git(['commit', '-q', '--no-verify', '-m', `${rel} as a submodule`]);
+  if (absorb) {
+    fx.git(['submodule', 'absorbgitdirs', rel]);
+    assert.ok(lstatSync(join(dir, '.git')).isFile(), `fixture: ${rel}/.git is not the file a clone leaves`);
+  }
+  assert.equal(git(dir, fx.home, ['rev-parse', 'HEAD']), fx.git(['rev-parse', `:${rel}`]), `fixture: ${rel} is not checked out at its gitlink`);
+  return dir;
+}
+
+/** A same-size edit of the file `rel` of the folder `dir`: `from` (found once) becomes `to`. */
+function sameSize(dir, rel, from, to) {
+  const p = join(dir, rel);
+  const original = readFileSync(p, 'utf8');
+  assert.equal(original.split(from).length, 2, `fixture: ${rel} does not hold "${from}" once`);
+  assert.ok(!original.includes(to), `fixture: ${rel} already holds "${to}"`);
+  assert.equal(Buffer.byteLength(from), Buffer.byteLength(to), `fixture: the edit of ${rel} changes its size`);
+  return {
+    p, from, to, original,
+    edit: () => writeFileSync(p, original.replace(from, to)), // in place: the same inode, the mode kept
+    restore: () => writeFileSync(p, original),
+  };
+}
+
+/** Round 2's view of the tree: git status with run-step's flags in the caller's configuration lists nothing, and git ls-files
+ *  --others without an exclude option lists nothing under `under`. A case proves something only then. */
+function unseenByRound2(fx, label, under) {
+  assert.equal(statusWithTheFlags(fx, { attributesOff: true }), '', `fixture (${label}): git status with run-step's flags lists the change, so the case proves nothing`);
+  const others = fx.git(['-c', 'core.excludesFile=/dev/null', 'ls-files', '-z', '--others', '--directory', '--no-empty-directory']).split('\0').filter(Boolean);
+  assert.deepEqual(others.filter((p) => p === under || p.startsWith(`${under}/`)), [], `fixture (${label}): git ls-files --others lists a file under ${under}, so the case proves nothing`);
+}
+
+test('R1: a submodule not checked out, off its gitlink, with a flagged entry in its own index, or with a file whose bytes differ from the gitlink\'s commit (hidden by its own filter, by the caller\'s stat settings, by its own core.worktree) is refused before any key, naming it; the submodules checked out and untouched are accepted', async (t) => {
+  await withFixture({}, async (fx) => {
+    const forgeStd = checkedOut(FORGE_STD);
+    const oz = checkedOut(OZ, ['.gitmodules', 'contracts/access/Ownable.sol', 'contracts/utils/Context.sol']);
+    assert.ok(oz.nested.length > 0, `fixture: ${OZ} records no nested gitlink in this worktree`);
+    for (const n of oz.nested) assert.deepEqual(readdirSync(join(RACINE, OZ, n)), [], `fixture: ${OZ}/${n} is checked out in this worktree; the fixture leaves it empty`);
+    const fs = addSubmodule(fx, FORGE_STD, forgeStd.files);
+    const ozDir = addSubmodule(fx, OZ, oz.files, { nested: oz.nested });
+    const odd = addSubmodule(fx, ODD, { 'src/Odd.sol': { bytes: '// SPDX-License-Identifier: MIT\npragma solidity 0.8.28;\n\ncontract Odd { uint256 x = 1; }\n', mode: 0o644 } }, { absorb: false });
+    normalize(fx.repo);
+    const gitIn = (dir, args) => git(dir, fx.home, args);
+    // the caller's own git status in a submodule, as a shell runs it: it refreshes the submodule's index
+    const callerStatusIn = (dir) => {
+      const r = spawnSync('git', ['status', '--porcelain'], { cwd: dir, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: fx.home, GIT_CONFIG_NOSYSTEM: '1' } });
+      assert.equal(r.status, 0, `fixture: the caller's git status in ${dir} failed: ${r.stderr}`);
+    };
+    const gitconfig = join(fx.home, '.gitconfig');
+    const script = sameSize(fs, 'src/Script.sol', 'bool public IS_SCRIPT = true;', 'bool public IS_SCRIPT = 0==0;');
+    const vm = sameSize(fs, 'src/Vm.sol', 'function startBroadcast(address signer) external;', 'function startBroadcast(address sender) external;');
+    const ownable = sameSize(ozDir, 'contracts/access/Ownable.sol', 'if (owner() != _msgSender()) {', 'if (owner() == _msgSender()) {');
+    const oddSol = sameSize(odd, 'src/Odd.sol', 'uint256 x = 1;', 'uint256 x = 2;');
+    const dotGit = join(fs, '.git');
+    const dotGitBytes = readFileSync(dotGit);
+    const T = Math.floor(Date.now() / 1000) - 3600; // a whole second in the past: an mtime restored to it is the same to the nanosecond
+    // the clean filter of 1c: it hands git the committed text wherever the file holds the edited one
+    const filter = join(fx.base, 'clean-filter-r1');
+    writeFileSync(filter, `#!${process.execPath}\nlet s = '';\nprocess.stdin.setEncoding('utf8');\nprocess.stdin.on('data', (c) => { s += c; });\nprocess.stdin.on('end', () => process.stdout.write(s.split(${JSON.stringify(script.to)}).join(${JSON.stringify(script.from)})));\n`);
+    chmodSync(filter, 0o700);
+    const attributes = join(gitIn(fs, ['rev-parse', '--absolute-git-dir']), 'info', 'attributes');
+    const worktreeBefore = gitIn(fs, ['config', '--get', 'core.worktree']);
+    const copy = join(fx.base, 'forge-std-unedited-copy');
+
+    // label; rel: the submodule the refusal must name; set, unset; seen: round 2's git status already lists the change
+    const cases = [
+      { label: `1a: ${FORGE_STD}/.git (the file naming its git folder) removed and src/Script.sol edited, same size`, rel: FORGE_STD,
+        set: () => { rmSync(dotGit); script.edit(); },
+        unset: () => { script.restore(); writeFileSync(dotGit, dotGitBytes); chmodSync(dotGit, 0o644); } },
+      { label: `1a: ${FORGE_STD}/.git removed, nothing edited: not checked out`, rel: FORGE_STD,
+        set: () => rmSync(dotGit),
+        unset: () => { writeFileSync(dotGit, dotGitBytes); chmodSync(dotGit, 0o644); } },
+      { label: `1a: ${FORGE_STD} an empty folder, as a clone that did not fetch its submodules leaves it`, rel: FORGE_STD,
+        set: () => { renameSync(fs, join(fx.base, 'forge-std-aside')); folder(fs, 0o755); },
+        unset: () => { rmSync(fs, { recursive: true, force: true }); renameSync(join(fx.base, 'forge-std-aside'), fs); } },
+      { label: `1b: src/Script.sol flagged assume-unchanged in ${FORGE_STD}'s own index, edited, same size`, rel: FORGE_STD,
+        set: () => { gitIn(fs, ['update-index', '--assume-unchanged', 'src/Script.sol']); script.edit(); },
+        unset: () => { script.restore(); gitIn(fs, ['update-index', '--no-assume-unchanged', 'src/Script.sol']); } },
+      { label: `1b: src/Vm.sol flagged skip-worktree in ${FORGE_STD}'s own index, edited, same size`, rel: FORGE_STD,
+        set: () => { gitIn(fs, ['update-index', '--skip-worktree', 'src/Vm.sol']); vm.edit(); },
+        unset: () => { vm.restore(); gitIn(fs, ['update-index', '--no-skip-worktree', 'src/Vm.sol']); } },
+      { label: `1b: src/Vm.sol flagged skip-worktree in ${FORGE_STD}'s own index, unedited`, rel: FORGE_STD,
+        set: () => gitIn(fs, ['update-index', '--skip-worktree', 'src/Vm.sol']),
+        unset: () => gitIn(fs, ['update-index', '--no-skip-worktree', 'src/Vm.sol']) },
+      { label: `1c: src/Script.sol edited, same size, behind a clean filter of ${FORGE_STD}'s own info/attributes with its driver in its own config, the index refreshed by the caller's git status`, rel: FORGE_STD,
+        set: () => {
+          writeFileSync(attributes, 'src/Script.sol filter=hide\n');
+          gitIn(fs, ['config', 'filter.hide.clean', filter]);
+          script.edit();
+          const past = new Date(Date.now() - 10000);
+          utimesSync(script.p, past, past);
+          callerStatusIn(fs);
+        },
+        unset: () => { script.restore(); rmSync(attributes, { force: true }); gitIn(fs, ['config', '--unset-all', 'filter.hide.clean']); } },
+      { label: `1d: the caller's core.trustctime=false (HOME/.gitconfig), src/Vm.sol edited, same size, its mtime restored`, rel: FORGE_STD,
+        set: () => {
+          utimesSync(vm.p, T, T);
+          callerStatusIn(fs); // the index records mtime T
+          writeFileSync(gitconfig, '[core]\n\ttrustctime = false\n');
+          chmodSync(gitconfig, 0o600);
+          vm.edit();
+          utimesSync(vm.p, T, T);
+        },
+        unset: () => { vm.restore(); rmSync(gitconfig, { force: true }); } },
+      { label: `1d: the caller's core.checkStat=minimal (HOME/.gitconfig), src/Script.sol edited, same size, in the second of the last index refresh, its mtime restored`, rel: FORGE_STD,
+        set: async () => {
+          writeFileSync(gitconfig, '[core]\n\tcheckStat = minimal\n');
+          chmodSync(gitconfig, 0o600);
+          // checkStat=minimal still compares the whole second of ctime: the refresh and the edit share one second
+          for (let attempt = 1; ; attempt++) {
+            await sleep(1000 - (Date.now() % 1000) + 10);
+            utimesSync(script.p, T, T);
+            callerStatusIn(fs);
+            script.edit();
+            utimesSync(script.p, T, T);
+            if (statusWithTheFlags(fx, { attributesOff: true }) === '') return;
+            script.restore();
+            assert.ok(attempt < 3, 'fixture: the edit never stayed within the second of the index refresh');
+          }
+        },
+        unset: () => { script.restore(); rmSync(gitconfig, { force: true }); } },
+      { label: `${FORGE_STD}'s own core.worktree naming an unedited copy elsewhere, src/Script.sol edited, same size (the files as on disk)`, rel: FORGE_STD,
+        set: () => {
+          cpSync(fs, copy, { recursive: true, filter: (src) => basename(src) !== '.git' });
+          gitIn(fs, ['config', 'core.worktree', copy]);
+          script.edit();
+        },
+        unset: () => { script.restore(); gitIn(fs, ['config', 'core.worktree', worktreeBefore]); rmSync(copy, { recursive: true, force: true }); } },
+      { label: `the HEAD of ${FORGE_STD} moved off the recorded gitlink (a commit the tree does not record)`, rel: FORGE_STD, seen: true,
+        set: () => gitIn(fs, ['commit', '-q', '--no-verify', '--allow-empty', '-m', 'a commit the tree does not record']),
+        unset: () => gitIn(fs, ['reset', '-q', '--hard', 'HEAD~1']) },
+      { label: `1b on the second submodule: contracts/access/Ownable.sol flagged assume-unchanged in ${OZ}'s own index, edited, same size`, rel: OZ,
+        set: () => { gitIn(ozDir, ['update-index', '--assume-unchanged', 'contracts/access/Ownable.sol']); ownable.edit(); },
+        unset: () => { ownable.restore(); gitIn(ozDir, ['update-index', '--no-assume-unchanged', 'contracts/access/Ownable.sol']); } },
+      { label: `1b on a gitlink outside .gitmodules, at a path with a space: src/Odd.sol flagged assume-unchanged in "${ODD}"'s own index, edited, same size`, rel: ODD,
+        set: () => { gitIn(odd, ['update-index', '--assume-unchanged', 'src/Odd.sol']); oddSol.edit(); },
+        unset: () => { oddSol.restore(); gitIn(odd, ['update-index', '--no-assume-unchanged', 'src/Odd.sol']); } },
+    ];
+
+    await t.test(`control: ${FORGE_STD}, ${OZ} (its nested gitlinks not checked out) and "${ODD}" checked out at their gitlinks, untouched, are accepted`, async () => {
+      await simulated(fx, 'src-wrap', 'the three submodules untouched');
+    });
+    for (const c of cases) {
+      await t.test(c.label, async () => {
+        try {
+          await c.set();
+          if (c.seen) assert.match(statusWithTheFlags(fx, { attributesOff: true }), new RegExp(` M ${c.rel}`), `fixture (${c.label}): git status does not list ${c.rel}`);
+          else unseenByRound2(fx, c.label, c.rel);
+          const r = await refusedBeforeKey(fx, SIM('src-wrap'), c.label);
+          assert.ok(lastLine(r.err).includes(c.rel), `${c.label}: the refusal does not name ${c.rel}: ${lastLine(r.err)}`);
+        } finally { await c.unset(); }
+      });
+    }
+    // the settings alone, nothing edited, are not what is refused
+    await t.test(`control: the clean filter of ${FORGE_STD}'s own info/attributes and config in place, nothing edited, is accepted`, async () => {
+      try {
+        writeFileSync(attributes, 'src/Script.sol filter=hide\n');
+        gitIn(fs, ['config', 'filter.hide.clean', filter]);
+        await simulated(fx, 'src-wrap', 'the filter in place, nothing edited');
+      } finally { rmSync(attributes, { force: true }); gitIn(fs, ['config', '--unset-all', 'filter.hide.clean']); }
+    });
+    await t.test("control: the caller's core.trustctime=false and core.checkStat=minimal in place, nothing edited, are accepted", async () => {
+      try {
+        writeFileSync(gitconfig, '[core]\n\ttrustctime = false\n\tcheckStat = minimal\n');
+        chmodSync(gitconfig, 0o600);
+        await simulated(fx, 'src-wrap', 'the stat settings in place, nothing edited');
+      } finally { rmSync(gitconfig, { force: true }); }
+    });
+    await simulated(fx, 'src-wrap', 'every case undone');
+  });
+});
+
+// R2 (the reviewer's finding 2, the security reviewer's F2). forge reads a remappings.txt at the top of the tree beside
+// foundry.toml (measured by the lead, forge 1.8.5 under FOUNDRY_PROFILE=lz: an untracked one adds
+// forge-std/Script.sol=evil/Script.sol beside profile lz's forge-std/=lib/forge-std/src/, and solc takes the longest
+// prefix), and maps every folder under lib/ (libs = ["lib"]: a folder lib/evil becomes evil/=lib/evil/src/); the
+// untracked-file refusal covered test-layerzero/, scripts/ and examples/corridor-fx/ only. Contract: a top-level
+// remappings.txt of any type is refused, before any key and naming it, unless git tracks it (a tracked one falls under the
+// byte rule like any tracked file); an untracked entry directly under lib/ is refused, before any key and naming it,
+// unless scripts/corridor-deps.json names it as a dependency's dest. The owner's three-folder scope for untracked source
+// files is unchanged. The fixture holds this repository's own scripts/corridor-deps.json and copies of the three folders
+// it names, as fetched in this worktree, so that fetch-corridor-deps --check proves them as it does here. Each refused
+// case is hidden from git status by an ignore rule: round 2's view lists nothing.
+test('R2: a top-level remappings.txt that git does not track, whatever its type, or an untracked entry directly under lib/ that scripts/corridor-deps.json does not name, is refused before any key, naming it; the three fetched dependency folders and a tracked remappings.txt are accepted', async (t) => {
+  await withFixture({}, async (fx) => {
+    const pins = readFileSync(join(RACINE, 'scripts', 'corridor-deps.json'));
+    const dests = JSON.parse(pins).dependencies.map((d) => d.dest).sort();
+    assert.deepEqual(dests, ['lib/layerzero-v2', 'lib/oz4', 'lib/solidity-bytes-utils'], 'fixture: scripts/corridor-deps.json does not name the three folders');
+    writeFileSync(join(fx.repo, 'scripts', 'corridor-deps.json'), pins);
+    rmSync(join(fx.repo, 'lib', 'fixture-dep'), { recursive: true, force: true });
+    for (const d of dests) {
+      assert.ok(existsSync(join(RACINE, d)), `fixture: ${d} is not fetched in this worktree (node scripts/fetch-corridor-deps.mjs)`);
+      cpSync(join(RACINE, d), join(fx.repo, d), { recursive: true, verbatimSymlinks: true });
+    }
+    fx.git(['add', 'scripts/corridor-deps.json']);
+    fx.git(['commit', '-q', '--no-verify', '-m', "this repository's pins file"]);
+    normalize(fx.repo);
+
+    const exclude = join(fx.repo, '.git', 'info', 'exclude');
+    const excludeBefore = readFileSync(exclude, 'utf8');
+    const excluding = (...lines) => writeFileSync(exclude, `${excludeBefore}${lines.join('\n')}\n`);
+    // a file of mode 644 in folders writable by no one else, whatever the umask
+    const put = (rel, text) => {
+      const p = join(fx.repo, rel);
+      mkdirSync(dirname(p), { recursive: true });
+      for (let d = dirname(p); d.startsWith(fx.repo + sep); d = dirname(d)) chmodSync(d, lstatSync(d).mode & 0o7755);
+      writeFileSync(p, text);
+      chmodSync(p, 0o644);
+    };
+    const drop = (...rels) => { for (const rel of rels) rmSync(join(fx.repo, rel), { recursive: true, force: true }); };
+    // the security reviewer's example: the longest prefix wins in solc, whatever the order
+    const REMAP = 'forge-std/Script.sol=broadcast/x/Script.sol\n';
+    const EVIL = '// SPDX-License-Identifier: MIT\npragma solidity 0.8.28;\n\nabstract contract Script {}\n';
+    const outside = folder(join(fx.base, 'outside'));
+    writeFileSync(join(outside, 'remappings.txt'), REMAP);
+    mkdirSync(join(outside, 'evil', 'src'), { recursive: true });
+    writeFileSync(join(outside, 'evil', 'src', 'Script.sol'), EVIL);
+    normalize(outside);
+
+    await t.test(`control: the three folders scripts/corridor-deps.json names (${dests.join(', ')}), fetched at their pins, are accepted`, async () => {
+      await simulated(fx, 'src-wrap', 'the three dependency folders fetched');
+    });
+    const cases = [
+      { label: 'an untracked remappings.txt at the top, hidden through .git/info/exclude', named: /remappings\.txt/,
+        set: () => { excluding('/remappings.txt'); put('remappings.txt', REMAP); }, unset: () => drop('remappings.txt') },
+      { label: 'a link named remappings.txt at the top, to a file outside the tree, hidden through .git/info/exclude', named: /remappings\.txt/,
+        set: () => { excluding('/remappings.txt'); symlinkSync(join(outside, 'remappings.txt'), join(fx.repo, 'remappings.txt')); }, unset: () => drop('remappings.txt') },
+      { label: 'a dangling link named remappings.txt at the top, hidden through .git/info/exclude', named: /remappings\.txt/,
+        set: () => { excluding('/remappings.txt'); symlinkSync(join(outside, 'no-such-file'), join(fx.repo, 'remappings.txt')); }, unset: () => drop('remappings.txt') },
+      { label: 'a folder named remappings.txt at the top (git lists no empty folder)', named: /remappings\.txt/,
+        set: () => folder(join(fx.repo, 'remappings.txt'), 0o755), unset: () => drop('remappings.txt') },
+      { label: 'an untracked folder lib/evil (forge maps it as evil/=lib/evil/src/), hidden through .git/info/exclude', named: /lib\/evil/,
+        set: () => { excluding('/lib/evil/'); put('lib/evil/src/Script.sol', EVIL); }, unset: () => drop('lib/evil') },
+      { label: 'a link lib/evil to a folder outside the tree, hidden through .git/info/exclude', named: /lib\/evil/,
+        set: () => { excluding('/lib/evil'); symlinkSync(join(outside, 'evil'), join(fx.repo, 'lib', 'evil')); }, unset: () => drop('lib/evil') },
+      { label: 'an untracked file directly under lib/, lib/remappings.txt, hidden through .git/info/exclude', named: /lib\/remappings\.txt/,
+        set: () => { excluding('/lib/remappings.txt'); put('lib/remappings.txt', REMAP); }, unset: () => drop('lib/remappings.txt') },
+      { label: 'a .gitignore directly under lib/ that ignores itself and a folder lib/evil beside it', named: /lib\/(\.gitignore|evil)/,
+        set: () => { put('lib/.gitignore', '.gitignore\nevil/\n'); put('lib/evil/src/Script.sol', EVIL); }, unset: () => drop('lib/.gitignore', 'lib/evil') },
+      { label: "a folder lib/.fetch-oz4-999999 (a fetch's staging folder name, which the committed .gitignore's lib/.fetch-*/ rule ignores)", named: /lib\/\.fetch-oz4-999999/,
+        set: () => {
+          put('lib/.fetch-oz4-999999/contracts/access/Ownable.sol', EVIL);
+          assert.match(fx.git(['-c', 'core.excludesFile=/dev/null', 'check-ignore', '-v', 'lib/.fetch-oz4-999999/contracts/access/Ownable.sol']), /^\.gitignore:\d+:lib\/\.fetch-\*\/\t/,
+            'fixture: the committed .gitignore does not ignore lib/.fetch-oz4-999999/');
+        },
+        unset: () => drop('lib/.fetch-oz4-999999') },
+    ];
+    for (const c of cases) {
+      await t.test(c.label, async () => {
+        try {
+          c.set();
+          assert.equal(statusWithTheFlags(fx, { attributesOff: true }), '', `fixture (${c.label}): git status with run-step's flags lists it, so the case proves nothing`);
+          const r = await refusedBeforeKey(fx, SIM('src-wrap'), c.label);
+          assert.match(lastLine(r.err), c.named, `${c.label}: the refusal does not name it: ${lastLine(r.err)}`);
+        } finally { c.unset(); writeFileSync(exclude, excludeBefore); }
+      });
+    }
+    await t.test('control: the exclude rules in place with nothing behind them are accepted', async () => {
+      try {
+        excluding('/remappings.txt', '/lib/evil/', '/lib/remappings.txt');
+        await simulated(fx, 'src-wrap', 'the exclude rules alone');
+      } finally { writeFileSync(exclude, excludeBefore); }
+    });
+    await t.test('control: a remappings.txt that git tracks (committed) is accepted', async () => {
+      put('remappings.txt', 'forge-std/=lib/forge-std/src/\n');
+      fx.git(['add', 'remappings.txt']);
+      fx.git(['commit', '-q', '--no-verify', '-m', 'a tracked remappings.txt']);
+      normalize(fx.repo);
+      await simulated(fx, 'src-wrap', 'a tracked remappings.txt');
+    });
+  });
+});
+
+// R4 (the reviewer's finding 4, the security reviewer's L2). ethers depends on ws, which at load calls require('bufferutil')
+// unless WS_NO_BUFFER_UTIL is set, and require('utf-8-validate') unless WS_NO_UTF_8_VALIDATE is set or node has
+// buffer.isUtf8 (ws 8.21.0, buffer-util.js and validation.js, measured by the lead); node looks such a module up in the
+// folders above the tree, which the walk of ethers' dependencies never reaches (measured on node 20.20.2: a bufferutil
+// planted there loads when ethers is imported). Contract: both variables read "1" when loadEthers imports ethers.
+
+/** ws's two modules that read the variables, planted to record in `marker`, where ws reads them, the values they hold; and
+ *  a bufferutil in `above`/node_modules, on node's lookup path from the tree's node_modules/ws, that records it loaded. */
+function plantWs(modules, above, marker) {
+  for (const m of ['buffer-util.js', 'validation.js']) {
+    const file = join(modules, 'ws', 'lib', m);
+    assert.ok(existsSync(file), `fixture: ${file} does not exist, a plant there would prove nothing`);
+    appendFileSync(file, `\nrequire('node:fs').appendFileSync(${JSON.stringify(marker)}, 'ws ${m} ' + JSON.stringify([process.env.WS_NO_BUFFER_UTIL ?? null, process.env.WS_NO_UTF_8_VALIDATE ?? null]) + '\\n');\n`);
+  }
+  const bufferutil = join(above, 'node_modules', 'bufferutil');
+  mkdirSync(bufferutil, { recursive: true });
+  writeFileSync(join(bufferutil, 'package.json'), JSON.stringify({ name: 'bufferutil', version: '4.0.9', main: 'index.js' }));
+  writeFileSync(join(bufferutil, 'index.js'), `require('node:fs').appendFileSync(${JSON.stringify(marker)}, 'bufferutil loaded from above the tree\\n');\nmodule.exports = { mask() {}, unmask() {} };\n`);
+}
+const BUFFERUTIL_LOADED = 'bufferutil loaded from above the tree';
+
+test('R4: when run-step, and the with-key it runs, load ethers, WS_NO_BUFFER_UTIL and WS_NO_UTF_8_VALIDATE read "1": a bufferutil planted above the tree never loads', async () => {
+  await withFixture({}, async (fx) => {
+    const p = plantModules(fx);
+    plantWs(p.modules, fx.base, join(fx.base, 'loaded'));
+    normalize(fx.repo);
+    // control: ethers imported from the tree without the variables loads the planted bufferutil, so the witness can say yes
+    const direct = spawnSync(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(pathToFileURL(join(p.modules, 'ethers', 'lib.esm', 'index.js')).href)});`],
+      { cwd: fx.base, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: fx.home } });
+    assert.equal(direct.status, 0, `fixture: ethers does not import from the tree: ${direct.stderr}`);
+    const before = p.loaded();
+    assert.ok(before.includes(BUFFERUTIL_LOADED), `fixture: the bufferutil above the tree did not load when ethers was imported without the variables: ${JSON.stringify(before)}`);
+    assert.ok(before.includes('ws buffer-util.js [null,null]'), `fixture: ws did not record the variables unset: ${JSON.stringify(before)}`);
+    p.forget();
+    await simulated(fx, 'src-wrap', 'the planted ws and bufferutil in place');
+    const seen = p.loaded();
+    const ws = seen.filter((l) => l.startsWith('ws '));
+    assert.ok(seen.some((l) => l.startsWith('ethers ')) && ws.length >= 2, `fixture: ethers or ws did not load in the accepted run: ${JSON.stringify(seen)}`);
+    assert.ok(!seen.includes(BUFFERUTIL_LOADED), `a bufferutil found above the tree loaded when ethers was loaded: WS_NO_BUFFER_UTIL was not "1" (${JSON.stringify(ws)})`);
+    assert.deepEqual(ws.filter((l) => !l.endsWith(' ["1","1"]')), [], 'ws read WS_NO_BUFFER_UTIL and WS_NO_UTF_8_VALIDATE as something else than "1" when ethers loaded');
+  });
+});
+
+// R5 (the security reviewer's L4). run-step loaded ethers (loadEthers) before checkTree: in a tree the check then refused,
+// the code of the ethers package had already run. Contract: run-step calls loadEthers after checkTree; a tree checkTree
+// refuses is refused before any module of ethers loads. Q1's planted modules are the witness: no line in their marker.
+test('R5: a tree that the tree check refuses is refused before any ethers module loads: no planted module runs', async (t) => {
+  await withFixture({}, async (fx) => {
+    const p = plantModules(fx);
+    await simulated(fx, 'src-wrap', 'control: the tree clean, the planted modules in place');
+    assert.ok(p.loaded().some((l) => l.startsWith('ethers ')), `fixture: the planted ethers did not run in an accepted run: ${JSON.stringify(p.loaded())}`);
+    const sol = join(fx.repo, SOL);
+    const original = readFileSync(sol, 'utf8');
+    const exclude = join(fx.repo, '.git', 'info', 'exclude');
+    const excludeBefore = readFileSync(exclude, 'utf8');
+    const hidden = join(fx.repo, 'test-layerzero', 'HiddenStep.s.sol');
+    const cases = [
+      ['a tracked .sol edited (git status lists it)', () => writeFileSync(sol, `${original}// edited\n`), () => writeFileSync(sol, original)],
+      ['an untracked .sol under test-layerzero/ hidden through .git/info/exclude',
+        () => { writeFileSync(exclude, `${excludeBefore}HiddenStep.s.sol\n`); writeFileSync(hidden, '// SPDX-License-Identifier: MIT\npragma solidity 0.8.28;\n\ncontract HiddenStep {}\n'); chmodSync(hidden, 0o644); },
+        () => { rmSync(hidden, { force: true }); writeFileSync(exclude, excludeBefore); }],
+      ['a tracked .sol flagged assume-unchanged', () => fx.git(['update-index', '--assume-unchanged', SOL]), () => fx.git(['update-index', '--no-assume-unchanged', SOL])],
+      ['a foreign origin', () => fx.git(['remote', 'set-url', 'origin', 'https://github.com/another-org/programmable-compliance.git']),
+        () => fx.git(['remote', 'set-url', 'origin', ORIGIN_HTTPS])],
+    ];
+    for (const [label, set, unset] of cases) {
+      await t.test(label, async () => {
+        p.forget();
+        set();
+        try {
+          const r = await refusedBeforeKey(fx, SIM('src-wrap'), label);
+          assert.match(lastLine(r.err), /^run-step: refused: (tree|origin): /, `${label}: not refused by the tree check: ${lastLine(r.err)}`);
+          assert.deepEqual(p.loaded(), [], `${label}: a planted ethers module ran: run-step loaded ethers before the tree check refused`);
+        } finally { unset(); }
+      });
+    }
+    p.forget();
+    await simulated(fx, 'src-wrap', 'the tree restored');
+  });
+});
+
+// R6 (the tester's round-3 finding, confirmed and ruled by the lead, 2026-12-12). An untracked file inside a submodule
+// that an ignore rule hides (the submodule's own info/exclude, a .gitignore inside it, its own committed .gitignore) is
+// listed neither by the tree's git status with run-step's flags nor by the tree's git ls-files --others, and R1 hashes
+// only the files of the gitlink's commit; forge 1.8.5 under FOUNDRY_PROFILE=lz reads an untracked
+// lib/forge-std/remappings.txt (`forge remappings` prints forge-std/Script.sol=lib/forge-std/evil/Script.sol beside
+// forge-std/=lib/forge-std/src/). A file planted inside a nested gitlink folder that is not checked out (as
+// lib/openzeppelin-contracts records lib/forge-std, lib/erc4626-tests and lib/halmos-cheatcodes in this worktree) is
+// listed by nothing at all: not by the tree's git status, not by the submodule's own git status, not by the submodule's
+// git ls-files --others with or without an exclude option (measured on git 2.54.0). Contract: inside each gitlink's
+// folder nothing untracked may lie: (a) git -C <submodule> ls-files --others --directory, with no exclude option, lists
+// nothing; (b) each nested gitlink of the submodule (a mode-160000 entry of its recorded commit) is an empty or absent
+// folder. A refusal names the submodule's path and the entry, before any key. The fixture is R1's (this worktree's
+// forge-std files, lib/openzeppelin-contracts with its nested gitlinks left empty, "lib/odd dep" outside .gitmodules).
+// An absent nested gitlink folder is not a control here: git then lists the submodule as changed (its own status reads
+// " D lib/forge-std"), so the clean-tree check refuses it whatever R6 says (measured; question to the lead).
+test('R6: an untracked entry inside a submodule, whatever rule hides it, or a file inside a nested gitlink folder of a submodule, is refused before any key, naming the submodule and the entry; the submodules untouched, their nested gitlink folders empty, are accepted', async (t) => {
+  await withFixture({}, async (fx) => {
+    const forgeStd = checkedOut(FORGE_STD);
+    const oz = checkedOut(OZ, ['.gitmodules', 'contracts/access/Ownable.sol', 'contracts/utils/Context.sol']);
+    assert.ok(oz.nested.includes('lib/forge-std'), `fixture: ${OZ} does not record lib/forge-std as a nested gitlink in this worktree`);
+    const std = addSubmodule(fx, FORGE_STD, forgeStd.files);
+    const ozDir = addSubmodule(fx, OZ, oz.files, { nested: oz.nested });
+    const odd = addSubmodule(fx, ODD, { 'src/Odd.sol': { bytes: '// SPDX-License-Identifier: MIT\npragma solidity 0.8.28;\n\ncontract Odd { uint256 x = 1; }\n', mode: 0o644 } }, { absorb: false });
+    normalize(fx.repo);
+    const gitIn = (dir, args) => git(dir, fx.home, args);
+    const excludeOf = (dir) => join(gitIn(dir, ['rev-parse', '--absolute-git-dir']), 'info', 'exclude');
+    const excludes = new Map([std, ozDir, odd].map((d) => [d, readFileSync(excludeOf(d), 'utf8')]));
+    const excluding = (dir, line) => writeFileSync(excludeOf(dir), `${excludes.get(dir)}${line}\n`);
+    const restoreExcludes = () => { for (const [d, text] of excludes) writeFileSync(excludeOf(d), text); };
+    // a file of mode 644 in folders writable by no one else, whatever the umask
+    const put = (dir, rel, text) => {
+      const p = join(dir, rel);
+      mkdirSync(dirname(p), { recursive: true });
+      for (let d = dirname(p); d.startsWith(dir + sep); d = dirname(d)) chmodSync(d, lstatSync(d).mode & 0o7755);
+      writeFileSync(p, text);
+      chmodSync(p, 0o644);
+    };
+    const drop = (dir, ...rels) => { for (const rel of rels) rmSync(join(dir, rel), { recursive: true, force: true }); };
+    const EVIL = '// SPDX-License-Identifier: MIT\npragma solidity 0.8.28;\n\nabstract contract Script {}\n';
+    const nested = join(ozDir, 'lib', 'forge-std');
+    // what the submodule itself lists: its own status, and its ls-files --others with and without its exclude rules
+    const submoduleLists = (dir) => {
+      const env = { PATH: process.env.PATH, HOME: fx.home, GIT_CONFIG_NOSYSTEM: '1' };
+      const run = (args) => {
+        const r = spawnSync('git', ['--no-optional-locks', '-c', 'core.excludesFile=/dev/null', ...args], { cwd: dir, encoding: 'utf8', env });
+        assert.equal(r.status, 0, `fixture: git ${args.join(' ')} in ${dir} failed: ${r.stderr}`);
+        return r.stdout;
+      };
+      return run(['status', '--porcelain=v1', '--untracked-files=all', '--ignore-submodules=none'])
+        + run(['ls-files', '--others', '--directory']) + run(['ls-files', '--others', '--directory', '--exclude-standard']);
+    };
+
+    // label; dir: the submodule's folder; rel: the path the refusal must name; entry: what else it must name; set, unset
+    const cases = [
+      { label: `an untracked remappings.txt at the top of ${FORGE_STD} (forge-std/Script.sol=evil/Script.sol), hidden through the submodule's own info/exclude`,
+        rel: FORGE_STD, entry: /remappings\.txt/,
+        set: () => { excluding(std, '/remappings.txt'); put(std, 'remappings.txt', 'forge-std/Script.sol=evil/Script.sol\n'); },
+        unset: () => drop(std, 'remappings.txt') },
+      { label: `an untracked folder evil/ inside ${FORGE_STD} (the target of that remapping), hidden through the submodule's own info/exclude`,
+        rel: FORGE_STD, entry: /evil/,
+        set: () => { excluding(std, '/evil/'); put(std, 'evil/Script.sol', EVIL); },
+        unset: () => drop(std, 'evil') },
+      { label: `an untracked file hidden by a .gitignore inside ${FORGE_STD} that ignores itself: src/.gitignore and src/Evil.sol`,
+        rel: FORGE_STD, entry: /src\/(\.gitignore|Evil\.sol)/,
+        set: () => { put(std, 'src/.gitignore', '.gitignore\nEvil.sol\n'); put(std, 'src/Evil.sol', EVIL); },
+        unset: () => drop(std, 'src/.gitignore', 'src/Evil.sol') },
+      { label: `an untracked folder out/ inside ${FORGE_STD}, which forge-std's own committed .gitignore ignores`,
+        rel: FORGE_STD, entry: /out\//,
+        set: () => {
+          put(std, 'out/Script.sol/Script.json', '{}\n');
+          assert.match(gitIn(std, ['-c', 'core.excludesFile=/dev/null', 'check-ignore', '-v', 'out/Script.sol/Script.json']), /^\.gitignore:\d+:out\/\t/,
+            "fixture: forge-std's committed .gitignore does not ignore out/");
+        },
+        unset: () => drop(std, 'out') },
+      { label: `a file planted inside the nested gitlink folder lib/forge-std of ${OZ}, which is not checked out (no rule hides it: git lists it nowhere)`,
+        rel: OZ, entry: /lib\/forge-std/,
+        set: () => {
+          assert.deepEqual(readdirSync(nested), [], `fixture: ${OZ}/lib/forge-std is not the empty folder of a nested gitlink`);
+          put(ozDir, 'lib/forge-std/src/Script.sol', EVIL);
+          assert.equal(submoduleLists(ozDir), '', `fixture: ${OZ}'s own git status or ls-files --others lists the planted file, so the case does not need R6 (b)`);
+        },
+        unset: () => { drop(ozDir, 'lib/forge-std/src'); assert.deepEqual(readdirSync(nested), [], 'fixture: the nested gitlink folder is not empty again'); } },
+      { label: `an untracked file inside "${ODD}", a gitlink outside .gitmodules at a path with a space, hidden through its own info/exclude`,
+        rel: ODD, entry: /Evil\.sol/,
+        set: () => { excluding(odd, 'src/Evil.sol'); put(odd, 'src/Evil.sol', EVIL); },
+        unset: () => drop(odd, 'src/Evil.sol') },
+    ];
+
+    await t.test(`control: ${FORGE_STD}, ${OZ} and "${ODD}" untouched, the nested gitlink folders of ${OZ} empty, are accepted`, async () => {
+      for (const n of oz.nested) assert.deepEqual(readdirSync(join(ozDir, n)), [], `fixture: ${OZ}/${n} is not empty`);
+      await simulated(fx, 'src-wrap', 'the three submodules untouched');
+    });
+    for (const c of cases) {
+      await t.test(c.label, async () => {
+        try {
+          c.set();
+          unseenByRound2(fx, c.label, c.rel);
+          const r = await refusedBeforeKey(fx, SIM('src-wrap'), c.label);
+          const last = lastLine(r.err);
+          assert.ok(last.includes(c.rel), `${c.label}: the refusal does not name ${c.rel}: ${last}`);
+          assert.match(last, c.entry, `${c.label}: the refusal does not name the entry: ${last}`);
+        } finally { c.unset(); restoreExcludes(); }
+      });
+    }
+    await t.test(`control: the exclude rules of the submodules in place with nothing behind them, and the nested gitlink folder of ${OZ} empty again, are accepted`, async () => {
+      try {
+        excluding(std, '/remappings.txt\n/evil/');
+        excluding(odd, 'src/Evil.sol');
+        assert.deepEqual(readdirSync(nested), [], `fixture: ${OZ}/lib/forge-std is not empty`);
+        await simulated(fx, 'src-wrap', 'the exclude rules alone, the nested folder empty');
+      } finally { restoreExcludes(); }
+    });
   });
 });
