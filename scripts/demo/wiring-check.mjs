@@ -23,6 +23,10 @@
 //   --rpc-sepolia <url>    override the Ethereum Sepolia endpoint
 //   --rpc-arbitrum <url>   override the Arbitrum Sepolia endpoint
 //   --tracker <file>       read the expected values from another tracker file (default: the surface's own)
+//   --generation <key>     read the expected values of the generation recorded under generations.<key> (written by
+//                          scripts/demo/record-generation.mjs) in place of the top-level "wiring" block; the endpoint
+//                          stays the top-level lzEndpointV2. An absent key, a generation without a wiring block, or
+//                          the flag without a value exits 2 before any RPC call.
 //   --require-contract-owner   fail when the adapter owner (which is also its delegate) is an EOA. The owner can
 //                          replace the DVN set or the peer, so in production it is a multisig or a timelock.
 //                          Without the flag an EOA owner is reported as a warning (acceptable on a demo).
@@ -40,8 +44,18 @@ const argv = process.argv.slice(2);
 const flag = (name) => argv.includes(name);
 const opt = (name, def) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : def; };
 
-const tracker = JSON.parse(readFileSync(opt('--tracker', join(ROOT, 'deployments', 'fx-corridor.json')), 'utf8'));
-const wiring = tracker.wiring;
+const trackerFile = opt('--tracker', join(ROOT, 'deployments', 'fx-corridor.json'));
+const tracker = JSON.parse(readFileSync(trackerFile, 'utf8'));
+let wiring = tracker.wiring;
+if (flag('--generation')) {
+  const key = opt('--generation');
+  if (key === undefined || key.startsWith('--')) { console.error('wiring-check: --generation needs a key (for example neutral_tag)'); process.exit(2); }
+  const gen = Object.hasOwn(tracker.generations ?? {}, key) ? tracker.generations[key] : undefined;
+  if (!gen || typeof gen !== 'object') { console.error(`wiring-check: generations.${key} is absent from ${trackerFile}`); process.exit(2); }
+  wiring = gen.wiring;
+  if (!wiring?.source || !wiring?.destination) { console.error(`wiring-check: generations.${key} carries no "wiring" block with a source and a destination`); process.exit(2); }
+  console.log(`wiring-check: the expected values are those of generations.${key}.wiring`);
+}
 if (!wiring) { console.error('the tracker carries no "wiring" block'); process.exit(2); }
 const ENDPOINT = tracker.lzEndpointV2;
 
