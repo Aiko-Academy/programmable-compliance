@@ -18,9 +18,12 @@
 //     predecessor adapter read on chain (the hand-over of the runbook); the record states which;
 //   - its identity getters answer what update-tracker-set's step table expects;
 //   - a new vLEI policy holds keccak256 of the configured root AID for every new wrapper it is enabled on;
-//   - each recorded transaction is the signer's, at its nonce, in its block, and its receipt's status is 1 (a reverted
-//     transaction is refused, named by its hash and its index in its entry's txs[]); the one that created the
+//   - each recorded transaction is the signer's, at its nonce, in its block, and its receipt's status is exactly the
+//     string "0x1", as update-tracker-set reads it (a reverted transaction, or any other status, is refused, named by
+//     its hash and its index in its entry's txs[], the status itself never printed); the one that created the
 //     successor gives its creation block.
+// A node's error text is printed with each character outside printable ASCII as "?", 90 characters at most, and a
+// transaction's from that is not 0x and 40 hex digits is refused without printing it: neither can start a line.
 //
 // With --execute it writes two files and only those: the target addresses of corridor-reference.json, and
 // generations.neutral_tag of the public tracker (date, source_commit, the new root, the ten successors and the
@@ -109,6 +112,8 @@ const scrub = (s) => {
   return t.replace(/https?:\/\/\S+/g, (u) => hostOf(u));
 };
 const short = (s) => scrub(s).slice(0, 200);
+// A node's error text, as printed: each character outside printable ASCII is "?", 90 characters at most.
+const said = (s) => scrub(s).replace(/[^\x20-\x7e]/g, '?').slice(0, 90);
 
 // ── arguments and files ─────────────────────────────────────────────────────────────────────────────────────────────
 const USAGE = `usage: node scripts/demo/${NAME}.mjs [--execute]`;
@@ -246,7 +251,7 @@ async function rpc(ch, method, params) {
     const limited = r.status === 429 || /rate limit|too many requests/i.test(String(j?.error?.message ?? ''));
     if (limited && attempt < 5) { await new Promise((ok) => setTimeout(ok, 1000 * attempt)); continue; }
     if (!r.ok) refuse(`RPC ${ch.host} (chain ${ch.id}) answered HTTP ${r.status} to ${method}`);
-    if (j?.error) refuse(`RPC ${ch.host} (chain ${ch.id}) ${method}: ${short(j.error.message)}`);
+    if (j?.error) refuse(`RPC ${ch.host} (chain ${ch.id}) ${method}: ${said(j.error.message)}`);
     if (!j || !('result' in j)) refuse(`RPC ${ch.host} (chain ${ch.id}) answered ${method} without a result`);
     return j.result;
   }
@@ -375,6 +380,9 @@ async function confirm(plan, pin, pub, chains) {
     for (const [i, t] of e.txs.entries()) {
       const tx = await rpc(ch, 'eth_getTransactionByHash', [t.tx]);
       if (!tx) refuse(`transaction ${t.tx} of step ${e.step} is unknown to chain ${e.chain}`);
+      if (typeof tx.from !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(tx.from)) {
+        refuse(`transaction ${t.tx} of step ${e.step}: eth_getTransactionByHash answered a from that is not an address (not printed)`);
+      }
       if (lc(tx.from) !== lc(S)) refuse(`transaction ${t.tx} of step ${e.step} is from ${tx.from}, not the signer ${S}`);
       if (quantity(tx.nonce, `the nonce of ${t.tx}`) !== t.nonce) refuse(`transaction ${t.tx} of step ${e.step} has another nonce than the recorded ${t.nonce}`);
       if (tx.blockNumber === null || tx.blockNumber === undefined) refuse(`transaction ${t.tx} of step ${e.step} is not mined`);
@@ -382,9 +390,12 @@ async function confirm(plan, pin, pub, chains) {
       const receipt = await rpc(ch, 'eth_getTransactionReceipt', [t.tx]);
       const where = `transaction ${t.tx} of step ${e.step} (txs[${i}] of its entry in the private tracker)`;
       if (!receipt) refuse(`${where} has no receipt on chain ${e.chain}`);
-      const status = typeof receipt.status === 'string' && /^0x[0-9a-fA-F]{1,64}$/.test(receipt.status) ? BigInt(receipt.status) : null;
-      if (status !== 1n) {
-        refuse(`${where} ${status === 0n ? 'reverted (receipt status 0)' : status === null ? 'has a receipt without a readable status' : `has the receipt status ${receipt.status}`}, not 1: the record cites executed transactions only`);
+      // exactly "0x1", as update-tracker-set reads it; any other form is refused and never printed
+      if (receipt.status !== '0x1') {
+        const why = receipt.status === '0x0' ? 'reverted (receipt status 0)'
+          : receipt.status === undefined || receipt.status === null ? 'has a receipt without a status'
+            : 'has a receipt whose status is not "0x1" (withheld)';
+        refuse(`${where} ${why}, not 1: the record cites executed transactions only`);
       }
     }
     created[e.name] = e.create.block;

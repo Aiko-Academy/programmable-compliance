@@ -80,6 +80,16 @@
 // - wiring.destination.adapter must be the pin's predecessor RECV_ADAPTER_EUR; addresses compare without regard to case
 //   (the trackers mix checksummed and lower-case forms). Another address, the successor, or no adapter: no exception.
 // - wiring.destination.chainId must be 421614: the Sepolia chain id there, or none, gives no exception.
+// Readings added by unit R2b-2j (the lead's rulings of 2026-12-12), also open to contest:
+// - The success lines of --snapshot and --discover --out name the file written through shownPath() (its basename when
+//   that is a plain .json name, a withheld text otherwise), never its folder; the last stdout line still starts with
+//   "redeploy-parity: " and says "written".
+// - The pending marker cannot come from the chain: a getter answering "pending:<NAME>" is compared as any other value.
+//   In final mode nothing is pending: a fact that waits for a successor not recorded is a difference.
+// - The lead's ruling on the tester's Q2: an eth_call result that is not hex data of whole bytes, and a log whose address
+//   is not /^0x[0-9a-fA-F]{40}$/, are refused (exit 2), the log never dropped, the answer's text never printed. The
+//   reader takes the endpoint from the adapters' endpoint() getter, never from the tracker's lzEndpointV2 (Q1: nothing
+//   to pin here).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -567,12 +577,16 @@ function rpcAnswer(ch, method, params) {
         || (Array.isArray(t) ? t.map(lc).includes(e.topics[i]) : lc(t) === e.topics[i]));
       return ch.events.filter((e) => e.block >= from && e.block <= to && (!addrs || addrs.includes(e.address)) && okTopic(e))
         .sort((a, b) => a.block - b.block || a.logIndex - b.logIndex)
-        .map((e) => ({
-          address: e.address, topics: e.topics, data: e.data, blockNumber: toQ(e.block),
-          blockHash: keccak256(toUtf8Bytes(`block-${ch.id}-${e.block}`)),
-          transactionHash: keccak256(toUtf8Bytes(`tx-${ch.id}-${e.block}-${e.logIndex}`)), transactionIndex: '0x0',
-          logIndex: toQ(e.logIndex), removed: false,
-        }));
+        .map((e) => {
+          const log = {
+            address: e.address, topics: e.topics, data: e.data, blockNumber: toQ(e.block),
+            blockHash: keccak256(toUtf8Bytes(`block-${ch.id}-${e.block}`)),
+            transactionHash: keccak256(toUtf8Bytes(`tx-${ch.id}-${e.block}-${e.logIndex}`)), transactionIndex: '0x0',
+            logIndex: toQ(e.logIndex), removed: false,
+          };
+          // R2b-2j: opts.logEdit(log) gives the log the endpoint answers in its place
+          return ch.opts.logEdit ? ch.opts.logEdit(log) : log;
+        });
     }
     default: throw new RpcError(-32601, `the method ${method} does not exist/is not available`);
   }
@@ -2445,6 +2459,170 @@ for (const [name, key, arbName, arbKey, witness] of AT_ARB_PREDECESSOR) {
     assertZero(await play(world, []));
   });
 }
+
+// ── R2b-2j, ruling 9: the success lines name the --snapshot and --out files as the refusals do ────────────────────
+// The lead's ruling of 2026-12-12: the line that says a record was written names its file through shownPath() of
+// examples/corridor-fx/shown.mjs, as a refusal names it: its basename when that is a plain .json name (old-before.json,
+// discovery.json), a withheld text otherwise; never the folder. A folder named by a marker, or a file named by a 64-hex
+// marker, is absent from stdout and stderr (and so is any run of 16 of its characters); the file is written.
+
+// [what, the arguments (m the marker, base a folder of the test, laid first), the file written, the name printed or null]
+const SUCCESS_PATHS = [
+  ['--snapshot <folder>/<marker>/old-before.json', (m, base) => { mkdirSync(join(base, m)); return ['--snapshot', join(base, m, 'old-before.json')]; },
+    (m, base) => join(base, m, 'old-before.json'), 'old-before.json'],
+  ['--discover --out <folder>/<marker>/discovery.json', (m, base) => { mkdirSync(join(base, m)); return ['--discover', '--out', join(base, m, 'discovery.json')]; },
+    (m, base) => join(base, m, 'discovery.json'), 'discovery.json'],
+];
+for (const [kind, make] of [['a 64-hex marker', marker64], ['a base64url marker', markerB64]]) {
+  for (const [what, argsOf, fileOf, printed] of SUCCESS_PATHS) {
+    test(`R2b-2j: ${what}, the marker ${kind}: the file is written and the success line names ${printed}, never the folder (exit 0)`, async () => {
+      const m = make();
+      const base = mkdtempSync(join(tmpdir(), 'redeploy-parity-r2b2j-'));
+      try {
+        const r = await play(makeWorld('none'), argsOf(m, base));
+        assert.equal(r.status, 0, show(r));
+        assert.ok(existsSync(fileOf(m, base)), `${what}: the file is written\n${show(r)}`);
+        assert.ok(lastLine(r).startsWith(`${NAME}: `) && lastLine(r).includes('written') && lastLine(r).includes(printed), `${what}: the success line names ${printed}\n${show(r)}`);
+        assertNotEchoed(r, m, `${what} (${kind})`);
+        assert.ok(!`${r.out}\n${r.err}`.includes(base), `${what}: the folder is printed\n${show(r)}`);
+        assertNoSecret(r);
+      } finally { rmSync(base, { recursive: true, force: true }); }
+    });
+  }
+}
+
+const WITHHELD_PATHS = [
+  ['--snapshot <folder>/<64-hex marker>.json', (m, base) => ['--snapshot', join(base, `${m}.json`)]],
+  ['--discover --out <folder>/<64-hex marker>.json', (m, base) => ['--discover', '--out', join(base, `${m}.json`)]],
+];
+for (const [what, argsOf] of WITHHELD_PATHS) {
+  test(`R2b-2j: ${what}: the file is written and the success line withholds its name, the marker never printed (exit 0)`, async () => {
+    const m = marker64();
+    const base = mkdtempSync(join(tmpdir(), 'redeploy-parity-r2b2j-'));
+    try {
+      const r = await play(makeWorld('none'), argsOf(m, base));
+      assert.equal(r.status, 0, show(r));
+      assert.ok(existsSync(join(base, `${m}.json`)), `${what}: the file is written\n${show(r)}`);
+      assert.ok(lastLine(r).startsWith(`${NAME}: `) && lastLine(r).includes('written') && /withheld/.test(lastLine(r)), `${what}: the success line withholds the name\n${show(r)}`);
+      assertNotEchoed(r, m, what);
+      assert.ok(!`${r.out}\n${r.err}`.includes(base), `${what}: the folder is printed\n${show(r)}`);
+    } finally { rmSync(base, { recursive: true, force: true }); }
+  });
+}
+
+// ── R2b-2j, ruling 10: a value read on chain never makes a fact pending; final mode has nothing pending ────────────
+// The lead's ruling of 2026-12-12: the pending marker is the reader's own, never a string a getter returns. A getter
+// that returns "pending:SOME_NAME" is compared as any other value: a DIFF when the old and the new values differ, in
+// final mode and under --partial, and equal values are no difference. In final mode a fact that waits for a successor
+// not yet recorded is a DIFF, never "pending": no line reads "pending <name>: ...", no "<n> pending" count, exit 1.
+const PENDING_LINE = /^\s*pending\s/m;
+const PENDING_COUNT = /^\d+ pending\s*$/m;
+
+for (const value of ['pending:SOME_NAME', 'pending:WRAP_SRC']) {
+  for (const [mode, args] of [['final mode', []], ['--partial', ['--partial']]]) {
+    test(`R2b-2j (${mode}): the old reception wrapper's name() answering "${value}", the new one its own name, is a named difference on WRAP_EUR's name (exit 1), never pending`, async () => {
+      const world = makeWorld('final');
+      st(world, ARB, OLD.W_R).name = value;
+      assert.notEqual(st(world, ARB, NEW.W_R).name, value, 'fixture: the new wrapper answers another name');
+      const r = await play(world, args);
+      assertDifference(r, [/\bDIFF\b/, 'WRAP_EUR', /: name:/]);
+      assert.doesNotMatch(r.out, PENDING_LINE, `a value read on chain made a fact pending\n${show(r)}`);
+      assert.doesNotMatch(r.out, PENDING_COUNT, `a value read on chain made a fact pending\n${show(r)}`);
+    });
+  }
+}
+
+test('R2b-2j: the old and the new reception wrapper whose name() both answer "pending:WRAP_EUR" are equal: 0 difference and nothing pending, in final mode and under --partial', async () => {
+  const world = makeWorld('final');
+  st(world, ARB, OLD.W_R).name = 'pending:WRAP_EUR';
+  st(world, ARB, NEW.W_R).name = 'pending:WRAP_EUR';
+  for (const args of [[], ['--partial']]) {
+    const r = await play(world, args);
+    assertZero(r);
+    assert.doesNotMatch(r.out, PENDING_LINE, `${args.join(' ') || 'final mode'}: a value read on chain made a fact pending\n${show(r)}`);
+  }
+});
+
+test('R2b-2j: final mode, the composer\'s successor not recorded in the pin: each fact that waits for it is a named difference, never pending (exit 1); --partial still counts them pending', async () => {
+  const world = makeWorld('final');
+  world.pin.successor[ARB].COMPOSER_ARBITRUM_FX = null;
+  // the fixture's witness: under --partial the old return receiver's trusted composer waits for the composer's successor
+  const partial = await play(world, ['--partial']);
+  assert.equal(partial.status, 0, `fixture: under --partial the waiting facts are pending\n${show(partial)}`);
+  assert.ok(named(partial, [/^\s*pending\s/, 'RETURN_RECEIVER', 'trustedComposer']), `fixture: the trusted composer waits under --partial\n${show(partial)}`);
+  const r = await play(world, []);
+  assert.equal(r.status, 1, show(r));
+  assert.match(lastLine(r), DIFF_LINE, show(r));
+  assert.doesNotMatch(r.out, PENDING_LINE, `a fact is pending in final mode\n${show(r)}`);
+  assert.doesNotMatch(r.out, PENDING_COUNT, `a pending count in final mode\n${show(r)}`);
+  assert.ok(named(r, [/\bDIFF\b/, 'RETURN_RECEIVER', 'trustedComposer']), `the fact that waits is a named difference\n${show(r)}`);
+  assert.ok(named(r, [/\bDIFF\b/, 'COMPOSER_ARBITRUM_FX']), `the missing successor is a difference\n${show(r)}`);
+});
+
+// ── R2b-2j (Q2): a malformed answer is refused, its text never printed ───────────────────────────────────────────
+// The lead's ruling of 2026-12-12 on the tester's question: every eth_call result is hex data of whole bytes
+// (/^0x(?:[0-9a-fA-F]{2})*$/, "0x" read as today) and every address of an answer the reader prints or compares (a log's
+// address, which picks the contract a log belongs to) is /^0x[0-9a-fA-F]{40}$/. A malformed answer is refused (exit 2),
+// never read as a fact and never dropped, and its text is never printed.
+const FORGED_CALLS = [
+  ['text holding the marker, a newline and ESC', (m) => `FORGED\n${m}\u001b[2K`],
+  ['0x and an odd number of hex digits (the marker and one digit)', (m) => `0x${m}0`],
+  ['0x, the marker, then a character that is not hex', (m) => `0x${m}zz`],
+];
+for (const [what, answerOf] of FORGED_CALLS) {
+  test(`R2b-2j (Q2): eth_call answering ${what} to a getter of a successor is refused (exit 2), the answer never printed`, async () => {
+    const world = makeWorld('final');
+    const sel = selectorOf('composer', 'quoteSigner');
+    const m = marker64();
+    let asked = 0;
+    world.chains[ARB].opts.call = ({ to, selector }, truth) => {
+      if (to === lc(NEW.C) && selector === sel) { asked++; return answerOf(m); }
+      return truth();
+    };
+    const r = await play(world, []);
+    assert.ok(asked > 0, `fixture: the new composer's quoteSigner() was asked\n${show(r)}`);
+    assertRefused(r);
+    assertNotEchoed(r, m, what);
+    assert.doesNotMatch(`${r.out}\n${r.err}`, /[^\x20-\x7e\n]/, `a character outside printable ASCII is printed\n${show(r)}`);
+  });
+}
+
+// [what, the address answered in place of the old gate's (from its address a and the marker m), whether it holds m]
+const LOG_ADDRESS_FORMS = [
+  ['its 40 hex digits without 0x', (a) => a.slice(2), false],
+  ['text holding the marker', (a, m) => `FORGED${m}`, true],
+  ['0x and 42 hex digits', (a) => `${a}ab`, false],
+];
+for (const [what, formOf, marked] of LOG_ADDRESS_FORMS) {
+  test(`R2b-2j (Q2): an eth_getLogs answer whose log address is ${what} (the old gate's events) is refused (exit 2), the log never dropped${marked ? ', the address never printed' : ''}`, async () => {
+    const world = makeWorld('final');
+    const m = marker64();
+    let edited = 0;
+    world.chains[SEP].opts.logEdit = (log) => {
+      if (log.address !== lc(OLD.G)) return log;
+      edited++;
+      return { ...log, address: formOf(lc(OLD.G), m) };
+    };
+    const r = await play(world, []);
+    assert.ok(edited > 0, `fixture: the old gate's events were asked and answered\n${show(r)}`);
+    assertRefused(r);
+    if (marked) assertNotEchoed(r, m, what);
+  });
+}
+
+test('R2b-2j (Q2) control: the old gate\'s logs answered with its address checksummed (upper and lower case hex digits) are read: 0 difference', async () => {
+  const world = makeWorld('final');
+  assert.notEqual(OLD.G, lc(OLD.G), 'fixture: the checksummed address holds upper-case digits');
+  let edited = 0;
+  world.chains[SEP].opts.logEdit = (log) => {
+    if (log.address !== lc(OLD.G)) return log;
+    edited++;
+    return { ...log, address: OLD.G };
+  };
+  const r = await play(world, []);
+  assert.ok(edited > 0, `fixture: the old gate's events were answered\n${show(r)}`);
+  assertZero(r);
+});
 
 // Last: the slow witness started in the background above.
 test('rate limit: an endpoint that keeps answering 429 fails the run (exit 2) after seven refusals of one request, backing off', async () => {

@@ -68,6 +68,18 @@
 //   stays with the live block.
 // - The record's confirmation note does not claim that everything in the block was confirmed on chain: it says that the
 //   contracts, their control and the transactions were, and points to wiring-check --generation for the wiring.
+//
+// Readings of unit R2b-2j (the lead's rulings of 2026-12-12), open to contest:
+// - A cited transaction's receipt is executed only when its status is exactly the string "0x1", as update-tracker-set
+//   reads it. "0x0" is refused as reverted (the word "reverted" stays); any other form ("0x01", "0x0001", 64 digits
+//   ending in 1, the number 1, "1", true, "0X1", padded with a space, null, absent) is refused, the step and the
+//   transaction named, and the status itself never printed.
+// - An RPC error text the node answers (the JSON-RPC error message) is printed with each character outside printable
+//   ASCII (0x20 to 0x7e) as "?", 90 characters of it at most: the refusal is one line, and a newline in the text cannot
+//   forge a line that reads as the record's own.
+// - The lead's rulings on the tester's questions: the public tracker's lzEndpointV2 has the shape of an address, else
+//   refused naming lzEndpointV2 (Q1); an address of a node's answer that the script prints or compares, a
+//   transaction's from, is /^0x[0-9a-fA-F]{40}$/, else refused on one line, its text never printed (Q2).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -349,11 +361,13 @@ function rpcAnswer(ch, method, params) {
     case 'eth_getTransactionReceipt': {
       const t = ch.txs.get(lc(params[0]));
       if (!t || t.pending) return null;
-      return {
+      const receipt = {
         transactionHash: lc(params[0]), from: lc(t.from), to: null, contractAddress: t.contractAddress ? lc(t.contractAddress) : null, status: t.status ?? '0x1',
         blockNumber: toQ(t.block), blockHash: blockHash(ch.id, t.block), transactionIndex: '0x0', logs: [],
         logsBloom: '0x' + '00'.repeat(256), gasUsed: '0x1', cumulativeGasUsed: '0x1', effectiveGasPrice: '0x1', type: '0x0',
       };
+      // R2b-2j: t.receiptEdit(receipt) gives the receipt the node answers (a status null or absent)
+      return t.receiptEdit ? t.receiptEdit(receipt) : receipt;
     }
     case 'eth_call': {
       const tx = params[0] ?? {};
@@ -397,6 +411,9 @@ function serve(ch) {
       try { body = JSON.parse(raw); } catch { res.statusCode = 400; res.end('{}'); return; }
       const one = (m) => {
         ch.calls.push({ method: m.method, params: m.params ?? [] });
+        // R2b-2j: ch.opts.errorFor(method, params) returns the error text the node answers, or undefined
+        const failed = ch.opts.errorFor?.(m.method, m.params ?? []);
+        if (failed !== undefined) return { jsonrpc: '2.0', id: m.id, error: { code: -32000, message: failed } };
         try { return { jsonrpc: '2.0', id: m.id, result: rpcAnswer(ch, m.method, m.params ?? []) }; } catch (e) {
           if (e instanceof RpcError) return { jsonrpc: '2.0', id: m.id, error: { code: e.code, message: e.message, ...(e.data !== undefined ? { data: e.data } : {}) } };
           return { jsonrpc: '2.0', id: m.id, error: { code: -32603, message: `fixture fault: ${e.message}` } };
@@ -1165,6 +1182,8 @@ async function refusalsBesideAControl(cases, control = {}) {
       assert.match(r.out, REFUSED, `${c.label}: "${NAME}: refused: <reason>": ${r.out}`);
       assert.ok(c.named.some((n) => lc(r.out).includes(lc(n))), `${c.label}: the refusal names ${c.named.join(' or ')}: ${r.out}`);
       for (const n of c.all ?? []) assert.ok(lc(r.out).includes(lc(n)), `${c.label}: the refusal names ${n}: ${r.out}`);
+      // R2b-2j: c.absent, what the run must not print
+      for (const n of c.absent ?? []) assert.ok(!lc(r.out).includes(lc(n)), `${c.label}: the run prints ${n}: ${r.out}`);
       assert.ok(!r.out.includes(SECRET), `${c.label}: an endpoint is named by its host only`);
       assertNothingWritten(before, tree, c.label);
       undo();
@@ -2194,4 +2213,149 @@ test('record-generation refuses a live wiring composer that is a replaced predec
       all: [OLD.RR, 'composers', 'destination'],
     },
   ]);
+});
+
+// ══ R2b-2j: the lead's rulings of 2026-12-12 ═══════════════════════════════════════════════════════════════════════
+
+// ── ruling 11: a receipt's status is exactly the string "0x1" ──────────────────────────────────────────────────────
+
+const DEST_COMPOSER = 'dest-composer';
+/** The receipt of the CREATE of dest-composer carries `status` (absent when `status` is the receipt edit). */
+function statusCase(label, status, extra = {}) {
+  const edit = typeof status === 'function';
+  return {
+    label,
+    apply: ({ world }) => setFields(txOn(world, DEST_COMPOSER), edit ? { receiptEdit: status } : { status }),
+    witness: async (urls) => {
+      const rc = await rpcCall(urls[ARB], 'eth_getTransactionReceipt', [TX(DEST_COMPOSER)]);
+      if (edit) assert.ok(rc.status === null || !('status' in rc), `fixture: ${label}: the receipt's status is null or absent`);
+      else assert.deepEqual(rc.status, status, `fixture: ${label}: the receipt's status is ${JSON.stringify(status)}`);
+    },
+    named: [TX(DEST_COMPOSER), 'txs[0]'],
+    all: [DEST_COMPOSER],
+    ...extra,
+  };
+}
+
+test('R2b-2j: record-generation refuses a receipt whose status is a hex form of 1 other than "0x1" ("0x01", "0x0001", 64 digits), as update-tracker-set does, writes nothing, and accepts "0x1"', async () => {
+  assert.equal(STEPS.find((s) => s.step === DEST_COMPOSER).chain, ARB, 'fixture: dest-composer is on Arbitrum');
+  await refusalsBesideAControl([
+    statusCase('status "0x01"', '0x01'),
+    statusCase('status "0x0001"', '0x0001'),
+    statusCase('status 0x and 64 digits, the last 1', '0x' + '0'.repeat(63) + '1'),
+  ]);
+});
+
+test('R2b-2j: record-generation refuses a receipt whose status is 0x and 64 hex digits (not 1) without printing it, writes nothing', async () => {
+  const m = randomBytes(32).toString('hex');
+  const windows = Array.from({ length: m.length - 15 }, (_, i) => m.slice(i, i + 16));
+  await refusalsBesideAControl([statusCase('status 0x<64-hex marker>', `0x${m}`, { absent: [m, ...windows] })]);
+});
+
+test('R2b-2j control: record-generation refuses every other status form (the number 1, "1", true, "0X1", " 0x1", "0x1 ", null, absent) and "0x0" as reverted, writes nothing, and accepts "0x1"', async () => {
+  await refusalsBesideAControl([
+    statusCase('status the number 1', 1),
+    statusCase('status "1"', '1'),
+    statusCase('status true', true),
+    statusCase('status "0X1"', '0X1'),
+    statusCase('status " 0x1"', ' 0x1'),
+    statusCase('status "0x1 "', '0x1 '),
+    statusCase('status null', (rc) => ({ ...rc, status: null })),
+    statusCase('no status', (rc) => { const out = { ...rc }; delete out.status; return out; }),
+    statusCase('status "0x0"', '0x0', { all: [DEST_COMPOSER, 'reverted'] }),
+  ]);
+});
+
+// ── ruling 8: an RPC error text is printable ASCII, 90 characters at most ──────────────────────────────────────────
+
+// A text the node answers, and the same with each character outside 0x20 to 0x7e as "?", written out by hand.
+const FORGING_RG = 'srvé\t\u001b[1m\r\nrecord-generation: the ten successors are confirmed on chain  \u007f!';
+const FORGING_RG_SHOWN = 'srv???[1m??record-generation: the ten successors are confirmed on chain ??!';
+const LONG_RPC_TEXT = Array.from({ length: 40 }, (_, i) => `part${String(i).padStart(2, '0')}.`).join(''); // 280 characters
+
+/** Every eth_call on Sepolia is answered with the error text `text`; the stub's witness says so. */
+async function callsFail(world, urls, text) {
+  world.chains[SEP].opts.errorFor = (method) => (method === 'eth_call' ? text : undefined);
+  await assert.rejects(rpcCall(urls[SEP], 'eth_call', [{ to: R.MGR_S, data: hashOf('owner()').slice(0, 10) }, 'latest']),
+    (e) => e.message === `fixture: eth_call: ${text}`, 'fixture: the node answers the error text');
+}
+
+test('R2b-2j: record-generation prints an RPC error text with each character outside printable ASCII as "?", on one refusal line: its newline forges no line; nothing written', async () => {
+  assert.equal(FORGING_RG.length, FORGING_RG_SHOWN.length, 'fixture: one "?" per character');
+  assert.ok(FORGING_RG.length <= 90, 'fixture: the whole text fits in 90 characters');
+  await withWorld({}, async ({ world, urls, tree }) => {
+    const before = snapshot(tree);
+    await callsFail(world, urls, FORGING_RG);
+    const r = await record(tree, urls, ['--execute']);
+    assert.equal(r.status, 2, `exit 2: ${r.out}`);
+    assert.match(r.out, REFUSED, r.out);
+    assert.ok(r.out.includes(FORGING_RG_SHOWN), `the refusal carries the text with "?" in place of each character outside printable ASCII: ${JSON.stringify(r.out)}`);
+    assert.doesNotMatch(r.out, /[^\x20-\x7e\n]/, `a character outside printable ASCII is printed: ${JSON.stringify(r.out)}`);
+    assert.equal(r.stderr.split('\n').filter((l) => l.trim() !== '').length, 1, `the refusal is one line: ${JSON.stringify(r.stderr)}`);
+    assert.ok(!r.out.split('\n').some((l) => l.startsWith(`${NAME}: the ten successors`)), `the node forged a line of the record: ${r.out}`);
+    assertNothingWritten(before, tree, 'an RPC error text');
+  });
+});
+
+test('R2b-2j: record-generation prints at most 90 characters of an RPC error text: its start, nothing past its 90th character; nothing written', async () => {
+  assert.equal(LONG_RPC_TEXT.length, 280, 'fixture: 280 characters');
+  assert.equal(LONG_RPC_TEXT.slice(84, 91), 'part12.', 'fixture: characters 85 to 91 are "part12."');
+  await withWorld({}, async ({ world, urls, tree }) => {
+    const before = snapshot(tree);
+    await callsFail(world, urls, LONG_RPC_TEXT);
+    const r = await record(tree, urls, ['--execute']);
+    assert.equal(r.status, 2, `exit 2: ${r.out}`);
+    assert.match(r.out, REFUSED, r.out);
+    assert.ok(r.out.includes(LONG_RPC_TEXT.slice(0, 21)), `the start of the text is printed: ${r.out}`);
+    assert.ok(!r.out.includes(LONG_RPC_TEXT.slice(0, 91)), `91 characters of the text are printed: ${r.out}`);
+    assert.doesNotMatch(r.out, /part(1[3-9]|[23]\d)/, `the text past its 90th character is printed: ${r.out}`);
+    assertNothingWritten(before, tree, 'a long RPC error text');
+  });
+});
+
+// ══ R2b-2j: the lead's rulings of 2026-12-12 on the tester's questions (Q1, Q2) ═══════════════════════════════════
+
+// ── Q1: the top-level lzEndpointV2 has the shape of an address (absent, null and cut short are pinned above) ────────
+
+test('R2b-2j (Q1): record-generation refuses an lzEndpointV2 of 41 hex digits, without 0x, with a character that is not a hex digit, or a number, naming lzEndpointV2, writes nothing, and accepts the endpoint', async () => {
+  const pub = (fn) => ({ tree }) => editJson(tree, PUBLIC, fn);
+  await refusalsBesideAControl([
+    { label: 'lzEndpointV2 of 41 hex digits', apply: pub((p) => { p.lzEndpointV2 = lc(R.EP) + 'a'; }), named: ['lzEndpointV2'] },
+    { label: 'lzEndpointV2 without 0x', apply: pub((p) => { p.lzEndpointV2 = lc(R.EP).slice(2); }), named: ['lzEndpointV2'] },
+    { label: 'lzEndpointV2 with a character that is not a hex digit', apply: pub((p) => { p.lzEndpointV2 = lc(R.EP).slice(0, 41) + 'g'; }), named: ['lzEndpointV2'] },
+    { label: 'lzEndpointV2 a number', apply: pub((p) => { p.lzEndpointV2 = 1234; }), named: ['lzEndpointV2'] },
+  ]);
+});
+
+// ── Q2: an address in a node's answer has the shape of an address: a transaction's from ────────────────────────────
+
+const FORGED_FROM = '0xFORGEDfrom\nrecord-generation: the ten successors are confirmed on chain';
+
+test('R2b-2j (Q2): record-generation refuses a transaction whose from is not an address (text holding a newline and a forged line, or 0x and 64 hex digits) without printing it, on one refusal line, writes nothing, and accepts the transactions as answered', async () => {
+  const step = DEST_COMPOSER;
+  const m = randomBytes(32).toString('hex');
+  const windows = Array.from({ length: m.length - 15 }, (_, i) => m.slice(i, i + 16));
+  const cases = [
+    ['a from of text holding a newline and a forged line', FORGED_FROM, ['forgedfrom']],
+    ['a from of 0x and 64 hex digits', `0x${m}`, [m, ...windows]],
+  ];
+  await withWorld({}, async ({ world, urls, tree }) => {
+    const pristine = snapshot(tree);
+    for (const [what, from, absent] of cases) {
+      const undo = setFields(txOn(world, step), { from });
+      assert.equal((await txByHash(urls, step)).from, lc(from), `fixture: ${what}: the node answers this from`);
+      const r = await record(tree, urls, ['--execute']);
+      assert.equal(r.status, 2, `${what}: exit 2: ${r.out}`);
+      assert.match(r.out, REFUSED, `${what}: ${r.out}`);
+      assert.ok([TX(step), step, 'eth_getTransactionByHash'].some((n) => lc(r.out).includes(lc(n))), `${what}: the refusal names the transaction, its step or the method: ${r.out}`);
+      for (const n of absent) assert.ok(!lc(r.out).includes(lc(n)), `${what}: the answer's text is printed: ${JSON.stringify(r.out)}`);
+      assert.doesNotMatch(r.out, /[^\x20-\x7e\n]/, `${what}: a character outside printable ASCII is printed: ${JSON.stringify(r.out)}`);
+      assert.equal(r.stderr.split('\n').filter((l) => l.trim() !== '').length, 1, `${what}: the refusal is one line: ${JSON.stringify(r.stderr)}`);
+      assert.ok(!r.out.split('\n').some((l) => l.startsWith(`${NAME}: the ten successors`)), `${what}: the node forged a line of the record: ${r.out}`);
+      assertNothingWritten(pristine, tree, what);
+      undo();
+    }
+    const ok = await record(tree, urls, ['--execute']);
+    assert.equal(ok.status, 0, `the accepted control (every from the signer's): ${ok.out}`);
+  });
 });

@@ -8,7 +8,8 @@
 //   node scripts/demo/redeploy-parity.mjs [--partial]
 //     final mode (the default): every getter of each successor equals M(its predecessor); the vLEI root is the one of
 //     vlei/sorties/config-verificateur.json. --partial, run after each step: a successor still null, or a policy list
-//     that is a prefix of the model's, is pending, not a difference.
+//     that is a prefix of the model's, is pending, not a difference. In final mode nothing is pending: a fact that waits
+//     for a successor not recorded is a difference. Pending is the reader's own mark, never a value read on chain.
 //   node scripts/demo/redeploy-parity.mjs --discover --out <file>
 //     writes what no getter gives (mirror keys and thresholds, vLEI verifiers, adapter composers, by event replay; the
 //     conduits of the old sanctions and vLEI policies, by an isConduit probe over every address of both trackers and
@@ -25,8 +26,9 @@
 // needs an endpoint that keeps historical state; log queries are paged under 100,000 blocks, and pruned history is an
 // error, never an empty set. An eth_getCode answer that is not hex is an RPC error, and the bisection trusts a "no code"
 // only where the LayerZero endpoint, older than the corridor, has code; its three witnesses go out in one JSON-RPC
-// batch, the answers matched by id. A log of a queried event that does not decode is an error, never dropped.
-// An eth_call result that is not hex data is an RPC error, never a revert; "0x" means "no such getter" only where the
+// batch, the answers matched by id. A log of a queried event that does not decode is an error, never dropped, and so is
+// a log whose address is not 0x and 40 hex digits (not printed).
+// An eth_call result that is not hex data of whole bytes is an RPC error (not printed), never a revert; "0x" means "no such getter" only where the
 // address has code at the block read. An eth_getStorageAt answer other than a word of 64 hex digits is an RPC error.
 // Hex data that does not decode to the getter's return type is an RPC error too, naming the chain, the contract and the
 // function: a policy reads as "other" only when every kind probe reverted.
@@ -219,8 +221,8 @@ function parseArgs(argv) {
   return o;
 }
 
-// A path given on the command line (--against, --snapshot, --out) is named through shownPath() in a refusal, and its
-// error by its code: a key typed in its place, or a folder named by one, must not reach a log; fs's own message carries
+// A path given on the command line (--against, --snapshot, --out) is named through shownPath() in a refusal and in a
+// success line, and its error by its code: a key typed in its place, or a folder named by one, must not reach a log; fs's own message carries
 // the whole path, and a JSON message may quote the file's text.
 function readJson(path, what, given = false) {
   const named = given ? shownPath(path) : rel(path);
@@ -445,7 +447,7 @@ async function call(ch, iface, to, fn, args = []) {
     if (e instanceof RpcError) throw new RpcError(`${where}: ${short(e.rpcMessage)}`, e.code, e.rpcMessage);
     throw e;
   }
-  if (typeof out !== 'string' || !/^0x(?:[0-9a-fA-F]{2})*$/.test(out)) throw new Refusal(`${where} answered ${short(JSON.stringify(out))}, not hex data`);
+  if (typeof out !== 'string' || !/^0x(?:[0-9a-fA-F]{2})*$/.test(out)) throw new Refusal(`${where} answered something that is not hex data of whole bytes (not printed)`);
   if (out === '0x') {
     if (await codeAtRead(ch, to)) throw new Revert(fn);
     throw new Refusal(`${where} answered "0x", and the endpoint reports no code there at that block: a wrong address, or state the endpoint no longer serves (pass an archive endpoint in PC_RPC_${ch.id})`);
@@ -538,6 +540,12 @@ async function scanLogs(ch, addresses, topics, from) {
       return;
     }
     if (!Array.isArray(got)) throw new Refusal(`RPC ${ch.host} (chain ${ch.id}) answered eth_getLogs without a list`);
+    // a log's address picks the contract it belongs to: one that is not an address is refused, never dropped
+    for (const l of got) {
+      if (!l || typeof l !== 'object' || typeof l.address !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(l.address)) {
+        throw new Refusal(`RPC ${ch.host} (chain ${ch.id}) answered eth_getLogs with a log whose address is not an address (not printed)`);
+      }
+    }
     logs.push(...got.filter((l) => !l.removed));
   };
   const pages = [];
@@ -757,9 +765,13 @@ async function readAll(ctx, entries) {
 }
 
 // ── comparison ─────────────────────────────────────────────────────────────────────────────────────────────────────
-const PENDING = 'pending:';
+// The pending marker is the reader's own object, never a string: a value read on chain ("pending:<NAME>" included) is
+// compared as any other value.
+class Pending {
+  constructor(name) { this.pending = name; }
+}
 function mapValue(v, M, P) {
-  if (typeof v === 'string') return M.get(v) ?? (P.has(v) ? PENDING + P.get(v) : v);
+  if (typeof v === 'string') return M.get(v) ?? (P.has(v) ? new Pending(P.get(v)) : v);
   if (Array.isArray(v)) return v.map((x) => mapValue(x, M, P));
   if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, mapValue(x, M, P)]));
   return v;
@@ -775,7 +787,16 @@ const canonical = (v) => {
 };
 const show = (v) => { const s = JSON.stringify(canonical(v)) ?? 'absent'; return s.length > 400 ? `${s.slice(0, 400)}...` : s; };
 const same = (x, y) => JSON.stringify(canonical(x)) === JSON.stringify(canonical(y));
-const pendingIn = (v) => [...new Set((JSON.stringify(v) ?? '').match(/pending:[A-Z_]+/g) ?? [])].map((s) => s.slice(PENDING.length));
+/** The names of the successors a value waits for: the Pending markers mapValue put in it. */
+const pendingIn = (v) => {
+  const out = new Set();
+  const walk = (x) => {
+    if (x instanceof Pending) out.add(x.pending);
+    else if (x && typeof x === 'object') Object.values(x).forEach(walk);
+  };
+  walk(v);
+  return [...out];
+};
 
 /** Compares the expected facts with the facts read; prints each difference and each pending fact, returns the counts. */
 function compare(name, expected, actual, partial) {
@@ -799,8 +820,13 @@ function compare(name, expected, actual, partial) {
       else diff(label, `expected ${show(e)}, read ${show(a)}`);
       continue;
     }
+    // in final mode nothing is pending: a fact that waits for a successor not recorded is a difference
     const waits = pendingIn(e);
-    if (waits.length) { pend(label, `waits for the successor of ${waits.join(', ')}`); continue; }
+    if (waits.length) {
+      if (partial) pend(label, `waits for the successor of ${waits.join(', ')}`);
+      else diff(label, `waits for the successor of ${waits.join(', ')}, which the pin file does not record`);
+      continue;
+    }
     if (!same(e, a)) diff(label, `expected ${show(e)}, read ${show(a)}`);
   }
   return { diffs, pending };
@@ -902,7 +928,7 @@ async function runSnapshot(ctx, o) {
   const facts = await readAll(ctx, entries);
   const contracts = Object.fromEntries(entries.map((e) => [e.name, { chain: e.chain, address: e.address, facts: facts.get(`old:${e.name}`).facts }]));
   writeRecord(o.snapshot, { record: 'configuration of the old generation', generation: ctx.pin.generation ?? null, taken_at: new Date().toISOString(), read: readAt(ctx), contracts });
-  console.log(`${NAME}: snapshot of the old generation written (${entries.length} contracts): ${o.snapshot}`);
+  console.log(`${NAME}: snapshot of the old generation written (${entries.length} contracts): ${shownPath(o.snapshot)}`);
 }
 
 async function runAgainst(ctx, snapshot) {
@@ -963,7 +989,7 @@ async function runDiscover(ctx, o) {
   for (const [id, c] of Object.entries(chains)) {
     console.log(`chain ${id}: ${c.mirror_gates.reduce((n, g) => n + g.keys.length, 0)} mirror key(s), ${c.vlei_verifiers.reduce((n, v) => n + v.verifiers.length, 0)} verifier(s), ${c.adapter_composers.reduce((n, x) => n + x.composers.length, 0)} composer(s), ${c.conduits.map((x) => `${x.role} ${x.subject_contract} ${x.count} conduit(s)`).join(', ') || 'no conduit'}`);
   }
-  console.log(`${NAME}: discovery written (${ctx.candidates.size} addresses probed for conduits): ${o.out}`);
+  console.log(`${NAME}: discovery written (${ctx.candidates.size} addresses probed for conduits): ${shownPath(o.out)}`);
   return 0;
 }
 

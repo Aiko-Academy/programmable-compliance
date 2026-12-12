@@ -47,6 +47,22 @@
 //                          deprecated, or flagged lzReadCompatible (the lzRead variant of a DVN is not the one
 //                          a message pathway uses). Needs network access to metadata.layerzero-api.com; if that
 //                          call fails the run fails, a silent source is not a pass.
+// Any other argument, an "=" form of an option included (--rpc-sepolia=<url>), is refused as an unknown argument,
+// named through shown(); so is an option that takes a value given last or followed by another "--" argument. Both exit
+// 2 before any read.
+//
+// Before any network call (exit 2 otherwise): the tracker is a readable JSON object (a refusal names it by its file
+// name through shownPath() and the reason by its code or as "not JSON", never its folder nor the parser's text); a
+// generation given by --generation is an object; lzEndpointV2 and every address field of the block that a read uses
+// (adapter, remoteAdapter, sendLibrary, receiveLibrary, executor, each of requiredDVNs, optionalDVNs and composers) are
+// 0x and 40 hex digits. A generation key is printed as typed when it has the shape /^[A-Za-z][A-Za-z0-9_]{0,63}$/,
+// else as its JSON string. Each side's remoteEid must be the other side's eid in the same block: a mismatch is a
+// difference.
+//
+// What a server says is read at the boundary: an eth_call result is hex data of whole bytes and an address read from
+// an answer (an owner word, a DVN of a ULN config, a composer topic of a ComposerSet log) is 0x and 40 hex digits, else
+// the read fails without printing it; a server's error text is printed with each character outside printable ASCII as
+// "?", 90 characters at most, so that it cannot start a line of its own.
 
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -54,43 +70,81 @@ import { fileURLToPath } from 'node:url';
 import { shown, shownPath } from '../../examples/corridor-fx/shown.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const argv = process.argv.slice(2);
-const flag = (name) => argv.includes(name);
-const opt = (name, def) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : def; };
+const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
+const HEX_DATA = /^0x(?:[0-9a-fA-F]{2})*$/;
+const isAddress = (v) => typeof v === 'string' && ADDRESS.test(v);
+const refuse = (text) => { console.error(`wiring-check: ${text}`); process.exit(2); };
 
-const trackerFile = opt('--tracker', join(ROOT, 'deployments', 'fx-corridor.json'));
-const tracker = JSON.parse(readFileSync(trackerFile, 'utf8'));
-let wiring = tracker.wiring;
-if (flag('--generation')) {
-  const key = opt('--generation');
-  if (key === undefined || key.startsWith('--')) { console.error('wiring-check: --generation needs a key (for example neutral_tag)'); process.exit(2); }
-  const gen = Object.hasOwn(tracker.generations ?? {}, key) ? tracker.generations[key] : undefined;
-  if (!gen || typeof gen !== 'object') {
-    const held = Object.keys(tracker.generations ?? {}).map((k) => JSON.stringify(k));
-    console.error(`wiring-check: the generation given by --generation, ${shown(key)}, is absent from ${shownPath(trackerFile)}, which holds ${held.length ? `the generations ${held.join(', ')}` : 'none'}`);
-    process.exit(2);
-  }
-  wiring = gen.wiring;
-  if (!wiring?.source || !wiring?.destination) { console.error(`wiring-check: generations.${key} carries no "wiring" block with a source and a destination`); process.exit(2); }
-  console.log(`wiring-check: the expected values are those of generations.${key}.wiring`);
+// The options that take a value (with what they take), and the flags: the header's list. The first value given wins.
+const VALUE = { '--rpc-sepolia': 'a URL', '--rpc-arbitrum': 'a URL', '--tracker': 'a file', '--generation': 'a key (for example neutral_tag)' };
+const FLAGS = new Set(['--require-contract-owner', '--check-dvn-metadata']);
+const given = {};
+const flags = new Set();
+const argv = process.argv.slice(2);
+for (let i = 0; i < argv.length; i++) {
+  const a = argv[i];
+  if (Object.hasOwn(VALUE, a)) {
+    const v = argv[++i];
+    if (v === undefined || v.startsWith('--')) refuse(`${a} needs ${VALUE[a]}`);
+    if (!Object.hasOwn(given, a)) given[a] = v;
+  } else if (FLAGS.has(a)) flags.add(a);
+  else refuse(`unknown argument ${shown(a)}`);
 }
-if (!wiring) { console.error('the tracker carries no "wiring" block'); process.exit(2); }
+const flag = (name) => flags.has(name);
+const opt = (name, def) => (Object.hasOwn(given, name) ? given[name] : def);
+
+// The tracker: its file named by shownPath() only, the reason by its code; the parser's message quotes the file's text.
+const trackerFile = opt('--tracker', join(ROOT, 'deployments', 'fx-corridor.json'));
+const codeOf = (e) => (typeof e?.code === 'string' && /^[A-Z][A-Z0-9_]*$/.test(e.code) ? e.code : 'an error');
+let trackerText;
+try { trackerText = readFileSync(trackerFile, 'utf8'); } catch (e) { refuse(`the tracker ${shownPath(trackerFile)} cannot be read (${codeOf(e)})`); }
+let tracker;
+try { tracker = JSON.parse(trackerText); } catch { refuse(`the tracker ${shownPath(trackerFile)} is not JSON`); }
+if (!tracker || typeof tracker !== 'object' || Array.isArray(tracker)) refuse(`the tracker ${shownPath(trackerFile)} is not an object`);
+
+// A generation key held by the tracker is printed as typed only when it is name-shaped, else as its JSON string.
+const keyShown = (k) => (/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(k) ? k : JSON.stringify(k));
+let wiring = tracker.wiring;
+let blockName = 'wiring';
+if (Object.hasOwn(given, '--generation')) {
+  const key = opt('--generation');
+  const generations = tracker.generations && typeof tracker.generations === 'object' && !Array.isArray(tracker.generations) ? tracker.generations : {};
+  if (!Object.hasOwn(generations, key)) {
+    const held = Object.keys(generations).map((k) => JSON.stringify(k));
+    refuse(`the generation given by --generation, ${shown(key)}, is absent from ${shownPath(trackerFile)}, which holds ${held.length ? `the generations ${held.join(', ')}` : 'none'}`);
+  }
+  const gen = generations[key];
+  const at = `generations.${keyShown(key)}`;
+  if (gen === null || typeof gen !== 'object' || Array.isArray(gen)) refuse(`${at} of ${shownPath(trackerFile)} is present but not an object`);
+  wiring = gen.wiring;
+  blockName = `${at}.wiring`;
+  if (!wiring?.source || !wiring?.destination) refuse(`${at} carries no "wiring" block with a source and a destination`);
+  console.log(`wiring-check: the expected values are those of ${blockName}`);
+}
+if (!wiring) refuse('the tracker carries no "wiring" block');
 const ENDPOINT = tracker.lzEndpointV2;
+if (!isAddress(ENDPOINT)) refuse(`lzEndpointV2 of ${shownPath(trackerFile)} is not an address (0x and 40 hex digits)`);
 
 // receiveOptionalDVNCount is the number 0, the number 255, or absent (255). Any other value (a string, null, another
 // number) is a tracker this reader cannot use: refused before any network call, naming the field and the form.
-const blockName = flag('--generation') ? `generations.${opt('--generation')}.wiring` : 'wiring';
 for (const side of ['source', 'destination']) {
   const p = wiring[side];
-  if (p && typeof p === 'object' && Object.hasOwn(p, 'receiveOptionalDVNCount')
-    && p.receiveOptionalDVNCount !== 0 && p.receiveOptionalDVNCount !== 255) {
-    console.error(`wiring-check: ${blockName}.${side}.receiveOptionalDVNCount must be the number 0 (a receive side that inherits LayerZero's default) or the number 255 (explicitly none), or be absent (255)`);
-    process.exit(2);
+  if (!p || typeof p !== 'object' || Array.isArray(p)) refuse(`${blockName}.${side} is not an object`);
+  if (Object.hasOwn(p, 'receiveOptionalDVNCount') && p.receiveOptionalDVNCount !== 0 && p.receiveOptionalDVNCount !== 255) {
+    refuse(`${blockName}.${side}.receiveOptionalDVNCount must be the number 0 (a receive side that inherits LayerZero's default) or the number 255 (explicitly none), or be absent (255)`);
   }
   // A zero remoteAdapter would read as equal to the peer of an adapter that has none (the zero word): refused too.
-  if (p && typeof p === 'object' && /^0x0{40}$/i.test(String(p.remoteAdapter))) {
-    console.error(`wiring-check: ${blockName}.${side}.remoteAdapter is the zero address: an adapter with no peer would read as peering it`);
-    process.exit(2);
+  if (/^0x0{40}$/i.test(String(p.remoteAdapter))) {
+    refuse(`${blockName}.${side}.remoteAdapter is the zero address: an adapter with no peer would read as peering it`);
+  }
+  // Every field a read takes as an address: word() would pad a short one into another address.
+  const single = [['adapter', p.adapter], ['remoteAdapter', p.remoteAdapter], ['sendLibrary', p.sendLibrary],
+    ['receiveLibrary', p.receiveLibrary], ['executor', p.executor]];
+  for (const [field, v] of single) if (!isAddress(v)) refuse(`${blockName}.${side}.${field} is not an address (0x and 40 hex digits)`);
+  const lists = [['requiredDVNs', p.requiredDVNs], ['optionalDVNs', p.optionalDVNs], ['composers', p.composers ?? []]];
+  for (const [field, list] of lists) {
+    if (!Array.isArray(list)) refuse(`${blockName}.${side}.${field} is not a list of addresses`);
+    list.forEach((v, i) => { if (!isAddress(v)) refuse(`${blockName}.${side}.${field}[${i}] is not an address (0x and 40 hex digits)`); });
   }
 }
 
@@ -111,7 +165,14 @@ const COMPOSER_SET = '0xf187b99b31c88b74fa21e883dccac0126dd2610a75243cf016e9d953
 const word = (hex) => hex.replace(/^0x/, '').toLowerCase().padStart(64, '0');
 const num = (n) => BigInt(n).toString(16).padStart(64, '0');
 const lc = (a) => String(a).toLowerCase();
-const addrOf = (w) => '0x' + w.slice(24);
+// The address in the low 20 bytes of an answer's word; an answer too short to hold one is a failed read.
+const addrOf = (w) => {
+  const a = '0x' + String(w).slice(24);
+  if (!isAddress(a)) throw new Error('an answer holds no address where one is due (not printed)');
+  return a;
+};
+// A server's text, as printed: each character outside printable ASCII is "?", 90 characters at most.
+const printable = (s) => String(s).replace(/[^\x20-\x7e]/g, '?').slice(0, 90);
 
 // fetch's own error message carries the URL it was given, whole: it is never kept. The failure is named by its kind,
 // the value through shown(), and the error passes ethCall and the chain's "read failed" line unchanged.
@@ -138,9 +199,13 @@ async function rpcCall(rpc, method, params) {
   }
 }
 
+// An eth_call result is hex data of whole bytes, else the read fails without printing it.
 async function ethCall(rpc, to, data) {
-  try { return (await rpcCall(rpc, 'eth_call', [{ to, data }, 'latest'])).replace(/^0x/, ''); }
+  let out;
+  try { out = await rpcCall(rpc, 'eth_call', [{ to, data }, 'latest']); }
   catch (e) { throw e instanceof EndpointError ? e : new Error(`${to}: ${e.message}`); }
+  if (typeof out !== 'string' || !HEX_DATA.test(out)) throw new Error(`${to}: the eth_call answer is not hex data (not printed)`);
+  return out.slice(2);
 }
 const words = (hex) => hex.match(/.{64}/g) ?? [];
 
@@ -189,7 +254,11 @@ async function discoverComposers(rpc, adapter, from) {
   }
   events.sort((x, y) => Number(BigInt(x.blockNumber) - BigInt(y.blockNumber)) || Number(BigInt(x.logIndex) - BigInt(y.logIndex)));
   const state = new Map();
-  for (const e of events) state.set('0x' + e.topics[1].slice(26).toLowerCase(), BigInt(e.data) === 1n);
+  for (const e of events) {
+    const composer = '0x' + String(e.topics?.[1]).slice(26).toLowerCase();
+    if (!isAddress(composer)) throw new Error('a ComposerSet log carries no composer address (not printed)');
+    state.set(composer, BigInt(e.data) === 1n);
+  }
   return [...state].filter(([, on]) => on).map(([a]) => a).sort();
 }
 
@@ -210,6 +279,8 @@ for (const c of CHAINS) {
   console.log(`\n== ${c.name} (chain ${p.chainId}), adapter ${p.adapter}`);
   const other = c.key === 'source' ? 'destination' : 'source';
   say(lc(p.remoteAdapter) === lc(wiring[other]?.adapter), `${blockName}.${c.key}.remoteAdapter is ${blockName}.${other}.adapter`);
+  // read from the tracker alone, as the line above: printed whatever the endpoint answers
+  say(Number.isInteger(p.remoteEid) && p.remoteEid === wiring[other]?.eid, `${blockName}.${c.key}.remoteEid is ${blockName}.${other}.eid`);
   try {
     const adapter = p.adapter;
     const eid = BigInt('0x' + (await ethCall(c.rpc, ENDPOINT, SEL.eid))).toString();
@@ -278,7 +349,7 @@ for (const c of CHAINS) {
       say(got === p.enforcedOptions[label], `enforced options ${label}: ${got === '0x' ? 'none' : got}`);
     }
   } catch (e) {
-    say(false, `read failed (${e instanceof EndpointError ? e.message : String(e.message).slice(0, 90)}); a silent RPC is not a pass`);
+    say(false, `read failed (${e instanceof EndpointError ? e.message : printable(e.message)}); a silent RPC is not a pass`);
   }
 }
 
