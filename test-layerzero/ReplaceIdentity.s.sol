@@ -31,9 +31,10 @@ interface IRegistryOwner {
 ///         cannot undo: the earlier registration transactions keep the old values in their calldata, in the chain's
 ///         history.
 ///
-///         Env, all required, no default: SIGNER (the owner of both registries, the previous deployer), ACCOUNT (the
-///         tracker's party address), IDENTITY_REGISTRY and KYB_REGISTRY (the pin's IDS_SRC and CREDS_SRC on Sepolia,
-///         IDS_DST and CREDS_DST on Arbitrum Sepolia). Reached through test-layerzero/run-step.mjs.
+///         Env, all required, no default, read with vm.envExists and vm.envString (never vm.envOr): SIGNER (the owner of
+///         both registries, the previous deployer), ACCOUNT (the tracker's party address), IDENTITY_REGISTRY and
+///         KYB_REGISTRY (the pin's IDS_SRC and CREDS_SRC on Sepolia, IDS_DST and CREDS_DST on Arbitrum Sepolia). An
+///         unset or empty variable is refused, naming it. Reached through test-layerzero/run-step.mjs.
 contract ReplaceIdentity is Script {
     /// The KYB credential type.
     bytes32 internal constant KYB = keccak256("KYB");
@@ -202,9 +203,10 @@ contract ReplaceIdentity is Script {
         );
     }
 
-    /// A required address from the environment, no default.
+    /// A required address from the environment, no default: unset (vm.envExists) or empty, it is refused naming it.
     function _envAddress(string memory name) private view returns (address) {
-        string memory value = vm.envOr(name, string(""));
+        string memory value;
+        if (vm.envExists(name)) value = vm.envString(name);
         require(bytes(value).length != 0, string.concat("ReplaceIdentity: ", name, " is required, no default"));
         try vm.parseAddress(value) returns (address parsed) {
             return parsed;

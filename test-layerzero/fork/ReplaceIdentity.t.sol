@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
+import {Test} from "forge-std/Test.sol";
+import {Script} from "forge-std/Script.sol";
 import {VmSafe} from "forge-std/Vm.sol";
 import {ForkBase} from "./ForkBase.sol";
 import {AtelierIds, AtelierCreds} from "../AtelierPolicies.sol";
 
-/// @notice The script under test, reached through its artifact so that this file compiles before the script exists.
+/// @notice The script under test, reached through its artifact so that this file compiles whatever the script holds.
 interface IReplaceIdentity {
     function run() external;
 }
@@ -14,20 +16,35 @@ interface IRegistryOwner {
     function owner() external view returns (address);
 }
 
+/// @notice ForkBase's code alone, with nothing of a test around it: the bytecode the envOr reading scans.
+contract ForkBaseAlone is ForkBase {}
+
+/// @notice A bare forge-std Test and a bare forge-std Script: controls of the envOr reading (neither calls envOr).
+contract BareTest is Test {}
+
+contract BareScript is Script {}
+
 /// @notice What both test contracts below share: the party of each chain, read from the committed files, the KYB
-///         credential slot of AtelierCreds, and the decoding of a revert.
+///         credential slot of AtelierCreds, the decoding of a revert, a substring search in plain Solidity and the
+///         reading of compiled code.
 ///
 ///         The script test-layerzero/ReplaceIdentity.s.sol (contract ReplaceIdentity, function run()) is expected to:
 ///         - choose the party by block.chainid: fi-fr-payeur on 11155111, fi-sg1-beneficiaire on 421614, and refuse
 ///           any other chain;
 ///         - read the demo LEI from vlei/sorties/parties/<party>.json `.lei` and the wallet from
 ///           vlei/sorties/liaisons/<party>-<chainId>.json `.statement.address`, whose `.statement.chainId` is the chain;
-///         - read four environment variables, all required, no default: SIGNER (the previous deployer S),
-///           ACCOUNT (the tracker's party address), IDENTITY_REGISTRY (the pin's IDS_SRC or IDS_DST) and
-///           KYB_REGISTRY (the pin's CREDS_SRC or CREDS_DST);
-///         - refuse, before any write and with a readable reason, a wallet other than ACCOUNT (the reason names
+///         - read four environment variables, all required, no default, never through vm.envOr (an unset variable is
+///           told apart from an empty one with vm.envExists): SIGNER (the previous deployer S), ACCOUNT (the
+///           tracker's party address), IDENTITY_REGISTRY (the pin's IDS_SRC or IDS_DST) and KYB_REGISTRY (the pin's
+///           CREDS_SRC or CREDS_DST). An unset or empty variable is refused with a reason that names it and says it
+///           is required;
+///         - refuse, before any write and with a readable reason: a wallet other than ACCOUNT (the reason names
 ///           ACCOUNT), a SIGNER that is not the owner() of both registries (the reason names SIGNER), another chain
-///           (the reason says "chain"), an old credential whose exists byte is not 1, and old data in long form;
+///           (the reason says "chain"), a registry address with no code (the reason names the variable and says
+///           "code"), a wallet with no identity (the reason says "no identity"), an old credential whose exists byte
+///           is not 1, old data in long form, an old credential already invalidated while ccidOf(demo) holds none
+///           (the reason says "invalidated"), and a credential under ccidOf(demo) that is not a word-for-word copy of
+///           the old one (the reason says "not a copy");
 ///         - broadcast as SIGNER (vm.startBroadcast(vm.envAddress("SIGNER")): a test cannot prank and broadcast at
 ///           once) and write, each only if it has not already happened, in this order (lead's ruling, round 2):
 ///           1. KYB_REGISTRY.registerCredential(ccidOf(demo), keccak256("KYB"), expiresAt, data), expiresAt and data
@@ -38,6 +55,19 @@ interface IRegistryOwner {
 ///              is overwritten the old ccid can no longer be read. An interruption after write 1 or write 2 is
 ///              finished by a rerun from chain state alone, and an identity already equal to ccidOf(demo) means all
 ///              three writes are done: the rerun makes no call.
+///
+///         ForkBase (test-layerzero/fork/ForkBase.sol) is expected to expose, callable from outside (public),
+///         forkAtFrom(uint256 chainId, uint256 blockNumber, string variable) returns (uint256 forkId): forkAt with
+///         the RPC read from the environment variable `variable` instead of PC_RPC_<chainId>, every refusal naming
+///         `variable` and never its value. This file reaches it by its signature, so that it compiles before the
+///         function exists, and so that no RPC URL is ever handed to a cheatcode that forge prints (vm.setEnv,
+///         vm.contains print their inputs at -vvv; forge redacts the values that vm.envString, vm.envExists, vm.rpc
+///         and vm.createFork see). ForkBase reads no variable through vm.envOr either.
+///
+///         The RPC URL rule of this file (security ledger L1): a PC_RPC_ value is read with vm.envString only, never
+///         passed to a cheatcode or to an external call, searched with _has (plain Solidity) and never echoed in a
+///         failure message. Witness: run this file at -vvvv with a marker in each PC_RPC_ URL's query string (the
+///         keyless gateways ignore it) and count the marker in forge's whole output: 0.
 ///
 ///         Why one test drives the script: forge runs test functions in parallel in one process, and vm.setEnv
 ///         changes that process's environment, so two tests that set ACCOUNT to different values race (measured on
@@ -151,22 +181,119 @@ abstract contract ReplaceIdentityShared is ForkBase {
         return vm.toString(data);
     }
 
-    function _contains(string memory haystack, string memory needle, string memory what) internal pure {
-        assertTrue(vm.contains(haystack, needle), string.concat(what, ": expected \"", needle, "\" in \"", haystack, "\""));
+    /// Whether `needle` occurs in `haystack`, searched in plain Solidity: no cheatcode sees either string, so a trace
+    /// never prints them.
+    function _has(string memory haystack, string memory needle) internal pure returns (bool) {
+        bytes memory h = bytes(haystack);
+        bytes memory n = bytes(needle);
+        if (n.length == 0) return true;
+        if (n.length > h.length) return false;
+        for (uint256 i; i + n.length <= h.length; ++i) {
+            uint256 j;
+            while (j < n.length && h[i + j] == n[j]) {
+                ++j;
+            }
+            if (j == n.length) return true;
+        }
+        return false;
     }
 
-    function _lacks(string memory haystack, string memory needle, string memory what) internal pure {
-        assertFalse(vm.contains(haystack, needle), string.concat(what, ": \"", needle, "\" must not be in \"", haystack, "\""));
+    /// Fails unless `needle` is in `haystack`; the message shows both. Never call it with an RPC URL.
+    function _contains(string memory haystack, string memory needle, string memory what) internal pure {
+        assertTrue(_has(haystack, needle), string.concat(what, ": expected \"", needle, "\" in \"", haystack, "\""));
+    }
+
+    /// Fails if `needle` is in `haystack`; the message shows neither (the needle may be an RPC URL).
+    function _lacksQuietly(string memory haystack, string memory needle, string memory what) internal pure {
+        assertFalse(_has(haystack, needle), what);
+    }
+
+    /// Whether a variable is set in this process's environment, and its value ("" when unset), never through envOr.
+    function _envNow(string memory name) internal view returns (bool set, string memory value) {
+        set = vm.envExists(name);
+        if (set) value = vm.envString(name);
+    }
+
+    /// The RPC URL in `variable`, required. The value stays in this contract: see the URL rule above.
+    function _rpcUrl(string memory variable) internal view returns (string memory url) {
+        bool set;
+        (set, url) = _envNow(variable);
+        assertTrue(set, string.concat(variable, " is required: an archive RPC of its chain"));
+        assertGt(bytes(url).length, 0, string.concat(variable, " is empty: an archive RPC of its chain is required"));
+    }
+
+    /// The selectors of every vm.envOr overload of forge-std's Vm.sol.
+    function _envOrSelectors() internal pure returns (bytes4[] memory sels) {
+        string[14] memory signatures = [
+            "envOr(string,bool)",
+            "envOr(string,uint256)",
+            "envOr(string,int256)",
+            "envOr(string,address)",
+            "envOr(string,bytes32)",
+            "envOr(string,string)",
+            "envOr(string,bytes)",
+            "envOr(string,string,bool[])",
+            "envOr(string,string,uint256[])",
+            "envOr(string,string,int256[])",
+            "envOr(string,string,address[])",
+            "envOr(string,string,bytes32[])",
+            "envOr(string,string,string[])",
+            "envOr(string,string,bytes[])"
+        ];
+        sels = new bytes4[](signatures.length);
+        for (uint256 i; i < signatures.length; ++i) {
+            sels[i] = bytes4(keccak256(bytes(signatures[i])));
+        }
+    }
+
+    function _one(string memory signature) internal pure returns (bytes4[] memory sels) {
+        sels = new bytes4[](1);
+        sels[0] = bytes4(keccak256(bytes(signature)));
+    }
+
+    /// Whether `code` holds one of `sels` as four consecutive bytes (a selector pushed for a call), and which.
+    function _holdsAny(bytes memory code, bytes4[] memory sels) internal pure returns (bool, bytes4) {
+        uint256 n = code.length;
+        for (uint256 i; i + 4 <= n; ++i) {
+            bytes4 at;
+            assembly {
+                at := and(mload(add(add(code, 32), i)), 0xffffffff00000000000000000000000000000000000000000000000000000000)
+            }
+            for (uint256 s; s < sels.length; ++s) {
+                if (at == sels[s]) return (true, at);
+            }
+        }
+        return (false, bytes4(0));
+    }
+
+    /// The script's creation code, from its artifact.
+    function _scriptCode() internal view returns (bytes memory code) {
+        try vm.getCode(SCRIPT_ARTIFACT) returns (bytes memory got) {
+            code = got;
+        } catch {}
+        assertGt(code.length, 0, "the script test-layerzero/ReplaceIdentity.s.sol (contract ReplaceIdentity) is absent");
     }
 }
 
-/// @notice ForkBase's refusals (R2b-4 ledger) and the facts the script reads from files. No fork is made here: setUp
-///         is empty, and each test that needs an RPC sets a variable no other test reads.
+/// @notice ForkBase's refusals (R2b-4 ledger, R2b-5 carried findings), the reading of the compiled code for envOr,
+///         and the facts the script reads from files. setUp is empty: a test that needs an RPC reads it, or sets a
+///         variable no other test reads.
 contract ForkAtRefusalsAndPartyFilesTest is ReplaceIdentityShared {
-    /// Chain ids no test forks: each test sets its own PC_RPC_<id>, so no two tests share a variable.
-    /// (PredecessorFacts keeps PC_RPC_999999999 unset: it is not used here.)
+    /// Chain ids no test forks, each with its own PC_RPC_<id> (PredecessorFacts keeps PC_RPC_999999999 unset).
     uint256 internal constant ANOTHER_CHAIN_ASKED = 999999997;
     uint256 internal constant UNREACHABLE_CHAIN = 999999998;
+    uint256 internal constant EMPTY_VARIABLE_CHAIN = 999999996;
+    uint256 internal constant UNSET_VARIABLE_CHAIN = 999999995;
+
+    /// A variable name no test and no shell sets.
+    string internal constant UNSET_RPC_VARIABLE = "R2B5B_RPC_NEVER_SET";
+
+    /// The block before the one where the pinned Arbitrum manager (MANAGER_DST) first holds code: eth_getCode there
+    /// answers "0x" (measured 2026-12-12 by bisection on eth_getCode through the keyless gateway: code from block
+    /// 320260498, the deployment of 2026-10-18).
+    uint256 internal constant ARBITRUM_BLOCK_BEFORE_THE_MANAGER = 320260497;
+
+    string internal constant FORK_AT_FROM = "forkAtFrom(uint256,uint256,string)";
 
     function setUp() public override {}
 
@@ -182,26 +309,68 @@ contract ForkAtRefusalsAndPartyFilesTest is ReplaceIdentityShared {
         }
     }
 
-    function _arbitrumRpc() private view returns (string memory url) {
-        url = vm.envOr("PC_RPC_421614", string(""));
-        assertGt(bytes(url).length, 0, "PC_RPC_421614 is required: an archive RPC of Arbitrum Sepolia");
+    /// ForkBase's forkAtFrom, called by its signature: the arguments are the chain, the block and a variable name,
+    /// never a URL. Before ForkBase has it, the call reverts with no data.
+    function _forkAtFrom(uint256 chainId, uint256 blockNumber, string memory variable)
+        private
+        returns (bool ok, bytes memory data)
+    {
+        (ok, data) = address(this).call(abi.encodeWithSignature(FORK_AT_FROM, chainId, blockNumber, variable));
     }
 
+    function _forkAtFromRevert(uint256 chainId, uint256 blockNumber, string memory variable)
+        private
+        returns (string memory)
+    {
+        (bool ok, bytes memory data) = _forkAtFrom(chainId, blockNumber, variable);
+        assertFalse(ok, string.concat("forkAtFrom(", vm.toString(chainId), ", ", variable, ") must be refused"));
+        assertGt(
+            data.length,
+            0,
+            "ForkBase has no forkAtFrom(uint256 chainId, uint256 blockNumber, string variable) callable from outside"
+        );
+        return _reason(data);
+    }
+
+    // --- item 1: the RPC URL kept out of cheatcodes; forkAtFrom ---------------------------------------------
+
     /// An RPC that answers another eth_chainId than the chain asked is refused, and the refusal says which chain it
-    /// serves. The RPC is the Arbitrum Sepolia one (chain 421614) given for a chain id that no test forks.
-    function test_ForkAt_RefusesAnRpcOfAnotherChain_NamingTheChainItServes() public {
-        string memory url = _arbitrumRpc();
-        string memory variable = string.concat("PC_RPC_", vm.toString(ANOTHER_CHAIN_ASKED));
-        vm.setEnv(variable, url);
-        string memory reason = _forkAtRevert(ANOTHER_CHAIN_ASKED, SEPOLIA_FORK_BLOCK);
-        _contains(reason, "421614", "the refusal names the chain the RPC serves");
-        _contains(reason, variable, "the refusal names the variable");
-        _lacks(reason, url, "the refusal never carries the URL");
-        _lacks(reason, "://", "the refusal never carries a URL");
+    /// serves. The Arbitrum Sepolia RPC (PC_RPC_421614) is given for a chain id that no test forks, through
+    /// forkAtFrom: the URL is never handed to vm.setEnv.
+    function test_ForkAtFrom_RefusesAnRpcOfAnotherChain_NamingTheChainItServes_NeverTheUrl() public {
+        string memory url = _rpcUrl("PC_RPC_421614");
+        string memory reason = _forkAtFromRevert(ANOTHER_CHAIN_ASKED, SEPOLIA_FORK_BLOCK, "PC_RPC_421614");
+        _contains(reason, "PC_RPC_421614", "the refusal names the variable it read");
+        _contains(vm.replace(reason, "PC_RPC_421614", ""), "421614", "the refusal names the chain the RPC serves");
+        _contains(reason, vm.toString(ANOTHER_CHAIN_ASKED), "the refusal names the chain asked");
+        _lacksQuietly(reason, url, "the refusal never carries the URL");
+        _lacksQuietly(reason, "://", "the refusal never carries a URL");
+    }
+
+    /// forkAtFrom reads the variable it is given, not PC_RPC_<chainId>: an unset one is refused naming it, although
+    /// PC_RPC_421614 is set.
+    function test_ForkAtFrom_ReadsTheVariableItIsGiven_AnUnsetOneIsRefusedNamingIt() public {
+        _rpcUrl("PC_RPC_421614");
+        assertFalse(vm.envExists(UNSET_RPC_VARIABLE), string.concat("precondition: ", UNSET_RPC_VARIABLE, " is unset"));
+        string memory reason = _forkAtFromRevert(ARBITRUM_SEPOLIA, ARBITRUM_SEPOLIA_FORK_BLOCK, UNSET_RPC_VARIABLE);
+        _contains(reason, UNSET_RPC_VARIABLE, "the refusal names the variable it was given");
+        _contains(reason, "required", "the refusal says the variable is required");
+    }
+
+    /// forkAtFrom on the chain of its variable forks that chain at the block, with the pinned manager's code.
+    function test_ForkAtFrom_ForksTheChainOfItsVariable_AtTheBlock() public {
+        (bool ok, bytes memory data) = _forkAtFrom(ARBITRUM_SEPOLIA, ARBITRUM_SEPOLIA_FORK_BLOCK, "PC_RPC_421614");
+        assertTrue(
+            ok && data.length == 32,
+            string.concat("forkAtFrom(421614, the pinned block, PC_RPC_421614) forks; it reverted with: ", _reason(data))
+        );
+        vm.selectFork(abi.decode(data, (uint256)));
+        assertEq(block.chainid, ARBITRUM_SEPOLIA, "the fork is of chain 421614");
+        assertGt(predecessor(ARBITRUM_SEPOLIA, "MANAGER_DST").code.length, 0, "the pinned manager has code on the fork");
     }
 
     /// An RPC that cannot be reached gets ForkBase's own message: the variable, never the URL (a keyed provider
-    /// carries its key in the path or the query).
+    /// carries its key in the path or the query). The URL here is a literal of this file, not a PC_RPC_ value.
     function test_ForkAt_UnreachableRpc_NamesTheVariable_NeverTheUrl() public {
         string memory pathMarker = string.concat("r2b5", "PathMarker");
         string memory queryMarker = string.concat("r2b5", "QueryMarker");
@@ -210,20 +379,95 @@ contract ForkAtRefusalsAndPartyFilesTest is ReplaceIdentityShared {
         vm.setEnv(variable, url);
         string memory reason = _forkAtRevert(UNREACHABLE_CHAIN, SEPOLIA_FORK_BLOCK);
         _contains(reason, variable, "the refusal names the variable");
-        _lacks(reason, url, "the refusal never carries the URL");
-        _lacks(reason, pathMarker, "the refusal never carries the URL path");
-        _lacks(reason, queryMarker, "the refusal never carries the URL query");
-        _lacks(reason, "://", "the refusal never carries a URL");
+        _lacksQuietly(reason, url, "the refusal never carries the URL");
+        _lacksQuietly(reason, pathMarker, "the refusal never carries the URL path");
+        _lacksQuietly(reason, queryMarker, "the refusal never carries the URL query");
+        _lacksQuietly(reason, "://", "the refusal never carries a URL");
     }
 
     /// An RPC of the right chain that refuses the fork (a block it does not have) gets ForkBase's own message too.
     function test_ForkAt_ForkRefusedByTheRpc_NamesTheVariable_NeverTheUrl() public {
-        string memory url = _arbitrumRpc();
+        string memory url = _rpcUrl("PC_RPC_421614");
         string memory reason = _forkAtRevert(ARBITRUM_SEPOLIA, 999_999_999_999);
         _contains(reason, "PC_RPC_421614", "the refusal names the variable");
-        _lacks(reason, url, "the refusal never carries the URL");
-        _lacks(reason, "://", "the refusal never carries a URL");
+        _lacksQuietly(reason, url, "the refusal never carries the URL");
+        _lacksQuietly(reason, "://", "the refusal never carries a URL");
     }
+
+    // --- item 3: no envOr; an unset or empty variable is refused naming it -----------------------------------
+
+    function test_ForkAt_EmptyVariable_IsRefusedAsRequired_NamingIt() public {
+        string memory variable = string.concat("PC_RPC_", vm.toString(EMPTY_VARIABLE_CHAIN));
+        vm.setEnv(variable, "");
+        string memory reason = _forkAtRevert(EMPTY_VARIABLE_CHAIN, SEPOLIA_FORK_BLOCK);
+        _contains(reason, variable, "the refusal names the empty variable");
+        _contains(reason, "required", "the refusal says the variable is required");
+    }
+
+    function test_ForkAt_UnsetVariable_IsRefusedAsRequired_NamingIt() public {
+        string memory variable = string.concat("PC_RPC_", vm.toString(UNSET_VARIABLE_CHAIN));
+        assertFalse(vm.envExists(variable), string.concat("precondition: ", variable, " is unset"));
+        string memory reason = _forkAtRevert(UNSET_VARIABLE_CHAIN, SEPOLIA_FORK_BLOCK);
+        _contains(reason, variable, "the refusal names the unset variable");
+        _contains(reason, "required", "the refusal says the variable is required");
+    }
+
+    /// The wave's rule "never envOr", read on what forge compiles: the script's creation code carries the selector
+    /// of no vm.envOr overload.
+    function test_NoEnvOr_InTheCompiledReplaceIdentityScript() public view {
+        (bool found, bytes4 which) = _holdsAny(_scriptCode(), _envOrSelectors());
+        assertFalse(
+            found,
+            string.concat(
+                "test-layerzero/ReplaceIdentity.s.sol calls vm.envOr (selector ",
+                vm.toString(abi.encodePacked(which)),
+                "): read with vm.envExists and vm.envString"
+            )
+        );
+    }
+
+    /// The same reading on ForkBase's code alone.
+    function test_NoEnvOr_InTheCompiledForkBase() public pure {
+        (bool found, bytes4 which) = _holdsAny(type(ForkBaseAlone).creationCode, _envOrSelectors());
+        assertFalse(
+            found,
+            string.concat(
+                "test-layerzero/fork/ForkBase.sol calls vm.envOr (selector ",
+                vm.toString(abi.encodePacked(which)),
+                "): read with vm.envExists and vm.envString"
+            )
+        );
+    }
+
+    /// Control, passes today: the reading finds a cheatcode each code does call (vm.readFile in the script,
+    /// vm.createFork in ForkBase), and no envOr in a bare forge-std Test or Script, so a finding is the code's own.
+    function test_Control_TheBytecodeReading_FindsTheCheatcodesCalled_AndNoEnvOrInABareTestOrScript() public view {
+        (bool readFile,) = _holdsAny(_scriptCode(), _one("readFile(string)"));
+        assertTrue(readFile, "the reading finds vm.readFile in the script's code");
+        (bool createFork,) = _holdsAny(type(ForkBaseAlone).creationCode, _one("createFork(string,uint256)"));
+        assertTrue(createFork, "the reading finds vm.createFork in ForkBase's code");
+        (bool inTest,) = _holdsAny(type(BareTest).creationCode, _envOrSelectors());
+        assertFalse(inTest, "a bare forge-std Test carries no envOr selector");
+        (bool inScript,) = _holdsAny(type(BareScript).creationCode, _envOrSelectors());
+        assertFalse(inScript, "a bare forge-std Script carries no envOr selector");
+    }
+
+    // --- item 4: an RPC that answers is not a rate limit ------------------------------------------------------
+
+    /// Control, passes today: an RPC that answers eth_getCode with no code at the pinned manager (a block before its
+    /// deployment) is refused for the missing code, naming the variable, and never as a rate limit. (A 429 on
+    /// eth_getCode, measured on 2026-12-12 with a local stub RPC, is reported as pruned state by today's ForkBase;
+    /// a forge test cannot start such a stub, so the 429 case itself is not in this file.)
+    function test_ForkAt_AnRpcWithNoCodeAtTheManager_IsRefusedForTheMissingCode_NotAsARateLimit() public {
+        _rpcUrl("PC_RPC_421614");
+        string memory reason = vm.toLowercase(_forkAtRevert(ARBITRUM_SEPOLIA, ARBITRUM_BLOCK_BEFORE_THE_MANAGER));
+        _contains(reason, "pc_rpc_421614", "the refusal names the variable");
+        _contains(reason, "no code", "the refusal says the manager has no code at that block");
+        _lacksQuietly(reason, "rate limit", "an RPC that answered is not reported as a rate limit");
+        _lacksQuietly(reason, "429", "an RPC that answered is not reported as a 429");
+    }
+
+    // --- the files the script reads, and the storage layout the copy reads ----------------------------------
 
     /// The files the script reads: a 20-character LEI of capitals and digits for each party, a binding on the party's
     /// chain, and the tracker's party (ACCOUNT) equal to the binding's wallet.
@@ -257,6 +501,18 @@ contract ForkAtRefusalsAndPartyFilesTest is ReplaceIdentityShared {
         assertEq(_word1(address(local), ccid), uint256(bytes32(hex"abcd")) | 4, "word 1: data then twice the length");
         assertEq(_word0(address(local), keccak256("none")), 0, "an absent credential reads as zero");
     }
+
+    /// The layout the no-identity case writes, proved on a local AtelierIds: _ccid[account] at keccak(account, 0).
+    function test_StorageLayout_OfALocalIdentityRegistry_IsTheOneTheNoIdentityCaseClears() public {
+        AtelierIds local = new AtelierIds();
+        address account = address(uint160(uint256(keccak256("r2b5b local account"))));
+        bytes20 lei = bytes20(keccak256("r2b5b local identity"));
+        local.registerIdentity(account, lei);
+        bytes32 slot = keccak256(abi.encode(account, uint256(0)));
+        assertEq(vm.load(address(local), slot), keccak256(abi.encodePacked(lei)), "_ccid[account] at keccak(account, 0)");
+        vm.store(address(local), slot, bytes32(0));
+        assertEq(local.getIdentity(account), bytes32(0), "clearing the slot leaves the account with no identity");
+    }
 }
 
 /// @notice The identity entries of the two demo wallets moved to the demo LEIs, on forks of both chains at the pinned
@@ -276,9 +532,6 @@ contract ReplaceIdentityForkTest is ReplaceIdentityShared {
         Write[] writes;
     }
 
-    /// The value this file last gave ACCOUNT: checked after every run of the script (lead's ruling W1).
-    string internal accountSet;
-
     struct Old {
         bytes32 ccid;
         uint256 word0;
@@ -287,7 +540,14 @@ contract ReplaceIdentityForkTest is ReplaceIdentityShared {
         bytes data;
     }
 
-    // ── facts before the run, one test per chain (no environment is set) ──────────────────────────────
+    /// The values this file last gave the script's variables, checked after every run of the script (lead's ruling
+    /// W1). SIGNER is always S. KYB_REGISTRY is left unset for the first run of test_Run (kybUnset).
+    string internal accountSet;
+    string internal identitySet;
+    string internal kybSet;
+    bool internal kybUnset;
+
+    // --- facts before the run, one test per chain (no environment is set) -----------------------------------
 
     function test_Sepolia_Before_TheWalletIsUnderAnotherCcid_WithAValidKybCredential() public {
         selectSepolia();
@@ -321,7 +581,7 @@ contract ReplaceIdentityForkTest is ReplaceIdentityShared {
         _noOtherUnderTheOldCcid(_party(ARBITRUM_SEPOLIA));
     }
 
-    // ── the script, driven the way run-step will (see the note on ReplaceIdentityShared) ────────────────
+    // --- the script, driven the way run-step will (see the note on ReplaceIdentityShared) -------------------
 
     /// On Sepolia, then on Arbitrum Sepolia: every refusal leaves no write; a first run makes exactly the three writes,
     /// in the ruled order (demo credential, old credential invalidated, identity), signed by S; a run after write 1
@@ -338,25 +598,60 @@ contract ReplaceIdentityForkTest is ReplaceIdentityShared {
         Party memory p = _party(chainId);
         IReplaceIdentity script = _script();
         Old memory old = _readOld(p);
+        if (chainId == SEPOLIA) _unsetKybRegistry(script, p, old);
         _setEnvironment(p, p.trackerAccount);
 
         _refusals(script, p, old);
+        _stateRefusals(script, p, old);
         _resumeAfterTheFirstWrite(script, p, old);
         _resumeAfterTheSecondWrite(script, p, old);
         _firstRunThenRerun(script, p, old);
     }
 
+    /// Item 3: KYB_REGISTRY unset (never set in this process before test_Run) is refused, naming it, as required.
+    function _unsetKybRegistry(IReplaceIdentity script, Party memory p, Old memory old) private {
+        assertFalse(
+            vm.envExists("KYB_REGISTRY"),
+            "precondition: KYB_REGISTRY is unset when test_Run starts (no test sets it before; unset it in the shell)"
+        );
+        kybUnset = true;
+        vm.setEnv("SIGNER", vm.toString(S));
+        _setAccount(vm.toString(p.trackerAccount));
+        _setIdentityRegistry(vm.toString(p.identityRegistry));
+        string memory reason = _refused(script, p, old, "Sepolia: KYB_REGISTRY unset", "KYB_REGISTRY");
+        _contains(reason, "required", "Sepolia: KYB_REGISTRY unset: the refusal says the variable is required");
+    }
+
+    /// Refusals of the environment, the signer and the chain.
     function _refusals(IReplaceIdentity script, Party memory p, Old memory old) private {
         string memory chain = _chainName(p.chainId);
-        uint256 snap = vm.snapshotState();
+        string memory reason;
 
         // ACCOUNT is another wallet: the other chain's party, from the same tracker
         _setAccount(vm.toString(p.otherPartyAccount));
         _refused(script, p, old, string.concat(chain, ": another ACCOUNT"), "ACCOUNT");
-        // ACCOUNT is missing
+        // ACCOUNT is empty
         _setAccount("");
-        _refused(script, p, old, string.concat(chain, ": ACCOUNT missing"), "ACCOUNT");
+        reason = _refused(script, p, old, string.concat(chain, ": ACCOUNT empty"), "ACCOUNT");
+        _contains(reason, "required", string.concat(chain, ": ACCOUNT empty: the refusal says it is required"));
         _setAccount(vm.toString(p.trackerAccount));
+
+        // item 3: IDENTITY_REGISTRY is empty
+        _setIdentityRegistry("");
+        reason = _refused(script, p, old, string.concat(chain, ": IDENTITY_REGISTRY empty"), "IDENTITY_REGISTRY");
+        _contains(reason, "required", string.concat(chain, ": IDENTITY_REGISTRY empty: the refusal says it is required"));
+
+        // item 2 (ReplaceIdentity.s.sol _registry): a registry address with no code on this chain
+        address nothing = address(uint160(uint256(keccak256("r2b5b an address with no code"))));
+        assertEq(nothing.code.length, 0, string.concat(chain, ": precondition: the address holds no code"));
+        _setIdentityRegistry(vm.toString(nothing));
+        reason = _refused(script, p, old, string.concat(chain, ": IDENTITY_REGISTRY holds no code"), "IDENTITY_REGISTRY");
+        _contains(reason, "code", string.concat(chain, ": IDENTITY_REGISTRY holds no code: the refusal says so"));
+        _setIdentityRegistry(vm.toString(p.identityRegistry));
+        _setKybRegistry(vm.toString(nothing));
+        reason = _refused(script, p, old, string.concat(chain, ": KYB_REGISTRY holds no code"), "KYB_REGISTRY");
+        _contains(reason, "code", string.concat(chain, ": KYB_REGISTRY holds no code: the refusal says so"));
+        _setKybRegistry(vm.toString(p.kybRegistry));
 
         // SIGNER is not the identity registry's owner, then not the KYB registry's owner
         address stranger = address(uint160(uint256(keccak256("r2b5 another owner"))));
@@ -371,6 +666,23 @@ contract ReplaceIdentityForkTest is ReplaceIdentityShared {
         vm.chainId(1);
         _refused(script, p, old, string.concat(chain, ": run on chain 1"), "chain");
         vm.chainId(p.chainId);
+    }
+
+    /// Refusals of the registries' state, each from a snapshot it reverts to.
+    function _stateRefusals(IReplaceIdentity script, Party memory p, Old memory old) private {
+        string memory chain = _chainName(p.chainId);
+        bytes32 demoCcid = AtelierIds(p.identityRegistry).ccidOf(_demo(p));
+        assertEq(_word0(p.kybRegistry, demoCcid), 0, string.concat(chain, ": precondition: ccidOf(demo) holds no KYB"));
+        uint256 snap = vm.snapshotState();
+
+        // item 2 (_readCredentials, first require): the wallet has no identity (its _ccid slot cleared)
+        bytes32 idSlot = keccak256(abi.encode(p.wallet, uint256(0)));
+        assertEq(vm.load(p.identityRegistry, idSlot), old.ccid, string.concat(chain, ": the wallet's _ccid slot"));
+        vm.store(p.identityRegistry, idSlot, bytes32(0));
+        assertEq(AtelierIds(p.identityRegistry).getIdentity(p.wallet), bytes32(0), string.concat(chain, ": cleared"));
+        _refused(script, p, old, string.concat(chain, ": the wallet has no identity"), "no identity");
+        vm.revertToState(snap);
+        snap = vm.snapshotState();
 
         // the old credential's exists byte is 0 (word 0 cleared)
         vm.store(p.kybRegistry, _kybSlot(old.ccid), bytes32(0));
@@ -383,10 +695,33 @@ contract ReplaceIdentityForkTest is ReplaceIdentityShared {
         AtelierCreds(p.kybRegistry).registerCredential(old.ccid, KYB, old.expiry, new bytes(40));
         _refused(script, p, old, string.concat(chain, ": old data in long form"), "");
         vm.revertToState(snap);
+        snap = vm.snapshotState();
+
+        // item 2: the old credential already invalidated (expiresAt 1, empty data) while ccidOf(demo) holds none:
+        // the copy's source is lost
+        vm.prank(S);
+        AtelierCreds(p.kybRegistry).registerCredential(old.ccid, KYB, uint40(1), bytes(""));
+        _refused(script, p, old, string.concat(chain, ": old invalidated, no demo credential"), "invalidated");
+        vm.revertToState(snap);
+        snap = vm.snapshotState();
+
+        // item 2 (the copy comparison): ccidOf(demo) holds a KYB credential with another expiry
+        vm.prank(S);
+        AtelierCreds(p.kybRegistry).registerCredential(demoCcid, KYB, old.expiry + 1, old.data);
+        _refused(script, p, old, string.concat(chain, ": demo credential with another expiry"), "not a copy");
+        vm.revertToState(snap);
+        snap = vm.snapshotState();
+
+        // item 2 (the copy comparison): ccidOf(demo) holds a KYB credential with other data
+        vm.prank(S);
+        AtelierCreds(p.kybRegistry).registerCredential(demoCcid, KYB, old.expiry, bytes.concat(old.data, hex"01"));
+        _refused(script, p, old, string.concat(chain, ": demo credential with other data"), "not a copy");
+        vm.revertToState(snap);
 
         assertEq(AtelierIds(p.identityRegistry).getIdentity(p.wallet), old.ccid, string.concat(chain, ": restored"));
         assertEq(_word0(p.kybRegistry, old.ccid), old.word0, string.concat(chain, ": restored word 0"));
         assertEq(_word1(p.kybRegistry, old.ccid), old.word1, string.concat(chain, ": restored word 1"));
+        assertEq(_word0(p.kybRegistry, demoCcid), 0, string.concat(chain, ": restored, ccidOf(demo) holds no KYB"));
     }
 
     function _resumeAfterTheFirstWrite(IReplaceIdentity script, Party memory p, Old memory old) private {
@@ -398,7 +733,7 @@ contract ReplaceIdentityForkTest is ReplaceIdentityShared {
         vm.prank(S);
         AtelierCreds(p.kybRegistry).registerCredential(demoCcid, KYB, old.expiry, old.data);
 
-        RunResult memory r = _run(script, p);
+        RunResult memory r = _run(script);
         assertTrue(r.ok, string.concat(chain, ": the run after write 1 succeeds; it reverted with: ", r.reason));
         assertEq(r.writes.length, 2, string.concat(chain, ": the run after write 1 makes exactly writes 2 and 3"));
         _expectWrite(r.writes[0], p.kybRegistry, _invalidateCall(old), string.concat(chain, ": after write 1, write 2"));
@@ -419,7 +754,7 @@ contract ReplaceIdentityForkTest is ReplaceIdentityShared {
         vm.stopPrank();
         assertEq(AtelierIds(p.identityRegistry).getIdentity(p.wallet), old.ccid, string.concat(chain, ": still the old identity"));
 
-        RunResult memory r = _run(script, p);
+        RunResult memory r = _run(script);
         assertTrue(r.ok, string.concat(chain, ": the run after write 2 succeeds; it reverted with: ", r.reason));
         assertEq(r.writes.length, 1, string.concat(chain, ": the run after write 2 makes exactly write 3"));
         _expectWrite(r.writes[0], p.identityRegistry, _identityCall(p), string.concat(chain, ": after write 2, write 3"));
@@ -435,7 +770,7 @@ contract ReplaceIdentityForkTest is ReplaceIdentityShared {
             string.concat(chain, ": before the run, getIdentity differs from ccidOf(demo)")
         );
 
-        RunResult memory r = _run(script, p);
+        RunResult memory r = _run(script);
         assertTrue(r.ok, string.concat(chain, ": the run succeeds; it reverted with: ", r.reason));
         assertEq(r.writes.length, 3, string.concat(chain, ": the run makes exactly three writes"));
         _expectWrite(
@@ -448,28 +783,24 @@ contract ReplaceIdentityForkTest is ReplaceIdentityShared {
         _expectWrite(r.writes[2], p.identityRegistry, _identityCall(p), string.concat(chain, ": write 3, the identity"));
         _after(p, old, demoCcid, chain);
 
-        RunResult memory again = _run(script, p);
+        RunResult memory again = _run(script);
         assertTrue(again.ok, string.concat(chain, ": the rerun succeeds; it reverted with: ", again.reason));
         assertEq(again.writes.length, 0, string.concat(chain, ": the identity equals ccidOf(demo): the rerun makes no call"));
         _after(p, old, demoCcid, string.concat(chain, " (rerun)"));
     }
 
-    // ── helpers ──────────────────────────────────────────────────────────────────────────────────────
+    // --- helpers -----------------------------------------------------------------------------------------------
 
     function _script() private returns (IReplaceIdentity) {
-        bool present;
-        try vm.getCode(SCRIPT_ARTIFACT) returns (bytes memory code) {
-            present = code.length > 0;
-        } catch {}
-        assertTrue(present, "the script test-layerzero/ReplaceIdentity.s.sol (contract ReplaceIdentity) is absent");
+        _scriptCode();
         return IReplaceIdentity(vm.deployCode(SCRIPT_ARTIFACT));
     }
 
     function _setEnvironment(Party memory p, address account) private {
         vm.setEnv("SIGNER", vm.toString(S));
         _setAccount(vm.toString(account));
-        vm.setEnv("IDENTITY_REGISTRY", vm.toString(p.identityRegistry));
-        vm.setEnv("KYB_REGISTRY", vm.toString(p.kybRegistry));
+        _setIdentityRegistry(vm.toString(p.identityRegistry));
+        _setKybRegistry(vm.toString(p.kybRegistry));
     }
 
     function _setAccount(string memory value) private {
@@ -477,14 +808,31 @@ contract ReplaceIdentityForkTest is ReplaceIdentityShared {
         vm.setEnv("ACCOUNT", value);
     }
 
+    function _setIdentityRegistry(string memory value) private {
+        identitySet = value;
+        vm.setEnv("IDENTITY_REGISTRY", value);
+    }
+
+    function _setKybRegistry(string memory value) private {
+        kybSet = value;
+        kybUnset = false;
+        vm.setEnv("KYB_REGISTRY", value);
+    }
+
     /// Fails loudly when a variable this file set was changed during a run: another test of the same forge process
     /// wrote it (run fork tests with --threads 1, lead's ruling W1).
-    function _environmentHolds(Party memory p) private view {
+    function _environmentHolds() private view {
+        _variableHolds("SIGNER", true, vm.toString(S));
+        _variableHolds("ACCOUNT", true, accountSet);
+        _variableHolds("IDENTITY_REGISTRY", true, identitySet);
+        _variableHolds("KYB_REGISTRY", !kybUnset, kybSet);
+    }
+
+    function _variableHolds(string memory name, bool set, string memory value) private view {
         string memory note = " changed during the run: another test of this forge process set it (use --threads 1)";
-        assertEq(vm.envOr("SIGNER", string("")), vm.toString(S), string.concat("SIGNER", note));
-        assertEq(vm.envOr("ACCOUNT", string("")), accountSet, string.concat("ACCOUNT", note));
-        assertEq(vm.envOr("IDENTITY_REGISTRY", string("")), vm.toString(p.identityRegistry), string.concat("IDENTITY_REGISTRY", note));
-        assertEq(vm.envOr("KYB_REGISTRY", string("")), vm.toString(p.kybRegistry), string.concat("KYB_REGISTRY", note));
+        (bool isSet, string memory now_) = _envNow(name);
+        assertEq(isSet, set, string.concat(name, note));
+        if (set) assertEq(now_, value, string.concat(name, note));
     }
 
     function _readOld(Party memory p) private view returns (Old memory old) {
@@ -497,8 +845,8 @@ contract ReplaceIdentityForkTest is ReplaceIdentityShared {
 
     /// Runs the script once and returns whether it succeeded, its revert reason, whether that reason is readable
     /// (Error(string) or forge's CheatcodeError(string), not a panic or a bare custom error) and, in order, every call
-    /// it made to a write function of the two registries, reverted ones included.
-    function _run(IReplaceIdentity script, Party memory p) private returns (RunResult memory r) {
+    /// it made to registerIdentity or registerCredential, on any address, reverted ones included.
+    function _run(IReplaceIdentity script) private returns (RunResult memory r) {
         vm.startStateDiffRecording();
         try script.run() {
             r.ok = true;
@@ -508,36 +856,42 @@ contract ReplaceIdentityForkTest is ReplaceIdentityShared {
             r.reason = _reason(data);
         }
         VmSafe.AccountAccess[] memory accesses = vm.stopAndReturnStateDiff();
-        _environmentHolds(p);
+        _environmentHolds();
         uint256 n;
         for (uint256 i; i < accesses.length; ++i) {
-            if (_isWrite(accesses[i], p)) ++n;
+            if (_isWrite(accesses[i])) ++n;
         }
         r.writes = new Write[](n);
         n = 0;
         for (uint256 i; i < accesses.length; ++i) {
-            if (!_isWrite(accesses[i], p)) continue;
+            if (!_isWrite(accesses[i])) continue;
             r.writes[n++] = Write(accesses[i].account, accesses[i].accessor, accesses[i].data, accesses[i].reverted);
         }
     }
 
-    function _isWrite(VmSafe.AccountAccess memory a, Party memory p) private pure returns (bool) {
+    function _isWrite(VmSafe.AccountAccess memory a) private pure returns (bool) {
         if (a.kind != VmSafe.AccountAccessKind.Call) return false;
-        if (a.account != p.identityRegistry && a.account != p.kybRegistry) return false;
         if (a.data.length < 4) return false;
         bytes4 selector = bytes4(a.data);
         return selector == AtelierIds.registerIdentity.selector || selector == AtelierCreds.registerCredential.selector;
     }
 
-    function _refused(IReplaceIdentity script, Party memory p, Old memory old, string memory what, string memory named)
+    /// Runs the script and requires a refusal before any write, with a readable reason that contains `named` (case
+    /// ignored), the wallet's identity unchanged. Returns the reason in lower case.
+    function _refused(IReplaceIdentity script, Party memory p, Old memory, string memory what, string memory named)
         private
+        returns (string memory reason)
     {
-        RunResult memory r = _run(script, p);
+        bytes32 identityBefore = AtelierIds(p.identityRegistry).getIdentity(p.wallet);
+        RunResult memory r = _run(script);
         assertFalse(r.ok, string.concat(what, ": the run must be refused"));
         assertEq(r.writes.length, 0, string.concat(what, ": refused before any write"));
         assertTrue(r.readable, string.concat(what, ": the revert gives a readable reason, not ", r.reason));
-        if (bytes(named).length > 0) _contains(vm.toLowercase(r.reason), vm.toLowercase(named), what);
-        assertEq(AtelierIds(p.identityRegistry).getIdentity(p.wallet), old.ccid, string.concat(what, ": identity unchanged"));
+        reason = vm.toLowercase(r.reason);
+        if (bytes(named).length > 0) _contains(reason, vm.toLowercase(named), what);
+        assertEq(
+            AtelierIds(p.identityRegistry).getIdentity(p.wallet), identityBefore, string.concat(what, ": identity unchanged")
+        );
     }
 
     function _identityCall(Party memory p) private pure returns (bytes memory) {
@@ -640,7 +994,7 @@ contract ReplaceIdentityForkTest is ReplaceIdentityShared {
         }
         VmSafe.DirEntry[] memory entries = vm.readDir(BINDINGS);
         for (uint256 i; i < entries.length; ++i) {
-            if (entries[i].isDir || !vm.contains(entries[i].path, ".json")) continue;
+            if (entries[i].isDir || !_has(entries[i].path, ".json")) continue;
             n = _addOnce(found, n, vm.parseJsonAddress(vm.readFile(entries[i].path), ".statement.address"));
         }
         out = new address[](n);
