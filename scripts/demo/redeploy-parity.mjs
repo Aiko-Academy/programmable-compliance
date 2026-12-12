@@ -2,18 +2,18 @@
 // SPDX-License-Identifier: AGPL-3.0
 // Parity reader of the neutral-tag corridor generation, read only. The pin file (written once by
 // examples/corridor-fx/update-tracker-set.mjs pin) names, per chain, the ten replaced contracts of the live generation
-// (the predecessors) and their successors, null until each step of the resume is broadcast and confirmed. M maps each
+// (the predecessors) and their successors, null until each step of the redeployment is broadcast and confirmed. M maps each
 // predecessor to its successor and is the identity elsewhere.
 //
-//   node scripts/demo/resume-parity.mjs [--partial]
+//   node scripts/demo/redeploy-parity.mjs [--partial]
 //     final mode (the default): every getter of each successor equals M(its predecessor); the vLEI root is the one of
 //     vlei/sorties/config-verificateur.json. --partial, run after each step: a successor still null, or a policy list
 //     that is a prefix of the model's, is pending, not a difference.
-//   node scripts/demo/resume-parity.mjs --discover --out <file>
+//   node scripts/demo/redeploy-parity.mjs --discover --out <file>
 //     writes what no getter gives (mirror keys and thresholds, vLEI verifiers, adapter composers, by event replay; the
 //     conduits of the old sanctions and vLEI policies, by an isConduit probe over every address of both trackers and
 //     the pin file, with their count). A restriction or a freeze on an old wrapper stops it: the copy needs the owner.
-//   node scripts/demo/resume-parity.mjs --snapshot <file> | --against <file>
+//   node scripts/demo/redeploy-parity.mjs --snapshot <file> | --against <file>
 //     records the old generation's configuration, then proves it unchanged.
 //
 // What is compared is configuration: runtime state (a last refusal, a last failure, a supply, counters) and values bound
@@ -32,11 +32,11 @@ import { join, dirname, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Interface, keccak256, toUtf8Bytes, toBeHex } from 'ethers';
 
-const NAME = 'resume-parity';
+const NAME = 'redeploy-parity';
 const HERE = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const ROOT = process.env.PC_ROOT ? resolve(process.env.PC_ROOT) : HERE;
 const FILES = {
-  pin: join(ROOT, 'test-layerzero', 'deployments-leg', 'reprise-neutral-tag.json'),
+  pin: join(ROOT, 'test-layerzero', 'deployments-leg', 'redeploy-neutral-tag.json'),
   privateTracker: join(ROOT, 'test-layerzero', 'deployments-leg', 'fx-corridor.json'),
   publicTracker: join(ROOT, 'deployments', 'fx-corridor.json'),
   vleiConfig: join(ROOT, 'vlei', 'sorties', 'config-verificateur.json'),

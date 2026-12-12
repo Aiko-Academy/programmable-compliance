@@ -110,7 +110,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const GUARD = join(ROOT, 'scripts', 'ci', 'check-traceur.mjs');
 const PRIVATE = 'test-layerzero/deployments-leg/fx-corridor.json';
 const PUBLIC = 'deployments/fx-corridor.json';
-const PIN = 'test-layerzero/deployments-leg/reprise-neutral-tag.json';
+const PIN = 'test-layerzero/deployments-leg/redeploy-neutral-tag.json';
 const GIT = ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', '-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid'];
 const someAddress = () => '0x' + randomBytes(20).toString('hex');
 const pinFixture = () => ({

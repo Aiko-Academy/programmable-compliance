@@ -3,7 +3,7 @@
 // corridor's Foundry scripts read, taken from the tracer (single source): never from a stale
 // environment variable (BENEFICIARY, COMPOSER_ARBITRUM_FX in .env have already lied). No key is printed.
 //   --extra NAME=value   adds or replaces a variable (e.g. RETURN_RECEIVER=0x...)
-//   --reprise            prints instead, from the pin file test-layerzero/deployments-leg/reprise-neutral-tag.json,
+//   --redeploy            prints instead, from the pin file test-layerzero/deployments-leg/redeploy-neutral-tag.json,
 //                        MODEL_<NAME> for every predecessor and NEW_<NAME> for every successor recorded. Refused, with
 //                        nothing printed, when the pin file is absent, a name is pinned on both chains, or a value is
 //                        not an address.
@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
-const PIN_REL = 'test-layerzero/deployments-leg/reprise-neutral-tag.json';
+const PIN_REL = 'test-layerzero/deployments-leg/redeploy-neutral-tag.json';
 
 function refuse(reason) {
   console.error(`corridor-env: refused: ${reason}`);
@@ -21,7 +21,7 @@ function refuse(reason) {
 }
 
 /** MODEL_<NAME> and NEW_<NAME> from the pin file; a name serves one chain only. */
-function reprise() {
+function redeploy() {
   let pin;
   try { pin = JSON.parse(readFileSync(join(here, '..', '..', ...PIN_REL.split('/')), 'utf8')); } catch (e) {
     refuse(e.code === 'ENOENT' ? `${PIN_REL} is absent (written by update-tracker-set.mjs pin --execute)` : `${PIN_REL} cannot be read as JSON`);
@@ -59,7 +59,7 @@ function tracker() {
   };
 }
 
-const v = args.includes('--reprise') ? reprise() : tracker();
+const v = args.includes('--redeploy') ? redeploy() : tracker();
 const i = args.indexOf('--extra');
-if (i >= 0) for (const kv of args.slice(i + 1)) { if (kv === '--reprise') continue; const [k, ...r] = kv.split('='); v[k] = r.join('='); }
+if (i >= 0) for (const kv of args.slice(i + 1)) { if (kv === '--redeploy') continue; const [k, ...r] = kv.split('='); v[k] = r.join('='); }
 for (const [k, val] of Object.entries(v)) if (val) console.log(`export ${k}=${val}`);

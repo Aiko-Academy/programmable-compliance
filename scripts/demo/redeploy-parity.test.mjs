@@ -1,15 +1,15 @@
-// Witness of scripts/demo/resume-parity.mjs (unit R2b-2 of the plan, "parity reader and discovery", read only) for
+// Witness of scripts/demo/redeploy-parity.mjs (unit R2b-2 of the plan, "parity reader and discovery", read only) for
 // the neutral-tag corridor generation. The two chains are stub JSON-RPC servers made by the test (no network, no local
 // chain). They answer the getters of the corridor sources (test-layerzero/, abi/), the LayerZero endpoint and message
 // libraries, storage words and event logs, from a state the test sets; an unknown function reverts, as a contract
 // without a fallback does. The old generation carries the addresses the trackers record; the new one is synthetic.
-// Run: node --test scripts/demo/resume-parity.test.mjs
+// Run: node --test scripts/demo/redeploy-parity.test.mjs
 //
 // Readings of the contract (PLAN.md section 3, R2b-2), stated so a reviewer can contest them:
-// - Name: the plan says reprise-parity; the repository's English-names rule renames it resume-parity, and the output
+// - Name: the plan says redeploy-parity; the repository's English-names rule renames it redeploy-parity, and the output
 //   prefix follows the script name like every neighbour (NAME below, one line to change).
 // - Fixture seam: the script reads the tree named by PC_ROOT (the house convention of live-pass-launcher.mjs), else its
-//   own tree: <root>/test-layerzero/deployments-leg/reprise-neutral-tag.json (the pin), <root>/test-layerzero/
+//   own tree: <root>/test-layerzero/deployments-leg/redeploy-neutral-tag.json (the pin), <root>/test-layerzero/
 //   deployments-leg/fx-corridor.json (private tracker), <root>/deployments/fx-corridor.json (public tracker) and
 //   <root>/vlei/sorties/config-verificateur.json (the AID of the new root, as R2b-9 reads it).
 // - Pin shape, as R2b-1 writes it (built here by pinFile()): { generation, pinned_at, source_commit, predecessor:
@@ -38,8 +38,8 @@ import { fileURLToPath } from 'node:url';
 import { Interface, AbiCoder, keccak256, toUtf8Bytes, zeroPadValue, ZeroAddress, ZeroHash, toBeHex, id as hashOf } from 'ethers';
 
 const RACINE = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const SCRIPT = join(RACINE, 'scripts', 'demo', 'resume-parity.mjs');
-const NAME = 'resume-parity';
+const SCRIPT = join(RACINE, 'scripts', 'demo', 'redeploy-parity.mjs');
+const NAME = 'redeploy-parity';
 const ABI = AbiCoder.defaultAbiCoder();
 
 const lc = (a) => String(a).toLowerCase();
@@ -823,12 +823,12 @@ function publicTracker() {
 }
 
 function writeTree(world) {
-  const root = mkdtempSync(join(tmpdir(), 'resume-parity-root-'));
+  const root = mkdtempSync(join(tmpdir(), 'redeploy-parity-root-'));
   const leg = join(root, 'test-layerzero', 'deployments-leg');
   mkdirSync(leg, { recursive: true });
   mkdirSync(join(root, 'deployments'), { recursive: true });
   mkdirSync(join(root, 'vlei', 'sorties'), { recursive: true });
-  if (world.pin) writeFileSync(join(leg, 'reprise-neutral-tag.json'), JSON.stringify(world.pin, null, 2) + '\n');
+  if (world.pin) writeFileSync(join(leg, 'redeploy-neutral-tag.json'), JSON.stringify(world.pin, null, 2) + '\n');
   writeFileSync(join(leg, 'fx-corridor.json'), JSON.stringify(world.privateTracker, null, 2) + '\n');
   writeFileSync(join(root, 'deployments', 'fx-corridor.json'), JSON.stringify(world.publicTracker, null, 2) + '\n');
   if (world.vleiConfig) writeFileSync(join(root, 'vlei', 'sorties', 'config-verificateur.json'), JSON.stringify(world.vleiConfig, null, 2) + '\n');
@@ -854,7 +854,7 @@ const readDir = (d) => Object.fromEntries(existsSync(d) ? readdirSync(d).map((n)
 /** Runs the script against the world. `{out}` in an argument is the output folder; `outDir` keeps one across runs. */
 async function play(world, args, { env = {}, outDir } = {}) {
   const root = writeTree(world);
-  const out = outDir ?? mkdtempSync(join(tmpdir(), 'resume-parity-out-'));
+  const out = outDir ?? mkdtempSync(join(tmpdir(), 'redeploy-parity-out-'));
   const chains = await startChains(world);
   try {
     const r = await run(args.map((a) => a.replaceAll('{out}', out)), {
@@ -904,7 +904,7 @@ function assertRefused(r, needles = []) {
 
 // ── the script's own file ────────────────────────────────────────────────────────────────────────────────────────
 test('the script exists, carries the AGPL header, and names no local chain', () => {
-  assert.ok(existsSync(SCRIPT), 'scripts/demo/resume-parity.mjs is absent');
+  assert.ok(existsSync(SCRIPT), 'scripts/demo/redeploy-parity.mjs is absent');
   const src = readFileSync(SCRIPT, 'utf8');
   assert.match(src.split('\n').slice(0, 3).join('\n'), /SPDX-License-Identifier: AGPL-3\.0/);
   assert.ok(!/\b31337\b|\banvil\b/i.test(src), 'a local chain is named outside a test file');
@@ -1065,7 +1065,7 @@ test('a wrong chain id exits 2, and that chain is not read', async () => {
 test('a missing pin file exits 2', async () => {
   const world = makeWorld('final');
   world.pin = null;
-  assertRefused(await play(world, []), [/pin|reprise-neutral-tag/i]);
+  assertRefused(await play(world, []), [/pin|redeploy-neutral-tag/i]);
 });
 
 test('a pin file with a malformed address exits 2', async () => {
@@ -1239,7 +1239,7 @@ test('--discover stops on a frozen balance found on an old wrapper (exit 1)', as
 
 // ── snapshot of the old generation ───────────────────────────────────────────────────────────────────────────────
 async function snapshotThen(mutate) {
-  const dir = mkdtempSync(join(tmpdir(), 'resume-parity-snap-'));
+  const dir = mkdtempSync(join(tmpdir(), 'redeploy-parity-snap-'));
   try {
     const world = makeWorld('none');
     const snap = await play(world, ['--snapshot', '{out}/old-before.json'], { outDir: dir });

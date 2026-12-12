@@ -4,14 +4,14 @@
 //
 //   node examples/corridor-fx/update-tracker-set.mjs pin [--execute]
 //   node examples/corridor-fx/update-tracker-set.mjs seal-source [--execute]
-//   node examples/corridor-fx/update-tracker-set.mjs <reprise-step> <log> [--broadcast <file>] [--execute]
+//   node examples/corridor-fx/update-tracker-set.mjs <redeploy-step> <log> [--broadcast <file>] [--execute]
 //   node examples/corridor-fx/update-tracker-set.mjs source|dest|composeur|miroir|adaptateur <log> [--execute]
 //
-// pin             writes test-layerzero/deployments-leg/reprise-neutral-tag.json once: generation neutral-tag, the
+// pin             writes test-layerzero/deployments-leg/redeploy-neutral-tag.json once: generation neutral-tag, the
 //                 time of the call, source_commit null, the predecessor of each replaced contract and of the reused
-//                 contracts the reprise scripts read (taken from the private tracker), every successor null.
+//                 contracts the redeploy scripts read (taken from the private tracker), every successor null.
 // seal-source     records HEAD as the pin's source_commit, once.
-// <reprise-step>  one CREATE step of the reprise (STEPS below). The log is the broadcast log run-step wrote, read under
+// <redeploy-step>  one CREATE step of the redeployment (STEPS below). The log is the broadcast log run-step wrote, read under
 //                 trust rule F: PC_STEP_LOG_DIR walked from /, the user's, mode 700, outside this tree; the log in
 //                 it, not a link, the user's, mode 600, its first line the header of this step, its last the footer
 //                 of a run that exited 0. Only the POSE names the step expects are read. Before anything is written,
@@ -38,7 +38,7 @@ import { getAddress, getCreateAddress, isAddress, id } from 'ethers';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const TRACKER = join(ROOT, 'test-layerzero', 'deployments-leg', 'fx-corridor.json');
-export const PIN = join(ROOT, 'test-layerzero', 'deployments-leg', 'reprise-neutral-tag.json');
+export const PIN = join(ROOT, 'test-layerzero', 'deployments-leg', 'redeploy-neutral-tag.json');
 export const GENERATION = 'neutral-tag';
 const SEPOLIA = 11155111;
 const ARBITRUM = 421614;
@@ -52,7 +52,7 @@ const COMMIT = /^[0-9a-f]{40}$/;
 const isAddr = (v) => typeof v === 'string' && ADDRESS.test(v) && isAddress(v);
 
 /** The pinned names per chain, with the tracker side and the tracker key each name stands for. A name serves one
- *  chain only, so that corridor-env --reprise can export MODEL_<NAME> and NEW_<NAME> without a collision. */
+ *  chain only, so that corridor-env --redeploy can export MODEL_<NAME> and NEW_<NAME> without a collision. */
 export const PINNED = {
   [SEPOLIA]: {
     side: 'source',
@@ -75,7 +75,7 @@ export const PINNED = {
   },
 };
 
-// The CREATE steps of the reprise, one replaced contract each. `pose`: the POSE names the step's log may print for it
+// The CREATE steps of the redeployment, one replaced contract each. `pose`: the POSE names the step's log may print for it
 // (PoseVlei prints the contract name). `control`: the getters that must answer the signer. `identity`: a getter of the
 // new contract and the values it must equal: { model } read on the predecessor, { pinned } a predecessor of the same
 // chain, { successor: [chain, NAME] } a successor already recorded. `script` and `fn` locate forge's broadcast file.
@@ -84,31 +84,31 @@ const wrapper = (chain, name, token, script) => ({
   identity: [['underlying()', { model: 'underlying()' }, { pinned: token }]],
 });
 const vlei = (chain, name, manager) => ({
-  chain, name, pose: ['VLEI_POLICY', 'VleiAttestationPolicy'], script: 'PoseVlei.s.sol', fn: 'repriseDeploy', control: ['owner()'],
+  chain, name, pose: ['VLEI_POLICY', 'VleiAttestationPolicy'], script: 'PoseVlei.s.sol', fn: 'deployPolicy', control: ['owner()'],
   identity: [['policyManager()', { model: 'policyManager()' }, { pinned: manager }]],
 });
 export const STEPS = {
-  'dest-wrap-sgd': wrapper(ARBITRUM, 'WRAP_SGD', 'SGDX_ARBITRUM', 'RepriseDest.s.sol'),
-  'dest-wrap-eur': wrapper(ARBITRUM, 'WRAP_EUR', 'EURX_ARBITRUM', 'RepriseDest.s.sol'),
+  'dest-wrap-sgd': wrapper(ARBITRUM, 'WRAP_SGD', 'SGDX_ARBITRUM', 'RedeployDest.s.sol'),
+  'dest-wrap-eur': wrapper(ARBITRUM, 'WRAP_EUR', 'EURX_ARBITRUM', 'RedeployDest.s.sol'),
   'dest-adapter': {
-    chain: ARBITRUM, name: 'RECV_ADAPTER_EUR', pose: ['RECV_ADAPTER_EUR'], script: 'RepriseDest.s.sol', fn: 'adapter',
+    chain: ARBITRUM, name: 'RECV_ADAPTER_EUR', pose: ['RECV_ADAPTER_EUR'], script: 'RedeployDest.s.sol', fn: 'adapter',
     control: ['owner()'], identity: [['policyWrapper()', { successor: [ARBITRUM, 'WRAP_EUR'] }]],
   },
-  'src-wrap': wrapper(SEPOLIA, 'WRAP_SRC', 'EURX_SEPOLIA', 'RepriseSource.s.sol'),
+  'src-wrap': wrapper(SEPOLIA, 'WRAP_SRC', 'EURX_SEPOLIA', 'RedeploySource.s.sol'),
   'src-adapter': {
-    chain: SEPOLIA, name: 'SRC_ADAPTER_FX', pose: ['SRC_ADAPTER_FX'], script: 'RepriseSource.s.sol', fn: 'adapter',
+    chain: SEPOLIA, name: 'SRC_ADAPTER_FX', pose: ['SRC_ADAPTER_FX'], script: 'RedeploySource.s.sol', fn: 'adapter',
     control: ['owner()'], identity: [['policyWrapper()', { successor: [SEPOLIA, 'WRAP_SRC'] }]],
   },
   'src-receiver': {
-    chain: SEPOLIA, name: 'RETURN_RECEIVER', pose: ['RETURN_RECEIVER'], script: 'RepriseSource.s.sol', fn: 'returnReceiver',
+    chain: SEPOLIA, name: 'RETURN_RECEIVER', pose: ['RETURN_RECEIVER'], script: 'RedeploySource.s.sol', fn: 'returnReceiver',
     control: ['owner()'], identity: [['adapter()', { successor: [SEPOLIA, 'SRC_ADAPTER_FX'] }]],
   },
   'src-mirror-gate': {
-    chain: SEPOLIA, name: 'BENEFICIARY_GATE', pose: ['BENEFICIARY_GATE'], script: 'RepriseSource.s.sol', fn: 'mirrorGate',
+    chain: SEPOLIA, name: 'BENEFICIARY_GATE', pose: ['BENEFICIARY_GATE'], script: 'RedeploySource.s.sol', fn: 'mirrorGate',
     control: ['relayer()'], identity: [['arrivalWrapper()', { successor: [ARBITRUM, 'WRAP_SGD'] }]],
   },
   'dest-composer': {
-    chain: ARBITRUM, name: 'COMPOSER_ARBITRUM_FX', pose: ['COMPOSER_ARBITRUM_FX'], script: 'RepriseDest.s.sol', fn: 'composer',
+    chain: ARBITRUM, name: 'COMPOSER_ARBITRUM_FX', pose: ['COMPOSER_ARBITRUM_FX'], script: 'RedeployDest.s.sol', fn: 'composer',
     control: ['operator()', 'complianceAdmin()'],
     identity: [['adapter()', { successor: [ARBITRUM, 'RECV_ADAPTER_EUR'] }], ['returnReceiver()', { successor: [SEPOLIA, 'RETURN_RECEIVER'] }]],
   },
@@ -304,7 +304,7 @@ const quantity = (v, what) => {
   return Number(BigInt(v));
 };
 
-// ------------------------------------------------------------------------------------------------ a reprise step
+// ------------------------------------------------------------------------------------------------ a redeploy step
 
 async function record(step, s, { pin: pin0, tracker: tracker0, log, logDir, broadcast, rpc: urls }) {
   if (!pin0) refuse('no pin file: run "pin --execute" first');
@@ -390,9 +390,9 @@ async function record(step, s, { pin: pin0, tracker: tracker0, log, logDir, broa
   return { pin, tracker };
 }
 
-/** The logic without the command line. step: 'pin', 'seal-source' or a reprise step; pin: the pin's JSON or null;
+/** The logic without the command line. step: 'pin', 'seal-source' or a redeploy step; pin: the pin's JSON or null;
  *  tracker: the private tracker's JSON; head: the commit seal-source records; log, logDir, broadcast, rpc: what a
- *  reprise step reads (rpc maps a chain id to its URL). Returns new { pin, tracker }, writes nothing, throws a Refusal. */
+ *  redeploy step reads (rpc maps a chain id to its URL). Returns new { pin, tracker }, writes nothing, throws a Refusal. */
 export async function apply(input) {
   const { step } = input ?? {};
   if (step === 'pin') return pinFrom(input);
@@ -493,13 +493,13 @@ async function main(argv) {
   if (!step) refuse(USAGE);
   if (extra.length) refuse(`unexpected argument ${extra[0]}`);
   if (Object.hasOwn(LEGACY, step)) {
-    if (o.broadcast !== null) refuse('--broadcast applies to a reprise step only');
+    if (o.broadcast !== null) refuse('--broadcast applies to a redeploy step only');
     if (!log) refuse(`step ${step} needs its log`);
     return legacy(step, log, o.execute);
   }
   if (step === 'pin' || step === 'seal-source') {
     if (log !== undefined) refuse(`unexpected argument ${log}`);
-    if (o.broadcast !== null) refuse('--broadcast applies to a reprise step only');
+    if (o.broadcast !== null) refuse('--broadcast applies to a redeploy step only');
     const pin = readPin();
     if (step === 'seal-source' && !pin) refuse(`no pin file ${rel(PIN)}: run "pin --execute" first`);
     const tracker = step === 'pin' ? readJson(TRACKER, 'the tracker') : null;

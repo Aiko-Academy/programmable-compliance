@@ -1,18 +1,18 @@
 // Witness of examples/corridor-fx/update-tracker-set.mjs (the predecessor pin, the tracker writer, nothing lost) and of
-// `corridor-env.mjs --reprise`. The chain is a stub JSON-RPC server made by the test (no network); the trackers are
+// `corridor-env.mjs --redeploy`. The chain is a stub JSON-RPC server made by the test (no network); the trackers are
 // copies; a command line runs in a temporary copy of this tree, never on the tracked files.
 // Run: node --test examples/corridor-fx/update-tracker-set.test.mjs
 //
-// The pin file test-layerzero/deployments-leg/reprise-neutral-tag.json, as these tests read it:
+// The pin file test-layerzero/deployments-leg/redeploy-neutral-tag.json, as these tests read it:
 //   { "generation": "neutral-tag", "pinned_at": "<ISO 8601 UTC>", "source_commit": null or "<40 hex>",
 //     "predecessor": { "11155111": { "<NAME>": "0x...", ... }, "421614": { ... } },   the ten replaced and the reused
 //     "successor":   { "11155111": { "<NAME>": null, ... },   "421614": { ... } } }   the ten replaced only
 // A NAME is the one corridor-env.mjs already exports where it has one (WRAP_SRC, SRC_ADAPTER_FX, ZK_POLICY_SRC, ...),
 // WRAP_SGD for the delivery wrapper (the plan's NEW_WRAP_SGD), and a _SRC or _DST suffix where one name would serve
-// both chains, so that `corridor-env.mjs --reprise` can export MODEL_<NAME> and NEW_<NAME> without a collision.
+// both chains, so that `corridor-env.mjs --redeploy` can export MODEL_<NAME> and NEW_<NAME> without a collision.
 //
 // apply({ step, pin, tracker, log, logDir, broadcast, rpc }) returns { pin, tracker } and writes nothing:
-//   step       'pin', or a reprise step id ('src-wrap', 'dest-vlei-deploy', ...)
+//   step       'pin', or a redeploy step id ('src-wrap', 'dest-vlei-deploy', ...)
 //   pin        the pin file's JSON, or null when the file is absent
 //   tracker    the private tracker's JSON
 //   log        the path of the step's log; logDir the accepted log directory (what PC_STEP_LOG_DIR names)
@@ -38,10 +38,10 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const RACINE = join(HERE, '..', '..');
 const TRACKER_REL = join('test-layerzero', 'deployments-leg', 'fx-corridor.json');
 // The tracker these tests start from: a frozen copy of the private tracker as it stood when the predecessors were pinned,
-// before the reprise recorded any successor. The live tracker moves with every reprise step and its data commit, so the
+// before the redeployment recorded any successor. The live tracker moves with every redeploy step and its data commit, so the
 // tests never read it: apply() gets this copy, and every command-line tree carries it at the tracker's path.
 const TRACKER_FIXTURE = join(HERE, 'tests', 'fixtures', 'predecessor-tracker.json');
-const PIN_REL = join('test-layerzero', 'deployments-leg', 'reprise-neutral-tag.json');
+const PIN_REL = join('test-layerzero', 'deployments-leg', 'redeploy-neutral-tag.json');
 const SEPOLIA = 11155111;
 const ARBITRUM = 421614;
 
@@ -489,7 +489,7 @@ test('the accepted case writes the successor into the pin and the tracker, and a
   assertNothingLost(state.pin, p, 'pin');
 });
 
-test('the vLEI step accepts the PoseVlei line (POSE VleiAttestationPolicy=) and the reprise line (POSE VLEI_POLICY=)', async () => {
+test('the vLEI step accepts the PoseVlei line (POSE VleiAttestationPolicy=) and the redeploy line (POSE VLEI_POLICY=)', async () => {
   for (const form of ['VleiAttestationPolicy', 'VLEI_POLICY']) {
     const w = world('dest-vlei-deploy');
     const state = stateFor(w);
@@ -883,7 +883,7 @@ test('command line: a step log is refused when PC_STEP_LOG_DIR is unset, and not
 });
 
 // --broadcast <file> (lead's ruling 1): dest-wrap-sgd and dest-wrap-eur both write
-// broadcast/RepriseDest.s.sol/421614/wrapper-latest.json, so once dest-wrap-eur has run, dest-wrap-sgd's leads are only
+// broadcast/RedeployDest.s.sol/421614/wrapper-latest.json, so once dest-wrap-eur has run, dest-wrap-sgd's leads are only
 // in forge's timestamped copy wrapper-<timestamp>.json. The option names that file; its leads are confirmed on chain
 // like the default file's.
 
@@ -925,7 +925,7 @@ async function wrapperSgdRun() {
   const tree = treeCopy({ pin });
   const logDir = privateDir();
   const s1 = await rpcStub(SEPOLIA, {}), s2 = await rpcStub(ARBITRUM, w.chain);
-  const folder = join(tree, 'broadcast', 'RepriseDest.s.sol', String(ARBITRUM));
+  const folder = join(tree, 'broadcast', 'RedeployDest.s.sol', String(ARBITRUM));
   mkdirSync(folder, { recursive: true });
   const own = join(folder, `wrapper-${w.broadcast.timestamp}.json`);
   const nextOwn = join(folder, `wrapper-${next.file.timestamp}.json`);
@@ -1000,7 +1000,7 @@ test('command line --broadcast: without its file, naming a file that is absent, 
   } finally { await x.done(); }
 });
 
-// ---------------------------------------------------------------------------------------------- corridor-env --reprise
+// ---------------------------------------------------------------------------------------------- corridor-env --redeploy
 
 const envCli = (tree, args) => spawnSync(process.execPath, [join(tree, 'examples', 'corridor-fx', 'corridor-env.mjs'), ...args],
   { cwd: tree, encoding: 'utf8', env: childEnv() });
@@ -1009,23 +1009,23 @@ const exportsOf = (out) => out.split('\n').filter((l) => l.startsWith('export ')
   return [k, v.join('=')];
 });
 
-test('corridor-env --reprise refuses when the pin file is absent, and exports nothing', () => {
+test('corridor-env --redeploy refuses when the pin file is absent, and exports nothing', () => {
   const tree = treeCopy();
   try {
-    const r = envCli(tree, ['--reprise']);
+    const r = envCli(tree, ['--redeploy']);
     assert.equal(r.status, 2, `exit 2 (stdout: ${r.stdout.slice(0, 120)})`);
     assert.deepEqual(exportsOf(r.stdout), [], 'no export line');
-    assert.match(r.stderr, /reprise-neutral-tag\.json/, 'the refusal names the pin file');
+    assert.match(r.stderr, /redeploy-neutral-tag\.json/, 'the refusal names the pin file');
   } finally { rmSync(tree, { recursive: true, force: true }); }
 });
 
-test('corridor-env --reprise exports MODEL_<NAME> for every predecessor and NEW_<NAME> for each recorded successor', () => {
+test('corridor-env --redeploy exports MODEL_<NAME> for every predecessor and NEW_<NAME> for each recorded successor', () => {
   const pin = pinFixture();
   const fresh = addr();
   pin.successor[SEPOLIA].WRAP_SRC = fresh;
   const tree = treeCopy({ pin });
   try {
-    const r = envCli(tree, ['--reprise']);
+    const r = envCli(tree, ['--redeploy']);
     assert.equal(r.status, 0, r.stderr);
     const ex = exportsOf(r.stdout);
     const names = ex.map(([k]) => k);
@@ -1042,25 +1042,25 @@ test('corridor-env --reprise exports MODEL_<NAME> for every predecessor and NEW_
     const plain = envCli(tree, []);
     assert.equal(plain.status, 0, plain.stderr);
     const p = Object.fromEntries(exportsOf(plain.stdout));
-    assert.ok(!Object.keys(p).some((k) => /^(MODEL|NEW)_/.test(k)), 'without --reprise, no MODEL_ or NEW_ variable');
-    eqAddr(p.WRAP_SRC, REPLACED[SEPOLIA].WRAP_SRC, 'without --reprise, the tracker exports are as before');
+    assert.ok(!Object.keys(p).some((k) => /^(MODEL|NEW)_/.test(k)), 'without --redeploy, no MODEL_ or NEW_ variable');
+    eqAddr(p.WRAP_SRC, REPLACED[SEPOLIA].WRAP_SRC, 'without --redeploy, the tracker exports are as before');
   } finally { rmSync(tree, { recursive: true, force: true }); }
 });
 
-test('corridor-env --reprise refuses a name pinned on both chains, and exports nothing', () => {
+test('corridor-env --redeploy refuses a name pinned on both chains, and exports nothing', () => {
   const pin = pinFixture();
   pin.predecessor[ARBITRUM].MANAGER_SRC = pin.predecessor[ARBITRUM].MANAGER_DST;
   delete pin.predecessor[ARBITRUM].MANAGER_DST;
   const tree = treeCopy({ pin });
   try {
-    const r = envCli(tree, ['--reprise']);
+    const r = envCli(tree, ['--redeploy']);
     assert.equal(r.status, 2, `exit 2 (stdout: ${r.stdout.slice(0, 120)})`);
     assert.deepEqual(exportsOf(r.stdout), [], 'no export line');
     assert.match(r.stderr, /MANAGER_SRC/, 'the refusal names the name');
   } finally { rmSync(tree, { recursive: true, force: true }); }
 });
 
-test('corridor-env --reprise refuses a pinned value that is not an address, names the variable, and exports nothing', () => {
+test('corridor-env --redeploy refuses a pinned value that is not an address, names the variable, and exports nothing', () => {
   // What it prints is eval'd by a shell: a value that is not an address must never reach an export line.
   const cases = [
     ['a predecessor written as text', (p) => { p.predecessor[SEPOLIA].SEAL_SRC = 'to be read on chain'; }, 'MODEL_SEAL_SRC'],
@@ -1071,7 +1071,7 @@ test('corridor-env --reprise refuses a pinned value that is not an address, name
     edit(pin);
     const tree = treeCopy({ pin });
     try {
-      const r = envCli(tree, ['--reprise']);
+      const r = envCli(tree, ['--redeploy']);
       assert.equal(r.status, 2, `${what}: exit 2 (stdout: ${r.stdout.slice(0, 120)})`);
       assert.deepEqual(exportsOf(r.stdout), [], `${what}: no export line`);
       assert.match(r.stderr, new RegExp(`\\b${variable}\\b`), `${what}: the refusal names ${variable}`);

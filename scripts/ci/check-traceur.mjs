@@ -126,7 +126,7 @@ export function adressesInconnues(textes, traceurs) {
 }
 
 // Rule 8: the files whose addresses and hashes are never lost, relative to the root.
-export const FILES_KEPT = ['deployments/fx-corridor.json', 'test-layerzero/deployments-leg/fx-corridor.json', 'test-layerzero/deployments-leg/reprise-neutral-tag.json'];
+export const FILES_KEPT = ['deployments/fx-corridor.json', 'test-layerzero/deployments-leg/fx-corridor.json', 'test-layerzero/deployments-leg/redeploy-neutral-tag.json'];
 const PIN_FILE = FILES_KEPT[2];
 const VALUE = /0x(?:[0-9a-fA-F]{64}|[0-9a-fA-F]{40})(?![0-9a-fA-F])/g;
 
