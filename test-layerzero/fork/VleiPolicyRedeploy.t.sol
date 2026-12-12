@@ -161,6 +161,37 @@ contract PolicyManagerOnlyStandIn {
     }
 }
 
+/// A contract whose every call reverts with a reason of its own: given as NEW_POLICY, any call that reaches it (owner(),
+/// policyManager(), configOf() and every other) ends in this reason or in a refusal of the getter it did not answer.
+contract NewPolicyTripwire {
+    fallback() external {
+        revert("tripwire: a call reached NEW_POLICY");
+    }
+}
+
+/// A wrapper or a policy whose policyManager() answers a word wider than an address: its low 160 bits are a manager's
+/// address, its high bits are not zero. A typed read reverts on it with empty data; a tolerant read takes it for no
+/// answer. As a policy, a manager can append it (onInstall) and take it out (onUninstall).
+contract WideManagerWordStandIn {
+    uint256 public immutable policyManager;
+
+    constructor(address manager) {
+        policyManager = (uint256(1) << 160) | uint256(uint160(manager));
+    }
+
+    function onInstall(bytes4) external {}
+
+    function onUninstall(bytes4) external {}
+}
+
+/// A policy without a policyManager() getter: a manager can append it (onInstall) and take it out (onUninstall); any
+/// other call reverts with empty data.
+contract PolicyWithoutManagerGetter {
+    function onInstall(bytes4) external {}
+
+    function onUninstall(bytes4) external {}
+}
+
 /// Version 1 of the vLEI policy (deployments/fx-corridor.json generation.vlei.replaces): its configuration has five
 /// fields, without the reliance terms (its configOf answers 5 words at the pinned block).
 interface IVleiPolicyV1 {
@@ -286,6 +317,25 @@ contract OriginForwarder {
 ///         deployPolicy() does. Three older tests change their setup: the policy owned by another account and the
 ///         policy built on another manager are created by S, so that only their own rule refuses them; the SIGNER that
 ///         owns the twin but not the manager creates its policy itself, so that its accepted control passes P1.
+///         R2b-9d, the findings the R2b-9b and R2b-9c reviews carried:
+///         - P1 runs before any call into NEW_POLICY (the script holds it today; these tests pin it): a NEW_POLICY that
+///           SIGNER did not create is refused by P1, the reason naming NEW_POLICY and its creation, and no call of any
+///           kind, static reads included, reached it. Two such contracts, each created by another account: one whose
+///           every call reverts (NewPolicyTripwire), and the genuine policy made for S from birth, which answers
+///           owner(), policyManager() and configOf() as the policy deployPolicy() creates.
+///         - SIGNER holds no code: a SIGNER carrying an EIP-7702 delegation designator (0xef0100 followed by an
+///           address) or a contract's code is refused by deployPolicy() and by configurePolicy() before any write, the
+///           reason naming SIGNER and its code (or the delegation). S holds no code at the pinned blocks (eth_getCode
+///           answers 0x on both chains, read 2026-12-12); the code is etched on the fork only, after every fixture S
+///           creates, and cleared for the accepted controls.
+///         - The policyManager() reads of MODEL_WRAP, NEW_WRAP and MODEL_POLICY go through the tolerant reader that
+///           NEW_POLICY's read already uses: a contract without the getter, and one whose answer is wider than an
+///           address, are refused before any write by deployPolicy() and by configurePolicy(), the reason naming the
+///           variable and the manager. A typed read ends both in a revert with empty data. The contracts without the
+///           getter are the model wrapper's underlying token (read on chain: its policyManager() reverts with empty
+///           data) and, for MODEL_POLICY, a policy stand-in. MODEL_POLICY must be last in MODEL_WRAP's lists before
+///           its manager is read: on the fork only, S appends each MODEL_POLICY stand-in last to the model wrapper's
+///           two lists, so that only that read can refuse it, then takes it out for the accepted control.
 ///         One refusal of the script has no test here: an empty rootAid in the root file. The script reads a fixed
 ///         path that profile lz opens for reading only, and forge answers a file read before any mock.
 ///
@@ -1516,6 +1566,62 @@ contract VleiPolicyRedeployTest is ForkBase {
         _configureAccepted(l, w, genuine);
     }
 
+    // ═════════════════════════════════════════ R2b-9d: the carried findings ═══════════════════════════════════════════
+
+    // ── P1 before any call into NEW_POLICY (held today, pinned here) ────────────────────────────────
+
+    function test_Arbitrum_Configure_P1RefusesATripwireSDidNotCreateBeforeAnyCallIntoIt() public {
+        _p1BeforeAnyCallIntoNewPolicy(_arbitrum(), true);
+    }
+
+    function test_Sepolia_Configure_P1RefusesATripwireSDidNotCreateBeforeAnyCallIntoIt() public {
+        _p1BeforeAnyCallIntoNewPolicy(_sepolia(), true);
+    }
+
+    function test_Arbitrum_Configure_P1RefusesTheGenuinePolicyAnotherAccountMadeForSBeforeAnyCallIntoIt() public {
+        _p1BeforeAnyCallIntoNewPolicy(_arbitrum(), false);
+    }
+
+    function test_Sepolia_Configure_P1RefusesTheGenuinePolicyAnotherAccountMadeForSBeforeAnyCallIntoIt() public {
+        _p1BeforeAnyCallIntoNewPolicy(_sepolia(), false);
+    }
+
+    // ── SIGNER holds no code: no EIP-7702 delegation, no contract ───────────────────────────────────
+
+    function test_Arbitrum_DeployAndConfigure_RefuseASignerHoldingCode() public {
+        _refusesASignerHoldingCode(_arbitrum());
+    }
+
+    function test_Sepolia_DeployAndConfigure_RefuseASignerHoldingCode() public {
+        _refusesASignerHoldingCode(_sepolia());
+    }
+
+    // ── the policyManager() reads of MODEL_WRAP, NEW_WRAP and MODEL_POLICY tolerate no answer ──────────
+
+    function test_Arbitrum_DeployAndConfigure_RefuseAModelWrapThatAnswersNoManager() public {
+        _refusesAWrapThatAnswersNoManager(_arbitrum(), "MODEL_WRAP");
+    }
+
+    function test_Sepolia_DeployAndConfigure_RefuseAModelWrapThatAnswersNoManager() public {
+        _refusesAWrapThatAnswersNoManager(_sepolia(), "MODEL_WRAP");
+    }
+
+    function test_Arbitrum_DeployAndConfigure_RefuseANewWrapThatAnswersNoManager() public {
+        _refusesAWrapThatAnswersNoManager(_arbitrum(), "NEW_WRAP");
+    }
+
+    function test_Sepolia_DeployAndConfigure_RefuseANewWrapThatAnswersNoManager() public {
+        _refusesAWrapThatAnswersNoManager(_sepolia(), "NEW_WRAP");
+    }
+
+    function test_Arbitrum_DeployAndConfigure_RefuseAModelPolicyThatAnswersNoManager() public {
+        _refusesAModelPolicyThatAnswersNoManager(_arbitrum());
+    }
+
+    function test_Sepolia_DeployAndConfigure_RefuseAModelPolicyThatAnswersNoManager() public {
+        _refusesAModelPolicyThatAnswersNoManager(_sepolia());
+    }
+
     // ═════════════════════════════════════════ shared bodies ═════════════════════════════════════════════════════════
 
     function _controlOldPolicy(Leg memory l) internal view {
@@ -2080,6 +2186,190 @@ contract VleiPolicyRedeployTest is ForkBase {
                 verifying
             )
         );
+    }
+
+    // ── R2b-9d: shared bodies ────────────────────────────────────────────────────────────────────────
+
+    /// A NEW_POLICY created by another account than S, so that P1 refuses it: one whose every call reverts (`tripwire`),
+    /// or the genuine policy made for S from birth (owner S, the model's manager, the model's code), which answers every
+    /// read as the policy deployPolicy() creates. The refusal names NEW_POLICY and its creation (P1's rule), and no call
+    /// of any kind, static reads included, reached NEW_POLICY.
+    function _p1BeforeAnyCallIntoNewPolicy(Leg memory l, bool tripwire) internal {
+        (address w, address genuine) = _readyToConfigure(l);
+        address other = makeAddr("another deployer");
+        assertTrue(other != S, "fixture: another account than S");
+        address p = vm.computeCreateAddress(other, vm.getNonce(other));
+        string memory what;
+        if (tripwire) {
+            vm.prank(other);
+            assertEq(address(new NewPolicyTripwire()), p, "fixture: the tripwire is a CREATE of the other account");
+            (bool answered,) = p.staticcall(abi.encodeWithSignature("policyManager()"));
+            assertFalse(answered, "precondition: every call into the tripwire reverts");
+            what = "configurePolicy with a NEW_POLICY another account created, every call into it reverting";
+        } else {
+            vm.prank(other);
+            assertEq(
+                address(new VleiAttestationPolicy(l.manager, S)), p, "fixture: the genuine policy is a CREATE of the other account"
+            );
+            _answersAsTheGenuinePolicy(l, p);
+            assertEq(
+                keccak256(_withoutMetadata(p.code)),
+                keccak256(_withoutMetadata(l.modelPolicy.code)),
+                "precondition: the model's code without metadata"
+            );
+            what = "configurePolicy with the genuine policy another account created for S";
+        }
+
+        _configureEnv(l, w, p);
+        Run memory r = _refused("configurePolicy()", _words("NEW_POLICY"), what);
+        _names(r.reason, _words("create"), what);
+        _noCallOfAnyKindTo(r.diff, p, what);
+        _listsLeftAsTheModelsFirstFour(l, w, what);
+        _configureAccepted(l, w, genuine);
+    }
+
+    /// SIGNER, on the fork only, holds an EIP-7702 delegation designator, then a contract's runtime code: each is refused
+    /// by deployPolicy() and by configurePolicy() before any write, the reason naming SIGNER and its code. Every fixture
+    /// S creates is made first, and the code is cleared for the accepted controls.
+    function _refusesASignerHoldingCode(Leg memory l) internal {
+        assertEq(S.code.length, 0, string.concat(l.label, ": precondition: S holds no code at the pinned block"));
+        (address w, address p) = _readyToConfigure(l);
+
+        bytes[2] memory codes;
+        codes[0] = bytes.concat(hex"ef0100", bytes20(makeAddr("a delegate SIGNER signed for")));
+        codes[1] = type(OriginForwarder).runtimeCode;
+        string[2] memory held = ["an EIP-7702 delegation designator", "a contract's runtime code"];
+        assertEq(codes[0].length, 23, "fixture: a delegation designator is 0xef0100 and 20 bytes");
+
+        for (uint256 i; i < 2; ++i) {
+            vm.etch(S, codes[i]);
+            assertEq(keccak256(S.code), keccak256(codes[i]), string.concat("fixture: SIGNER holds ", held[i]));
+
+            string memory what = string.concat("deployPolicy with a SIGNER that holds ", held[i]);
+            _deployEnv(l, w);
+            Run memory r = _refused("deployPolicy()", _words("SIGNER"), what);
+            _names(r.reason, _words("code", "delegat"), what);
+
+            what = string.concat("configurePolicy with a SIGNER that holds ", held[i]);
+            _configureEnv(l, w, p);
+            r = _refused("configurePolicy()", _words("SIGNER"), what);
+            _names(r.reason, _words("code", "delegat"), what);
+            _listsLeftAsTheModelsFirstFour(l, w, what);
+        }
+
+        vm.etch(S, "");
+        assertEq(S.code.length, 0, "accepted control: SIGNER holds no code again");
+        _deployAccepted(l, w);
+        _configureAccepted(l, w, p);
+    }
+
+    /// `variable` (MODEL_WRAP or NEW_WRAP) given a contract that answers no manager address through policyManager():
+    /// the model wrapper's underlying token, which has no such getter, then a stand-in whose answer is wider than an
+    /// address (its low 160 bits the model's manager). Each is refused by deployPolicy() and by configurePolicy()
+    /// before any write, the reason naming the variable and the manager.
+    function _refusesAWrapThatAnswersNoManager(Leg memory l, string memory variable) internal {
+        (address w, address p) = _readyToConfigure(l);
+        address[2] memory given;
+        given[0] = PolicyWrapperOZ4(l.modelWrap).underlying();
+        given[1] = address(new WideManagerWordStandIn(l.manager));
+        string[2] memory shape = [
+            "the model wrapper's underlying token, which has no policyManager()",
+            "a contract whose policyManager() answer is wider than an address"
+        ];
+        assertGt(given[0].code.length, 0, "precondition: the underlying token has code");
+        _answersNoManagerAddress(given[0], l.manager, false, "the underlying token");
+        _answersNoManagerAddress(given[1], l.manager, true, "the wide-answer stand-in");
+
+        for (uint256 i; i < 2; ++i) {
+            string memory what = string.concat("deployPolicy with ", variable, " ", shape[i]);
+            _deployEnv(l, w);
+            _env(variable, vm.toString(given[i]));
+            Run memory r = _refused("deployPolicy()", _words(variable), what);
+            _names(r.reason, _words("manager"), what);
+
+            what = string.concat("configurePolicy with ", variable, " ", shape[i]);
+            _configureEnv(l, w, p);
+            _env(variable, vm.toString(given[i]));
+            r = _refused("configurePolicy()", _words(variable), what);
+            _names(r.reason, _words("manager"), what);
+            _listsLeftAsTheModelsFirstFour(l, w, what);
+        }
+        _deployAccepted(l, w);
+        _configureAccepted(l, w, p);
+    }
+
+    /// MODEL_POLICY given a policy that answers no manager address through policyManager(): one without the getter, then
+    /// one whose answer is wider than an address. On the fork only, S appends each last to the model wrapper's two
+    /// lists, so that the list rule passes and only the manager read can refuse it; each is refused by deployPolicy()
+    /// and by configurePolicy() before any write, the reason naming MODEL_POLICY and the manager, then taken out.
+    function _refusesAModelPolicyThatAnswersNoManager(Leg memory l) internal {
+        (address w, address p) = _readyToConfigure(l);
+        AtelierPolicyManager m = AtelierPolicyManager(l.manager);
+        address[2] memory given;
+        vm.startPrank(S);
+        given[0] = address(new PolicyWithoutManagerGetter());
+        given[1] = address(new WideManagerWordStandIn(l.manager));
+        vm.stopPrank();
+        string[2] memory shape = ["a policy without policyManager()", "a policy whose policyManager() answer is wider than an address"];
+        _answersNoManagerAddress(given[0], l.manager, false, "the policy without the getter");
+        _answersNoManagerAddress(given[1], l.manager, true, "the wide-answer policy");
+
+        for (uint256 i; i < 2; ++i) {
+            _appendLast(l, l.modelWrap, given[i], _legNames(), _legNames());
+            address[] memory t = m.getPolicies(l.modelWrap, TRANSFER);
+            address[] memory tf = m.getPolicies(l.modelWrap, TRANSFER_FROM);
+            assertEq(t.length, 6, "fixture: the model wrapper's transfer list holds six policies");
+            assertEq(t[5], given[i], "fixture: the stand-in is last in the model wrapper's transfer list");
+            assertEq(tf[tf.length - 1], given[i], "fixture: the stand-in is last in the model wrapper's transferFrom list");
+
+            string memory what = string.concat("deployPolicy with MODEL_POLICY ", shape[i]);
+            _deployEnv(l, w);
+            _env("MODEL_POLICY", vm.toString(given[i]));
+            Run memory r = _refused("deployPolicy()", _words("MODEL_POLICY"), what);
+            _names(r.reason, _words("manager"), what);
+
+            what = string.concat("configurePolicy with MODEL_POLICY ", shape[i]);
+            _configureEnv(l, w, p);
+            _env("MODEL_POLICY", vm.toString(given[i]));
+            r = _refused("configurePolicy()", _words("MODEL_POLICY"), what);
+            _names(r.reason, _words("manager"), what);
+            _listsLeftAsTheModelsFirstFour(l, w, what);
+
+            vm.startPrank(S);
+            m.removePolicy(l.modelWrap, TRANSFER, given[i]);
+            m.removePolicy(l.modelWrap, TRANSFER_FROM, given[i]);
+            vm.stopPrank();
+            assertEq(m.getPolicies(l.modelWrap, TRANSFER)[4], l.modelPolicy, "fixture: the model policy is last again");
+        }
+        _deployAccepted(l, w);
+        _configureAccepted(l, w, p);
+    }
+
+    /// `a` answers no manager address through policyManager(): either no answer at all (a revert, or not 32 bytes), or
+    /// (`wide`) a 32-byte word whose low 160 bits are `manager` and whose high bits are not zero.
+    function _answersNoManagerAddress(address a, address manager, bool wide, string memory what) internal view {
+        (bool ok, bytes memory data) = a.staticcall(abi.encodeWithSignature("policyManager()"));
+        if (!wide) {
+            assertTrue(!ok || data.length != 32, string.concat("precondition: ", what, " answers no policyManager()"));
+            return;
+        }
+        assertTrue(ok && data.length == 32, string.concat("precondition: ", what, " answers one word"));
+        uint256 word = abi.decode(data, (uint256));
+        assertEq(address(uint160(word)), manager, string.concat("precondition: ", what, "'s low 160 bits are the manager"));
+        assertGt(word >> 160, 0, string.concat("precondition: ", what, "'s high bits are not zero"));
+    }
+
+    /// Fails if a call of any kind, a static read included, reached `target`.
+    function _noCallOfAnyKindTo(Vm.AccountAccess[] memory diff, address target, string memory what) internal pure {
+        for (uint256 i; i < diff.length; ++i) {
+            Vm.AccountAccess memory a = diff[i];
+            if (a.account != target) continue;
+            bool call_ = a.kind == VmSafe.AccountAccessKind.Call || a.kind == VmSafe.AccountAccessKind.StaticCall
+                || a.kind == VmSafe.AccountAccessKind.DelegateCall || a.kind == VmSafe.AccountAccessKind.CallCode;
+            assertFalse(
+                call_, string.concat(what, ": a call reached NEW_POLICY ", vm.toString(target), " before P1, with ", vm.toString(a.data))
+            );
+        }
     }
 
     // ═════════════════════════════════════════ fixtures ══════════════════════════════════════════════════════════════

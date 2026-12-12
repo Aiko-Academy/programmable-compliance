@@ -5,12 +5,6 @@ import {Script, console2} from "forge-std/Script.sol";
 import {AtelierPolicyManager} from "./AtelierPolicies.sol";
 import {VleiAttestationPolicy} from "./VleiAttestationPolicy.sol";
 
-/// @notice The manager getter of a corridor wrapper. The redeploy reads the getters of the twin rule (underlying(),
-///         name(), symbol(), decimals(), owner()) by their signatures, with static calls.
-interface IVleiSubject {
-    function policyManager() external view returns (address);
-}
-
 /// @title PoseVlei
 /// @notice Installs the vLEI policy on a corridor wrapper: deployment, verifier, configuration, installation at the end of the
 ///         list (after requirements, binding, validator and sanctions) on `transfer` and `transferFrom`. Reversible action:
@@ -43,8 +37,12 @@ interface IVleiSubject {
 ///         its trace: anyone can deploy a contract that answers owner() SIGNER and policyManager() the manager, and once
 ///         appended its run() would decide every transfer of NEW_WRAP; a genuine policy another account created could
 ///         hold a verifier or a conduit it planted before handing the policy to SIGNER.
+///         Both refuse a SIGNER that holds code (an EIP-7702 delegation designator or a contract's code): its address
+///         would then run code that others may call, not only sign with its key.
 ///         The model wrapper and the old policy are only read: the old policy belongs to another account. Every value
-///         comes from a getter or from the root file. Each refusal reverts before any write and names what it refused.
+///         comes from a getter or from the root file. The policyManager() of MODEL_WRAP, NEW_WRAP and MODEL_POLICY is
+///         read by its signature with a static call: no answer, or a word wider than an address, is refused naming the
+///         variable. Each refusal reverts before any write and names what it refused.
 ///
 ///         Env of both: SIGNER (the owner of the manager, the address that signs), MODEL_WRAP (the predecessor wrapper),
 ///         MODEL_POLICY (the predecessor vLEI policy, last in MODEL_WRAP's lists), NEW_WRAP (the successor wrapper:
@@ -168,22 +166,30 @@ contract PoseVlei is Script {
 
     // ── the redeploy's checks: static reads only, every refusal before any write ─────────────────────────────
 
-    /// The chain, SIGNER, the model and NEW_WRAP: MODEL_POLICY is last in MODEL_WRAP's lists, the three share one
-    /// manager, SIGNER owns it, and NEW_WRAP is MODEL_WRAP's twin, owned by SIGNER.
+    /// The chain, SIGNER, the model and NEW_WRAP: SIGNER holds no code, MODEL_POLICY is last in MODEL_WRAP's lists, the
+    /// three share one manager, SIGNER owns it, and NEW_WRAP is MODEL_WRAP's twin, owned by SIGNER.
     function _model() internal view returns (Model memory m) {
         if (block.chainid != SEPOLIA && block.chainid != ARBITRUM_SEPOLIA) {
             revert(string.concat("PoseVlei: chain ", vm.toString(block.chainid), " is outside the corridor (11155111, 421614)"));
         }
         m.signer = _address("SIGNER");
+        uint256 held = m.signer.code.length;
+        if (held != 0) {
+            revert(
+                string.concat(
+                    "PoseVlei: SIGNER ", vm.toString(m.signer), " holds code (", vm.toString(held), " bytes: an EIP-7702 delegation or a contract's code); it must be an account without code"
+                )
+            );
+        }
         m.modelWrap = _contract("MODEL_WRAP");
         m.modelPolicy = _contract("MODEL_POLICY");
         m.newWrap = _contract("NEW_WRAP");
         if (m.newWrap == m.modelWrap) revert("PoseVlei: NEW_WRAP is MODEL_WRAP");
 
-        address manager = IVleiSubject(m.modelWrap).policyManager();
+        address manager = _manager(m.modelWrap, "MODEL_WRAP");
         if (manager == address(0)) revert("PoseVlei: MODEL_WRAP has no manager");
         m.manager = AtelierPolicyManager(manager);
-        address newManager = IVleiSubject(m.newWrap).policyManager();
+        address newManager = _manager(m.newWrap, "NEW_WRAP");
         if (newManager == address(0)) revert("PoseVlei: NEW_WRAP has no manager");
         if (newManager != manager) {
             revert(
@@ -194,7 +200,7 @@ contract PoseVlei is Script {
         }
         _isLast(m, SEL_TRANSFER, "transfer");
         _isLast(m, SEL_TRANSFER_FROM, "transferFrom");
-        if (VleiAttestationPolicy(m.modelPolicy).policyManager() != manager) {
+        if (_manager(m.modelPolicy, "MODEL_POLICY") != manager) {
             revert("PoseVlei: MODEL_POLICY's manager is not MODEL_WRAP's manager");
         }
         address managerOwner = m.manager.owner();
@@ -497,6 +503,16 @@ contract PoseVlei is Script {
         a = _address(name);
         if (a.code.length == 0) {
             revert(string.concat("PoseVlei: ", name, " ", vm.toString(a), " has no code on chain ", vm.toString(block.chainid)));
+        }
+    }
+
+    /// The manager `a` (variable `name`) answers through policyManager(), read by `_addressAnswer`: a missing getter, a
+    /// revert, or a word wider than an address is refused, naming the variable.
+    function _manager(address a, string memory name) internal view returns (address manager) {
+        bool answered;
+        (answered, manager) = _addressAnswer(a, "policyManager()");
+        if (!answered) {
+            revert(string.concat("PoseVlei: ", name, " ", vm.toString(a), " answers no manager address through policyManager()"));
         }
     }
 
