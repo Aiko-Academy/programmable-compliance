@@ -93,8 +93,9 @@ interface IOAppWiring {
 ///
 ///         Env, required on both chains with no default (an unset or empty one is refused naming it: a default would
 ///         silently read the live pair): LOCAL_ADAPTER (an address that holds code on the chain being run) and
-///         REMOTE_ADAPTER, EXTRA_REQUIRED_DVN (the second required DVN of the send and the receive ULN config, an
-///         address ON THE CHAIN BEING RUN; the zero address, typed, means "no second DVN"), ENFORCED_LZRECEIVE_GAS and
+///         REMOTE_ADAPTER (never the zero address: an empty peer would read as equal to it), EXTRA_REQUIRED_DVN (the
+///         second required DVN of the send and the receive ULN config, an address ON THE CHAIN BEING RUN; the zero
+///         address, typed, means "no second DVN"), ENFORCED_LZRECEIVE_GAS and
 ///         ENFORCED_COMPOSE_GAS (at most uint128; the compose amount is applied in the Sepolia to Arbitrum direction
 ///         only: the return path has no composer). The FX corridor's values are 500000 and 4500000.
 ///         check() also requires RECEIVE_OPTIONAL_DVN_COUNT, 255 or 0: the optional DVN count it expects on the
@@ -189,6 +190,9 @@ contract WireLZ is Script {
         // A mistyped adapter would otherwise end in a revert without a reason on the first read of it.
         require(s.adapter.code.length > 0, "WireLZ: LOCAL_ADAPTER holds no code on this chain (the adapter's address expected)");
         s.remoteAdapter = _requiredAddress("REMOTE_ADAPTER");
+        // run() would set no peer for it, and check() would read an empty peer as equal to it: a fresh adapter would
+        // pass for wired. Unlike EXTRA_REQUIRED_DVN, a typed zero has no meaning here.
+        require(s.remoteAdapter != address(0), "WireLZ: REMOTE_ADAPTER is the zero address (the remote chain's adapter expected)");
         s.dvn2 = _requiredAddress("EXTRA_REQUIRED_DVN");
     }
 

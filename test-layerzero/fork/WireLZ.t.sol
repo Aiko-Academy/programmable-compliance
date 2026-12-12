@@ -42,6 +42,7 @@ interface IWiringAdapter {
     function enforcedOptions(uint32 eid, uint16 msgType) external view returns (bytes memory);
     function setDelegate(address delegate) external;
     function transferOwnership(address newOwner) external;
+    function setPeer(uint32 eid, bytes32 peer) external;
 }
 
 /// @notice scripts/wiring/WireLZ.s.sol on forks of both chains at the pinned blocks (plan R2b-10, owner batch 19 of
@@ -100,6 +101,12 @@ interface IWiringAdapter {
 ///           and unset), and ENFORCED_COMPOSE_GAS is required on Arbitrum Sepolia too, in check() and in run().
 ///         - A test's transactions are the calls to the adapter or the endpoint that neither of them made: what the
 ///           script broadcasts. The adapter's own call to the endpoint inside setDelegate is not one.
+///
+///         R2b-6b (2026-12-12, the security review's ledger line N1): a REMOTE_ADAPTER at the zero address, typed (0x
+///         and forty zeros), is refused naming REMOTE_ADAPTER (and no other variable) in check(), run() and handover(),
+///         before any write. Before, run() set no peer for it and check() read an empty peer as equal to it, so a
+///         fresh adapter could pass for wired. The typed zero keeps its documented meaning in EXTRA_REQUIRED_DVN, "no
+///         second DVN" (a control, beyond the letter: the lead strikes it if that meaning is ruled out).
 ///
 ///         Why environment checks: vm.setEnv writes the process environment and forge runs tests in parallel threads,
 ///         so fork runs use --threads 1 (lead's ruling W1), and every call of the script is followed by a check that
@@ -906,6 +913,100 @@ contract WireLZForkTest is ForkBase {
         _set(ENFORCED_COMPOSE_GAS, vm.toString(LZ_COMPOSE_GAS));
         Outcome memory wired = _call(script, RUN, s, fresh);
         assertTrue(wired.ok, string.concat("control: Arbitrum Sepolia: run() with ENFORCED_COMPOSE_GAS set is accepted; it reverted with: ", wired.reason));
+    }
+
+    // ── R2b-6b: a REMOTE_ADAPTER at the zero address ───────────────────────────────────────────────────────────
+
+    /// R2b-6b (red on the reviewed script): run() with REMOTE_ADAPTER at the zero address, typed, on a fresh adapter of
+    /// each chain, is refused before any write with a readable reason naming REMOTE_ADAPTER (and no other variable):
+    /// nothing wired, no peer. Today run() takes it, wires everything but the peer, and reads its own work back as
+    /// conforming. Control: run() with the new pair's remote adapter wires the peer.
+    function test_Run_AZeroRemoteAdapter_IsRefusedNamingIt_OnBothChains() public {
+        uint256[2] memory chains = [SEPOLIA, ARBITRUM_SEPOLIA];
+        for (uint256 c; c < 2; ++c) {
+            Side memory s = _select(chains[c]);
+            address fresh = _freshAdapter(s);
+            WireLZ script = new WireLZ();
+            _setEnvironment(s, fresh, address(0), "255");
+            string memory what = string.concat(s.name, ": run() with REMOTE_ADAPTER the zero address");
+            _refused(_call(script, RUN, s, fresh), REMOTE_ADAPTER, what, true);
+            assertTrue(IWiringEndpoint(s.endpoint).isDefaultSendLibrary(fresh, s.remoteEid), string.concat(what, ": nothing wired"));
+            assertEq(IWiringAdapter(fresh).peers(s.remoteEid), bytes32(0), string.concat(what, ": no peer"));
+
+            address remote = _remoteFor(s);
+            _set(REMOTE_ADAPTER, vm.toString(remote));
+            Outcome memory control = _call(script, RUN, s, fresh);
+            assertTrue(control.ok, string.concat("control: ", s.name, ": run() with the remote adapter is accepted; it reverted with: ", control.reason));
+            assertEq(IWiringAdapter(fresh).peers(s.remoteEid), bytes32(uint256(uint160(remote))), string.concat("control: ", s.name, ": the peer"));
+        }
+    }
+
+    /// R2b-6b (red on the reviewed script): check() with REMOTE_ADAPTER at the zero address is refused with a readable
+    /// reason naming REMOTE_ADAPTER (and no other variable), even on the adapter where today it reports 0 discrepancy:
+    /// one wired by run() and then left with no peer (S, its owner, sets the peer back to zero on the fork), whose empty
+    /// peer reads as equal to the zero address. Control: before the peer is taken out, check() with the remote adapter
+    /// run() was given reports 0.
+    function test_Check_AZeroRemoteAdapter_IsRefusedNamingIt_EvenWhereThePeerIsEmpty_OnBothChains() public {
+        uint256[2] memory chains = [SEPOLIA, ARBITRUM_SEPOLIA];
+        for (uint256 c; c < 2; ++c) {
+            Side memory s = _select(chains[c]);
+            address fresh = _freshAdapter(s);
+            WireLZ script = new WireLZ();
+            _setEnvironment(s, fresh, _remoteFor(s), "255");
+            Outcome memory wired = _call(script, RUN, s, fresh);
+            assertTrue(wired.ok, string.concat("fixture: ", s.name, ": run() wires the fresh adapter; it reverted with: ", wired.reason));
+            Outcome memory control = _call(script, CHECK, s, fresh);
+            assertTrue(control.ok, string.concat("control: ", s.name, ": check() with the remote adapter reports 0; it reverted with: ", control.reason));
+
+            vm.prank(S);
+            IWiringAdapter(fresh).setPeer(s.remoteEid, bytes32(0));
+            assertEq(IWiringAdapter(fresh).peers(s.remoteEid), bytes32(0), string.concat("fixture: ", s.name, ": the peer is empty"));
+            _set(REMOTE_ADAPTER, vm.toString(address(0)));
+            _refused(
+                _call(script, CHECK, s, fresh),
+                REMOTE_ADAPTER,
+                string.concat(s.name, ": check() with REMOTE_ADAPTER the zero address, on an adapter with no peer"),
+                true
+            );
+        }
+    }
+
+    /// R2b-6b (red on the reviewed script): handover() with REMOTE_ADAPTER at the zero address is refused before any
+    /// write with a readable reason naming REMOTE_ADAPTER (and no other variable); the adapter stays S's, owner and
+    /// delegate. Today handover() compares NEW_OWNER with it and hands the adapter over. Control: the remote adapter
+    /// restored, the handover is made.
+    function test_Handover_AZeroRemoteAdapter_IsRefusedNamingIt() public {
+        Handover memory h = _handoverFixture(SEPOLIA);
+        string memory what = "handover() with REMOTE_ADAPTER the zero address";
+        _set(REMOTE_ADAPTER, vm.toString(address(0)));
+        _refused(_call(h.script, HANDOVER, h.s, h.fresh), REMOTE_ADAPTER, what, true);
+        _expectHeldBy(h, S, S, what);
+        _set(REMOTE_ADAPTER, vm.toString(h.remote));
+        _expectHandoverAccepted(h, "control: REMOTE_ADAPTER is the remote adapter again");
+    }
+
+    /// R2b-6b, control beyond the letter (green today): the zero refusal is REMOTE_ADAPTER's alone. A typed zero
+    /// EXTRA_REQUIRED_DVN keeps its documented meaning, "no second DVN": run() on a fresh adapter accepts it and writes
+    /// one required DVN, LayerZero Labs, on both sides. (For the lead to strike if that meaning is ruled out, security
+    /// review Q3 of R2b-10.)
+    function test_Control_ATypedZeroExtraRequiredDvn_StillMeansNoSecondDvn_InRun() public {
+        Side memory s = _select(SEPOLIA);
+        address fresh = _freshAdapter(s);
+        WireLZ script = new WireLZ();
+        _setEnvironment(s, fresh, _remoteFor(s), "255");
+        _set(EXTRA_REQUIRED_DVN, vm.toString(address(0)));
+        Outcome memory r = _call(script, RUN, s, fresh);
+        assertTrue(r.ok, string.concat("run() with EXTRA_REQUIRED_DVN the zero address is accepted; it reverted with: ", r.reason));
+        assertEq(s.requiredDVNs.length, 2, "fixture: the record holds two required DVNs");
+        address labs = s.requiredDVNs[0] == s.secondDvn ? s.requiredDVNs[1] : s.requiredDVNs[0];
+        address[2] memory libs = [s.sendLib, s.recvLib];
+        for (uint256 i; i < 2; ++i) {
+            string memory side = i == 0 ? "send ULN: " : "receive ULN: ";
+            RawUln memory u = _rawUln(libs[i], fresh, s);
+            assertEq(uint256(u.requiredDVNCount), 1, string.concat(side, "one required DVN"));
+            assertEq(u.requiredDVNs.length, 1, string.concat(side, "one required DVN listed"));
+            assertEq(u.requiredDVNs[0], labs, string.concat(side, "the record's LayerZero Labs DVN"));
+        }
     }
 
     // ── helpers ────────────────────────────────────────────────────────────────────────────────────────────────

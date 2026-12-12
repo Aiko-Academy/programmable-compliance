@@ -135,6 +135,16 @@ contract SourceWrapperDouble is SourceWrapperImpostor {
 ///                SIGNER, plugged into the model's manager, on both selectors a non-empty prefix of the model wrapper's
 ///                list with the same parameter names. The refusal names NEW_WRAP;
 ///             B. gate() refuses by name a NEW_WRAP that does not answer policyManager().
+///         - R2b-6b (2026-12-12), two hardenings of the irreversible bind side and one of the gate, each refused before
+///           any write, the reason naming the variable at fault:
+///             bind() refuses MODEL_RETURN_RECEIVER equal to NEW_RETURN_RECEIVER, and a MODEL_RETURN_RECEIVER whose
+///             owner() is not SIGNER (as returnReceiver() requires), so that the old-composer check compares
+///             NEW_COMPOSER with the trustedComposer() of the real model and not with that of any receiver;
+///             beneficiaryGate() refuses a NEW_BENEFICIARY_GATE whose relayer() is not SIGNER (as mirrorKeys() does);
+///           and, pinned (green on the reviewed script, each killed by a mutant): mirrorKeys() sends every threshold
+///           before any key; mirrorGate()'s storage read-back refuses a model element whose bytes past its length are
+///           not zero (a refusal on the simulated state, after the simulated CREATE: a script that reverts is never
+///           broadcast).
 ///
 ///         A broadcast's transactions are counted as forge would send them: the CALLs and CREATEs whose caller is S
 ///         (or the SIGNER a test set) in the state diff of the run.
@@ -1218,6 +1228,51 @@ contract RedeploySourceTest is ForkBase {
         );
     }
 
+    /// R2b-6b, pinned: mirrorGate()'s read-back compares the new gate's codes storage with the model's, word for word.
+    /// It is the only guard against a model element whose bytes past the code's length are not zero: the decode keeps
+    /// the code's bytes alone, so the new gate would hold a clean word where the model holds another. One byte past the
+    /// code is set with vm.store in the live model gate's element 0, then (element 0 clean again) in its element 2:
+    /// each run reverts, the reason naming the code and the model; it prints no POSE line, sends no other transaction,
+    /// and leaves no code where its CREATE would have gone. The read-back reads the simulated state, so the refusal
+    /// comes after the simulated CREATE (forge never broadcasts a script that reverts): not "before any write".
+    /// Control: the clean model is copied, one CREATE and its POSE line.
+    function test_MirrorGate_AModelElementWithBytesPastItsLength_RefusedByTheReadBack() public {
+        selectSepolia();
+        address script = _script();
+        address newWrapSgd = makeAddr("the new wSGDX on Arbitrum Sepolia");
+        _envMirrorGate(S, BENEFICIARY_GATE, newWrapSgd, "BENEFICIARY_GATE");
+        Run memory control = _run(script, IRedeploySource.mirrorGate.selector);
+        _succeeded(control, "control: mirrorGate() from the clean model");
+        _oneCreateOnly(control, "control: mirrorGate() from the clean model");
+        _posed(control, "BENEFICIARY_GATE", "control: mirrorGate() from the clean model");
+
+        uint256[2] memory elements = [uint256(0), 2];
+        bytes32[2] memory clean = [CODE_WORD_0, CODE_WORD_2];
+        uint256[2] memory lengths = [uint256(22), 21]; // customer-due-diligence, transaction-threshold
+        for (uint256 k; k < 2; ++k) {
+            string memory what =
+                string.concat("mirrorGate() from a model whose element ", vm.toString(elements[k]), " has a byte past its code");
+            bytes32 slot = bytes32(CODES_BASE + elements[k]);
+            assertEq(vm.load(BENEFICIARY_GATE, slot), clean[k], string.concat(what, ": precondition: the element is clean"));
+            assertEq(uint256(uint8(clean[k][31])), 2 * lengths[k], string.concat(what, ": precondition: the code's length"));
+            uint256 at = lengths[k] + 3; // a byte past the code, before the length byte
+            bytes32 dirty = clean[k] | bytes32(uint256(0x58) << (8 * (31 - at)));
+            assertTrue(dirty != clean[k], string.concat(what, ": precondition: the byte was zero"));
+            vm.store(BENEFICIARY_GATE, slot, dirty);
+            address wouldBe = vm.computeCreateAddress(S, vm.getNonce(S));
+
+            _envMirrorGate(S, BENEFICIARY_GATE, newWrapSgd, "BENEFICIARY_GATE");
+            Run memory r = _run(script, IRedeploySource.mirrorGate.selector);
+            assertFalse(r.ok, string.concat(what, ": must revert"));
+            _contains(r.reason, string.concat("code ", vm.toString(elements[k])), string.concat(what, ": the refusal names the code"));
+            _contains(vm.toLowercase(r.reason), "model", string.concat(what, ": the refusal names the model"));
+            _noPoseLine(r, what);
+            assertEq(r.calls, 0, string.concat(what, ": no transaction besides the CREATE"));
+            assertEq(wouldBe.code.length, 0, string.concat(what, ": nothing left where the CREATE would have gone"));
+            vm.store(BENEFICIARY_GATE, slot, clean[k]);
+        }
+    }
+
     // ═══ mirrorKeys(): src-mirror-keys ═══════════════════════════════════════════════════════════════
 
     /// What the discovery gives today: one key, no threshold. The key is written in lower case, as a JSON file may.
@@ -1485,6 +1540,37 @@ contract RedeploySourceTest is ForkBase {
         assertFalse(BeneficiaryMirrorGate(g.gate).keyActive(MODEL_ORG, MODEL_MIRRORED_SIGNER), "nothing sent");
     }
 
+    /// R2b-6b, pinned: mirrorKeys() sends every threshold before any key. A broadcast interrupted after its first
+    /// transactions then leaves a gate holding thresholds and no key, which accepts no proof; never keys without their
+    /// threshold, which would accept one signature where the model asks for two. The model is given, on the fork, two
+    /// organisations each with a threshold (2, then 1) and keys (two, then one): five transactions to the new gate, the
+    /// two mirrorThreshold first, then the three mirrorKey.
+    function test_MirrorKeys_SendsEveryThresholdBeforeAnyKey() public {
+        selectSepolia();
+        address script = _script();
+        Gen memory g = _newGeneration();
+        (string memory keys, bytes32 org2,,) = _modelWithTwoOrganisations();
+        vm.prank(S);
+        BeneficiaryMirrorGate(BENEFICIARY_GATE).mirrorThreshold(org2, 1);
+        string memory thresholds = string.concat(_threshold(MODEL_ORG, 2), ",", _threshold(org2, 1));
+        _envMirrorKeys(S, BENEFICIARY_GATE, g.gate, keys, thresholds);
+        Run memory r = _run(script, IRedeploySource.mirrorKeys.selector);
+        _succeeded(r, "mirrorKeys(), three keys and two thresholds");
+        assertEq(r.calls, 5, "five transactions: two thresholds, three keys");
+        for (uint256 i; i < 5; ++i) {
+            assertEq(r.targets[i], g.gate, string.concat("transaction ", vm.toString(i), " goes to the new gate"));
+        }
+        assertEq(r.selectors[0], MIRROR_THRESHOLD, "transaction 0 is a mirrorThreshold");
+        assertEq(r.selectors[1], MIRROR_THRESHOLD, "transaction 1 is a mirrorThreshold");
+        assertEq(r.selectors[2], MIRROR_KEY, "transaction 2 is a mirrorKey, after every threshold");
+        assertEq(r.selectors[3], MIRROR_KEY, "transaction 3 is a mirrorKey");
+        assertEq(r.selectors[4], MIRROR_KEY, "transaction 4 is a mirrorKey");
+        assertEq(r.thresholdMirrored, 2, "two ThresholdMirrored events");
+        assertEq(r.keyMirrored, 3, "three KeyMirrored events");
+        assertEq(BeneficiaryMirrorGate(g.gate).thresholdOf(MODEL_ORG), 2, "the first organisation's threshold");
+        assertEq(BeneficiaryMirrorGate(g.gate).thresholdOf(org2), 1, "the second organisation's threshold");
+    }
+
     // ═══ beneficiaryGate(): src-gate-on-adapter ══════════════════════════════════════════════════════
 
     function test_BeneficiaryGate_OneCallSetsTheGateOnTheNewAdapter_ThenReplayMakesNoCall() public {
@@ -1583,6 +1669,36 @@ contract RedeploySourceTest is ForkBase {
             "beneficiaryGate()"
         );
         assertEq(ComplianceOFTAdapter(g.adapter).beneficiaryGate(), address(0), "the new adapter keeps no gate");
+    }
+
+    /// R2b-6b (red on the reviewed script, which reads arrivalWrapper() alone): NEW_BENEFICIARY_GATE's relayer() must
+    /// be SIGNER, as mirrorKeys() requires. BeneficiaryMirrorGate's constructor is open: anyone can deploy a gate whose
+    /// arrivalWrapper() is the new wSGDX, with its own relayer and so its own keys. Such a gate, deployed by another
+    /// account with the model's other parameters and codes, is refused before any write, the reason naming
+    /// NEW_BENEFICIARY_GATE and its relayer; the new adapter keeps no gate. Control: S's gate on the same adapter is set.
+    function test_BeneficiaryGate_AGateAnotherAccountRelays_RefusedNamingIt() public {
+        selectSepolia();
+        address script = _script();
+        Gen memory g = _newGeneration();
+        address other = makeAddr("another relayer");
+        vm.prank(other);
+        address foreign = address(new BeneficiaryMirrorGate(_modelParams(other, g.wrapSgd), _threeCodes()));
+        assertEq(BeneficiaryMirrorGate(foreign).arrivalWrapper(), g.wrapSgd, "precondition: its arrivalWrapper() is the new wSGDX");
+        assertEq(BeneficiaryMirrorGate(foreign).relayer(), other, "precondition: another account relays it");
+        assertEq(ComplianceOFTAdapter(g.adapter).owner(), S, "precondition: SIGNER owns NEW_ADAPTER");
+
+        _envBeneficiaryGate(S, g.adapter, foreign, g.wrapSgd);
+        Run memory r = _run(script, IRedeploySource.beneficiaryGate.selector);
+        string memory what = "beneficiaryGate() with a gate another account relays";
+        _refusedNaming(r, "NEW_BENEFICIARY_GATE", what);
+        _contains(r.reason, "relayer", string.concat(what, ": the refusal is about its relayer"));
+        assertEq(ComplianceOFTAdapter(g.adapter).beneficiaryGate(), address(0), string.concat(what, ": the new adapter keeps no gate"));
+
+        _envBeneficiaryGate(S, g.adapter, g.gate, g.wrapSgd);
+        Run memory c = _run(script, IRedeploySource.beneficiaryGate.selector);
+        _succeeded(c, "control: beneficiaryGate() with S's gate");
+        assertEq(c.calls, 1, "control: one transaction");
+        assertEq(ComplianceOFTAdapter(g.adapter).beneficiaryGate(), g.gate, "control: the new adapter's gate is S's");
     }
 
     // ═══ bind(): src-bind, the line that cannot be undone ════════════════════════════════════════════
@@ -1728,6 +1844,75 @@ contract RedeploySourceTest is ForkBase {
             _run(script, IRedeploySource.bind.selector), "NEW_RETURN_RECEIVER", "bind() of a receiver without code"
         );
         assertEq(ReturnReceiver(g.receiver).trustedComposer(), address(0), "the new receiver stays unbound");
+    }
+
+    // ── R2b-6b: bind() ties MODEL_RETURN_RECEIVER to the model ──────────────────────────────────────────────
+
+    /// R2b-6b (red on the reviewed script): MODEL_RETURN_RECEIVER is the receiver of the old generation, never the one
+    /// being bound. Both set to the new receiver (S's, not bound, over NEW_ADAPTER and NEW_WRAP: its trustedComposer()
+    /// is 0) with NEW_COMPOSER the old composer: the old-composer check compares the old composer with 0, and today the
+    /// irreversible bindComposer runs. Refused before any write, the reason naming MODEL_RETURN_RECEIVER; the new
+    /// receiver stays unbound. Control: the old receiver as the model and a new composer: bound.
+    function test_Bind_ModelReceiverEqualToTheNewReceiver_WithTheOldComposer_RefusedNamingTheModel() public {
+        selectSepolia();
+        address script = _script();
+        Gen memory g = _newGeneration();
+        assertEq(ReturnReceiver(g.receiver).owner(), S, "precondition: the new receiver is SIGNER's");
+        assertEq(ReturnReceiver(g.receiver).trustedComposer(), address(0), "precondition: the new receiver is not bound");
+        address fresh = g.composer;
+        g.composer = COMPOSER_ARBITRUM_FX;
+        _envBind(S, g.receiver, g);
+        _setAddress("MODEL_RETURN_RECEIVER", g.receiver);
+        string memory what = "bind() with MODEL_RETURN_RECEIVER the new receiver and NEW_COMPOSER the old composer";
+        _refusedNaming(_run(script, IRedeploySource.bind.selector), "MODEL_RETURN_RECEIVER", what);
+        assertEq(ReturnReceiver(g.receiver).trustedComposer(), address(0), string.concat(what, ": the new receiver stays unbound"));
+
+        g.composer = fresh;
+        _envBind(S, g.receiver, g);
+        Run memory c = _run(script, IRedeploySource.bind.selector);
+        _succeeded(c, "control: bind() from the old receiver, with a new composer");
+        assertEq(c.calls, 1, "control: one transaction");
+        assertEq(ReturnReceiver(g.receiver).trustedComposer(), fresh, "control: the new receiver trusts the new composer");
+    }
+
+    /// R2b-6b (red on the reviewed script): SIGNER must own MODEL_RETURN_RECEIVER, as returnReceiver() requires. A
+    /// receiver another account deployed over the old adapter and the old wEURX, first never bound (trustedComposer() 0),
+    /// then bound by its owner to a third composer; NEW_COMPOSER the old composer each time, so the old-composer check
+    /// alone cannot refuse it. Refused before any write, the reason naming MODEL_RETURN_RECEIVER; the new receiver stays
+    /// unbound. Control: the old receiver (S's) as the model and a new composer: bound.
+    function test_Bind_AModelReceiverSignerDoesNotOwn_WithTheOldComposer_RefusedNamingTheModel() public {
+        selectSepolia();
+        address script = _script();
+        Gen memory g = _newGeneration();
+        address other = makeAddr("another deployer");
+        address unbound = _receiverOver(other, SRC_ADAPTER_FX, WRAP_SRC);
+        address bound = _receiverOver(other, SRC_ADAPTER_FX, WRAP_SRC);
+        vm.prank(other);
+        ReturnReceiver(bound).bindComposer(makeAddr("a third composer"));
+        address[2] memory models = [unbound, bound];
+        string[2] memory labels = [
+            "bind() from a model receiver another account owns, never bound",
+            "bind() from a model receiver another account owns, bound to a third composer"
+        ];
+        address fresh = g.composer;
+        g.composer = COMPOSER_ARBITRUM_FX;
+        for (uint256 k; k < 2; ++k) {
+            assertEq(ReturnReceiver(models[k]).owner(), other, string.concat(labels[k], ": precondition: another owner"));
+            assertTrue(
+                ReturnReceiver(models[k]).trustedComposer() != COMPOSER_ARBITRUM_FX,
+                string.concat(labels[k], ": precondition: it does not trust the old composer")
+            );
+            _envBind(S, g.receiver, g);
+            _setAddress("MODEL_RETURN_RECEIVER", models[k]);
+            _refusedNaming(_run(script, IRedeploySource.bind.selector), "MODEL_RETURN_RECEIVER", labels[k]);
+            assertEq(ReturnReceiver(g.receiver).trustedComposer(), address(0), string.concat(labels[k], ": the new receiver stays unbound"));
+        }
+
+        g.composer = fresh;
+        _envBind(S, g.receiver, g);
+        Run memory c = _run(script, IRedeploySource.bind.selector);
+        _succeeded(c, "control: bind() from the old receiver, with a new composer");
+        assertEq(ReturnReceiver(g.receiver).trustedComposer(), fresh, "control: the new receiver trusts the new composer");
     }
 
     /// Control, passes today, on both forks: what bind() sets on Sepolia is one half of a pair. On the old generation

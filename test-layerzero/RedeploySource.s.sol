@@ -196,13 +196,16 @@ contract RedeploySource is RedeployBase {
     // ── beneficiaryGate(): NEW_ADAPTER, NEW_BENEFICIARY_GATE, NEW_WRAP_SGD ───────────────────────────────────────────
 
     /// @notice Sets NEW_BENEFICIARY_GATE on NEW_ADAPTER (setBeneficiaryGate), if the adapter holds another. The gate's
-    ///         arrivalWrapper() must be NEW_WRAP_SGD: a gate checking proofs bound to another wrapper is refused.
+    ///         relayer() must be SIGNER, as mirrorKeys() requires: the gate's constructor is open, and a gate another
+    ///         account relays holds that account's keys. Its arrivalWrapper() must be NEW_WRAP_SGD: a gate checking
+    ///         proofs bound to another wrapper is refused.
     function beneficiaryGate() external {
         address signer = _begin("beneficiaryGate");
         address adapter_ = _envContract("NEW_ADAPTER");
         address gate_ = _envContract("NEW_BENEFICIARY_GATE");
         address newWrapSgd = _envAddress("NEW_WRAP_SGD");
         _requireOwner(signer, adapter_, "NEW_ADAPTER");
+        _requireRole(signer, gate_, "relayer()", "NEW_BENEFICIARY_GATE");
         address arrival = _readAddress(gate_, "arrivalWrapper()", "NEW_BENEFICIARY_GATE");
         if (arrival != newWrapSgd) {
             revert(
@@ -233,10 +236,11 @@ contract RedeploySource is RedeployBase {
     /// @notice Binds NEW_COMPOSER on NEW_RETURN_RECEIVER (bindComposer). The binding is set once and cannot be undone:
     ///         a wrong composer means a new receiver, its admission, new conduits and a new composer (plan section 5).
     ///         On Sepolia this checks its own side only: NEW_RETURN_RECEIVER is SIGNER's, not bound yet, built over
-    ///         NEW_ADAPTER and NEW_WRAP; NEW_COMPOSER is not zero and not the model receiver's trustedComposer() (the
-    ///         old composer). NEW_COMPOSER lives on Arbitrum Sepolia: its code is never asked for here, and run-step
-    ///         reads its side there before this step (returnReceiver(), adapter(), the reception adapter's composers(),
-    ///         wrapperSgd()). A rerun is refused: the receiver is bound.
+    ///         NEW_ADAPTER and NEW_WRAP; MODEL_RETURN_RECEIVER is another receiver, SIGNER's (as returnReceiver()
+    ///         requires), so that its trustedComposer() is the old composer and not that of any receiver; NEW_COMPOSER
+    ///         is not zero and not that old composer. NEW_COMPOSER lives on Arbitrum Sepolia: its code is never asked
+    ///         for here, and run-step reads its side there before this step (returnReceiver(), adapter(), the reception
+    ///         adapter's composers(), wrapperSgd()). A rerun is refused: the receiver is bound.
     function bind() external {
         address signer = _begin("bind");
         address model = _envContract("MODEL_RETURN_RECEIVER");
@@ -283,6 +287,12 @@ contract RedeploySource is RedeployBase {
                 )
             );
         }
+        // the model is the old generation's receiver, never the one being bound, and SIGNER's: only then is its
+        // trustedComposer() the old composer
+        if (model == receiver) {
+            revert(_why("MODEL_RETURN_RECEIVER is NEW_RETURN_RECEIVER: the model is the old generation's receiver"));
+        }
+        _requireOwner(signer, model, "MODEL_RETURN_RECEIVER");
         if (composer == _readAddress(model, "trustedComposer()", "MODEL_RETURN_RECEIVER")) {
             revert(_why("NEW_COMPOSER is the model receiver's trustedComposer(), the old composer"));
         }

@@ -54,6 +54,16 @@ contract WrapperImpostor {
     }
 }
 
+/// Answers underlyingToken() as an adapter of that token would, and nothing else: no policyWrapper(), no owner(), no
+/// manager behind it (R2b-6b).
+contract UnderlyingTokenOnly {
+    address public immutable underlyingToken;
+
+    constructor(address token) {
+        underlyingToken = token;
+    }
+}
+
 /// @notice Red tests of R2b-6, the destination redeploy (plan section 3 "R2b-6", section 4, section 5 second point),
 ///         on a fork of Arbitrum Sepolia at the block pinned in ForkBase. Each expected value is a literal read on
 ///         2026-12-12 at that block or copied from the trackers (the same literals as PredecessorFacts.t.sol), or the
@@ -88,6 +98,14 @@ contract WrapperImpostor {
 ///             the plug leaves a wrapper whose transfers revert (PolicyManagerNotSet): fail closed;
 ///             COUNT must equal the model's longest prefix of policies gate() recognises (3 for both models): COUNT 1
 ///             or 2 is refused, naming COUNT, before any write.
+///         - R2b-6b (2026-12-12), the guards the reviews of R2b-6 and R2b-7 found no test for, pinned (green on the
+///           reviewed scripts, each killed by a mutant that disables its line): composer() refuses NEW_WRAP_SGD equal
+///           to the model's wrapperSgd() and NEW_RETURN_RECEIVER equal to the model's returnReceiver(); gate() refuses
+///           a NEW_WRAP another account owns and one over another underlying; adapter() refuses a model adapter on a
+///           manager SIGNER does not own. And one new behaviour: reserve() anchors MODEL_ADAPTER as adapter() does,
+///           SIGNER owning the manager of the model adapter's wrapper; a model adapter on another manager, over a
+///           wrapper plugged into none, or a contract answering underlyingToken() alone is refused, the reason naming
+///           MODEL_ADAPTER (the model adapter itself need not be SIGNER's: the live one is the test Safe's).
 ///
 ///         A broadcast's transactions are counted as forge would send them: the CALLs and CREATEs whose caller is S in
 ///         the state diff of the run (reads and the constructors' own calls are not S's transactions).
@@ -583,6 +601,84 @@ contract RedeployDestTest is ForkBase {
         _refusedBeforeAnyWrite(_run(script, IRedeployDest.gate.selector), "RedeployDest.gate() on chain 11155111");
     }
 
+    // ── R2b-6b: gate()'s preconditions on NEW_WRAP, pinned (green on the reviewed script) ─────────────────────
+
+    /// R2b-6b, pinned: gate() requires SIGNER to own NEW_WRAP (RedeployBase.gate(), the owner check on NEW_WRAP); the
+    /// wrong-signer test stops earlier, at the manager. A wrapper with the model's values that another account deployed,
+    /// every other input right (S, the model wSGDX, COUNT 3): first never plugged in, then plugged by its owner into the
+    /// model's manager. Each refused before any write (no configuration, no append), the reason naming NEW_WRAP and its
+    /// owner. Without the check the first run would configure and append for a wrapper S cannot plug in, and the second
+    /// would finish the gating of a wrapper another account controls. Control: S's copy is gated.
+    function test_Gate_NewWrapAnotherAccountOwns_RefusedNamingNewWrap() public {
+        selectArbitrum();
+        address script = _script();
+        address other = makeAddr("another deployer");
+        address unplugged = _newWrapperBy(other, WRAP_SGD);
+        address plugged = _newWrapperBy(other, WRAP_SGD);
+        _plugAsOwner(plugged, MANAGER_DST);
+        assertEq(PolicyWrapperOZ4(plugged).policyManager(), MANAGER_DST, "precondition: plugged into the model's manager");
+        address[2] memory wraps = [unplugged, plugged];
+        string[2] memory labels = [
+            "gate() over a wSGDX copy another account owns, not plugged in",
+            "gate() over a wSGDX copy another account owns, plugged into the model's manager"
+        ];
+        for (uint256 k; k < 2; ++k) {
+            assertEq(PolicyWrapperOZ4(wraps[k]).owner(), other, string.concat(labels[k], ": precondition: another owner"));
+            assertEq(PolicyWrapperOZ4(wraps[k]).underlying(), SGDX_ARBITRUM, string.concat(labels[k], ": precondition: SGDX"));
+            _envGate(S, WRAP_SGD, wraps[k], 3);
+            Run memory r = _run(script, IRedeployDest.gate.selector);
+            _refusedBeforeAnyWrite(r, labels[k]);
+            _contains(r.reason, "NEW_WRAP", string.concat(labels[k], ": the refusal names NEW_WRAP"));
+            _contains(r.reason, "owner", string.concat(labels[k], ": the refusal is about its owner"));
+            assertEq(_policies(wraps[k], TRANSFER).length, 0, string.concat(labels[k], ": nothing appended for transfer"));
+            assertEq(_policies(wraps[k], TRANSFER_FROM).length, 0, string.concat(labels[k], ": nothing appended for transferFrom"));
+            assertEq(
+                AtelierRequiredChecksPolicy(REQUIRED_DST).requiredChecks(wraps[k]).length,
+                0,
+                string.concat(labels[k], ": no configuration copied")
+            );
+        }
+        address own = _newWrapper(WRAP_SGD);
+        _envGate(S, WRAP_SGD, own, 3);
+        _succeeded(_run(script, IRedeployDest.gate.selector), "control: gate() over S's wSGDX copy");
+        _listIs(own, _three(), "control: S's wSGDX copy");
+    }
+
+    /// R2b-6b, pinned: gate() requires NEW_WRAP to hold the model's underlying (RedeployBase.gate(), the underlying
+    /// check); nothing else in gate() reads it. A wrapper of S, every other input right (S, the model wSGDX, COUNT 3):
+    /// the reception wEURX copy (the two NEW_WRAP values of the destination swapped), then a copy with the wSGDX names
+    /// over a token neither model holds. Each refused before any write, the reason naming NEW_WRAP and the underlying.
+    /// Without the check both would be gated as wSGDX. Control: the wSGDX copy is gated.
+    function test_Gate_NewWrapOverAnotherUnderlying_RefusedNamingNewWrap() public {
+        selectArbitrum();
+        address script = _script();
+        address eur = _newWrapper(WRAP_EUR);
+        vm.prank(S);
+        address otherToken =
+            address(new PolicyWrapperOZ4(IERC20(makeAddr("a token neither model holds")), "Policy Wrapper wSGDX", "wSGDX", 18));
+        address[2] memory wraps = [eur, otherToken];
+        string[2] memory labels = [
+            "gate() from the wSGDX model over the reception wEURX copy",
+            "gate() from the wSGDX model over a wSGDX of another token"
+        ];
+        for (uint256 k; k < 2; ++k) {
+            assertEq(PolicyWrapperOZ4(wraps[k]).owner(), S, string.concat(labels[k], ": precondition: S's"));
+            assertTrue(PolicyWrapperOZ4(wraps[k]).underlying() != SGDX_ARBITRUM, string.concat(labels[k], ": precondition: not SGDX"));
+            _envGate(S, WRAP_SGD, wraps[k], 3);
+            Run memory r = _run(script, IRedeployDest.gate.selector);
+            _refusedBeforeAnyWrite(r, labels[k]);
+            _contains(r.reason, "NEW_WRAP", string.concat(labels[k], ": the refusal names NEW_WRAP"));
+            _contains(r.reason, "underlying", string.concat(labels[k], ": the refusal is about its underlying"));
+            assertEq(PolicyWrapperOZ4(wraps[k]).policyManager(), address(0), string.concat(labels[k], ": not plugged in"));
+            assertEq(_policies(wraps[k], TRANSFER).length, 0, string.concat(labels[k], ": nothing appended for transfer"));
+            assertEq(_policies(wraps[k], TRANSFER_FROM).length, 0, string.concat(labels[k], ": nothing appended for transferFrom"));
+        }
+        address sgd = _newWrapper(WRAP_SGD);
+        _envGate(S, WRAP_SGD, sgd, 3);
+        _succeeded(_run(script, IRedeployDest.gate.selector), "control: gate() over the wSGDX copy");
+        _listIs(sgd, _three(), "control: the wSGDX copy");
+    }
+
     // ═══ adapter() ═══════════════════════════════════════════════════════════════════════════════════
 
     /// NEW_WRAP is gated first, as the runbook orders it (dest-gate-eur, step 6, before dest-adapter, step 7):
@@ -647,6 +743,44 @@ contract RedeployDestTest is ForkBase {
         address w = _newWrapper(WRAP_SRC);
         _envAdapter(S, SRC_ADAPTER_FX, w, "RECV_ADAPTER_EUR");
         _refusedBeforeAnyWrite(_run(script, IRedeployDest.adapter.selector), "RedeployDest.adapter() on chain 11155111");
+    }
+
+    /// R2b-6b, pinned: adapter() requires SIGNER to own the manager the model adapter's wrapper is plugged into
+    /// (RedeployBase._adapter(), the owner check on "the model's manager"). The wrong-signer test does not isolate it:
+    /// that signer owns NEW_WRAP neither, and the gated check refuses it too. Here every other check holds: a model
+    /// adapter of the corridor's shape on a manager another account owns, and a NEW_WRAP of S over EURX, plugged into
+    /// that manager and listed there like the model's wrapper (the same policy, the same names, both selectors). Refused
+    /// before any write, the reason naming SIGNER and the manager. Without the check the new adapter would keep for good
+    /// a wrapper screened by a manager another account writes. Control: the same fixture on a manager S owns, one CREATE.
+    /// (Of _adapter()'s other checks: NEW_WRAP equal to the model adapter's wrapper, NEW_WRAP not gated and another
+    /// underlying are each pinned already, in fork/RedeploySource.t.sol and here; the code check on the model's manager
+    /// is followed by this owner read, which refuses every manager without code too, so it has no behaviour of its own
+    /// to pin.)
+    function test_Adapter_ModelAdapterOnAManagerSignerDoesNotOwn_RefusedNamingTheManager() public {
+        selectArbitrum();
+        address script = _script();
+        address[2] memory managerOwners = [makeAddr("another manager's owner"), S];
+        for (uint256 k; k < 2; ++k) {
+            ModelOnAManager memory m = _modelAdapterOnAManagerOf(managerOwners[k]);
+            address w = _newWrapper(WRAP_EUR);
+            _listOn(m.manager, managerOwners[k], w, m.policy);
+            _plugAsOwner(w, m.manager);
+            assertEq(ComplianceOFTAdapter(m.adapter).policyWrapper(), m.wrap, "precondition: the model adapter wraps m.wrap");
+            assertEq(PolicyWrapperOZ4(m.wrap).policyManager(), m.manager, "precondition: m.wrap is plugged into m.manager");
+            assertEq(ComplianceOFTAdapter(m.adapter).underlyingToken(), EURX_ARBITRUM, "precondition: EURX beneath");
+            _envAdapter(S, m.adapter, w, "RECV_ADAPTER_EUR");
+            Run memory r = _run(script, IRedeployDest.adapter.selector);
+            if (k == 0) {
+                string memory what = "adapter() from a model adapter on a manager another account owns";
+                _refusedBeforeAnyWrite(r, what);
+                _contains(r.reason, "SIGNER", string.concat(what, ": the refusal names SIGNER"));
+                _contains(r.reason, "manager", string.concat(what, ": the refusal is about the model's manager"));
+            } else {
+                _succeeded(r, "control: adapter() from the same model adapter on a manager S owns");
+                _oneCreateOnly(r, "control: adapter() from the same model adapter on a manager S owns");
+                assertEq(ComplianceOFTAdapter(r.created).policyWrapper(), w, "control: the new adapter wraps NEW_WRAP");
+            }
+        }
     }
 
     // ═══ composer() ══════════════════════════════════════════════════════════════════════════════════
@@ -871,6 +1005,58 @@ contract RedeployDestTest is ForkBase {
         assertEq(address(ArrivalComposerFX(r.created).wrapperSgd()), g.wrapSgd, "wrapperSgd: NEW_WRAP_SGD");
     }
 
+    // ── R2b-6b: the two mapped values a model value would pass, pinned (green on the reviewed script) ─────────
+
+    /// R2b-6b, pinned: NEW_WRAP_SGD equal to the model composer's wrapperSgd(), the old wSGDX, passes every other check
+    /// composer() makes of it (S's, plugged into the model's manager, its list a prefix of itself, SGDX beneath): only
+    /// RedeployDest's "NEW_WRAP_SGD is the model's wrapperSgd()" line refuses it. Refused before any write, naming
+    /// NEW_WRAP_SGD; without the line the new composer would deliver through the old wSGDX for good. Control: the new
+    /// gated wSGDX, every other value the same, is accepted.
+    function test_Composer_NewWrapSgdTheModelsOwnWrapperSgd_RefusedNamingIt_TheNewOneAccepted() public {
+        selectArbitrum();
+        address script = _script();
+        Gen memory g = _newGatedGeneration();
+        assertEq(address(ArrivalComposerFX(COMPOSER_ARBITRUM_FX).wrapperSgd()), WRAP_SGD, "precondition: the model's wrapperSgd()");
+        assertEq(PolicyWrapperOZ4(WRAP_SGD).owner(), S, "precondition: the old wSGDX is S's");
+        assertEq(PolicyWrapperOZ4(WRAP_SGD).policyManager(), MANAGER_DST, "precondition: the old wSGDX is on the model's manager");
+        assertEq(PolicyWrapperOZ4(WRAP_SGD).underlying(), SGDX_ARBITRUM, "precondition: the old wSGDX holds SGDX");
+        address fresh = g.wrapSgd;
+        g.wrapSgd = WRAP_SGD;
+        _composerRefusedNaming(script, g, "NEW_WRAP_SGD", "composer() with NEW_WRAP_SGD the model's own wrapperSgd()");
+        g.wrapSgd = fresh;
+        _envComposer(S, g, "COMPOSER_ARBITRUM_FX");
+        Run memory r = _run(script, IRedeployDest.composer.selector);
+        _succeeded(r, "control: composer() over the new gated wSGDX");
+        _oneCreateOnly(r, "control: composer() over the new gated wSGDX");
+        assertEq(address(ArrivalComposerFX(r.created).wrapperSgd()), fresh, "control: wrapperSgd is NEW_WRAP_SGD");
+    }
+
+    /// R2b-6b, pinned: NEW_RETURN_RECEIVER lives on Sepolia, so composer() cannot read it on Arbitrum Sepolia: the line
+    /// refusing the model composer's own returnReceiver() (the old receiver) is the only check on it. Refused before
+    /// any write, naming NEW_RETURN_RECEIVER; without the line the old receiver would be baked into the new composer
+    /// for good. Control: a new receiver address, every other value the same, is accepted.
+    function test_Composer_NewReturnReceiverTheModelsOwn_RefusedNamingIt_ANewOneAccepted() public {
+        selectArbitrum();
+        address script = _script();
+        Gen memory g = _newGatedGeneration();
+        assertEq(
+            ArrivalComposerFX(COMPOSER_ARBITRUM_FX).returnReceiver(),
+            MODEL_RETURN_RECEIVER,
+            "precondition: the model composer's returnReceiver() is the old receiver"
+        );
+        address fresh = g.returnReceiver;
+        g.returnReceiver = MODEL_RETURN_RECEIVER;
+        _composerRefusedNaming(
+            script, g, "NEW_RETURN_RECEIVER", "composer() with NEW_RETURN_RECEIVER the model's own returnReceiver()"
+        );
+        g.returnReceiver = fresh;
+        _envComposer(S, g, "COMPOSER_ARBITRUM_FX");
+        Run memory r = _run(script, IRedeployDest.composer.selector);
+        _succeeded(r, "control: composer() with a new return receiver");
+        _oneCreateOnly(r, "control: composer() with a new return receiver");
+        assertEq(ArrivalComposerFX(r.created).returnReceiver(), fresh, "control: returnReceiver is NEW_RETURN_RECEIVER");
+    }
+
     /// The plan's negative control assumed the model has a quote signer. Measured at the pinned block, it has none:
     /// composeur() with QUOTE_SIGNER unset therefore matches the model on quoteSigner. This fact passes today.
     function test_ControlFact_ModelHasNoQuoteSigner_SoComposeurWithQuoteSignerUnsetMatchesIt() public {
@@ -1023,6 +1209,74 @@ contract RedeployDestTest is ForkBase {
         address a = address(new ComplianceOFTAdapter(w, ENDPOINT, S));
         _envReserve(S, SRC_ADAPTER_FX, a);
         _refusedBeforeAnyWrite(_run(script, IRedeployDest.reserve.selector), "RedeployDest.reserve() on chain 11155111");
+    }
+
+    // ── R2b-6b: reserve() anchors MODEL_ADAPTER as adapter() does ─────────────────────────────────────────────
+
+    /// R2b-6b (red on the reviewed script, which asks MODEL_ADAPTER for code only): SIGNER must own the manager of the
+    /// model adapter's wrapper, as adapter() requires, so that what S mints is never chosen by the getters of an
+    /// unanchored contract. A model adapter of the corridor's shape on a manager another account owns, holding 5 EURX;
+    /// then an adapter over a wrapper plugged into no manager, holding 6 EURX. Each refused before any write, the reason
+    /// naming MODEL_ADAPTER; nothing minted. Control: the same fixture on a manager S owns is accepted, minting its
+    /// 5 EURX: the anchor is the manager, not the model adapter itself (the live one is the test Safe's).
+    function test_Reserve_ModelAdapterNotOnAManagerSignerOwns_RefusedNamingModelAdapter() public {
+        selectArbitrum();
+        address script = _script();
+        Gen memory g = _newGeneration(false);
+
+        ModelOnAManager memory foreign = _modelAdapterOnAManagerOf(makeAddr("another manager's owner"));
+        IOpenMintToken(EURX_ARBITRUM).mint(foreign.adapter, 5 ether);
+        address unplugged = _adapterOver(_newWrapperBy(makeAddr("the model adapter's deployer"), WRAP_EUR));
+        assertEq(PolicyWrapperOZ4(ComplianceOFTAdapter(unplugged).policyWrapper()).policyManager(), address(0), "precondition: no manager");
+        IOpenMintToken(EURX_ARBITRUM).mint(unplugged, 6 ether);
+
+        address[2] memory models = [foreign.adapter, unplugged];
+        string[2] memory labels = [
+            "reserve() from a model adapter on a manager another account owns",
+            "reserve() from a model adapter over a wrapper plugged into no manager"
+        ];
+        for (uint256 k; k < 2; ++k) {
+            assertEq(ComplianceOFTAdapter(models[k]).underlyingToken(), EURX_ARBITRUM, string.concat(labels[k], ": precondition: EURX"));
+            assertGt(_eurx(models[k]), 0, string.concat(labels[k], ": precondition: it holds EURX"));
+            _envReserve(S, models[k], g.adapter);
+            Run memory r = _run(script, IRedeployDest.reserve.selector);
+            _refusedBeforeAnyWrite(r, labels[k]);
+            _contains(r.reason, "MODEL_ADAPTER", string.concat(labels[k], ": the refusal names MODEL_ADAPTER"));
+            assertEq(_eurx(g.adapter), 0, string.concat(labels[k], ": nothing minted to NEW_ADAPTER"));
+        }
+
+        ModelOnAManager memory own = _modelAdapterOnAManagerOf(S);
+        IOpenMintToken(EURX_ARBITRUM).mint(own.adapter, 5 ether);
+        _envReserve(S, own.adapter, g.adapter);
+        Run memory c = _run(script, IRedeployDest.reserve.selector);
+        _succeeded(c, "control: reserve() from the same model adapter on a manager S owns");
+        assertEq(c.calls, 1, "control: one transaction");
+        assertEq(c.targets[0], EURX_ARBITRUM, "control: towards EURX");
+        assertEq(_eurx(g.adapter), 5 ether, "control: NEW_ADAPTER holds the model adapter's 5 EURX");
+    }
+
+    /// R2b-6b (red on the reviewed script): a contract answering underlyingToken() = EURX and nothing else (no
+    /// policyWrapper(), no manager behind it), holding 7 EURX, is no model adapter. Refused before any write, the reason
+    /// naming MODEL_ADAPTER; nothing minted. Control: the live model adapter, minting its 1,000 EURX.
+    function test_Reserve_ModelAdapterAnsweringOnlyUnderlyingToken_RefusedNamingModelAdapter() public {
+        selectArbitrum();
+        address script = _script();
+        Gen memory g = _newGeneration(false);
+        address fake = address(new UnderlyingTokenOnly(EURX_ARBITRUM));
+        IOpenMintToken(EURX_ARBITRUM).mint(fake, 7 ether);
+        (bool answers,) = fake.staticcall(abi.encodeWithSignature("policyWrapper()"));
+        assertFalse(answers, "precondition: it answers no policyWrapper()");
+        _envReserve(S, fake, g.adapter);
+        Run memory r = _run(script, IRedeployDest.reserve.selector);
+        string memory what = "reserve() from a contract answering underlyingToken() alone";
+        _refusedBeforeAnyWrite(r, what);
+        _contains(r.reason, "MODEL_ADAPTER", string.concat(what, ": the refusal names MODEL_ADAPTER"));
+        assertEq(_eurx(g.adapter), 0, string.concat(what, ": nothing minted to NEW_ADAPTER"));
+
+        _envReserve(S, RECV_ADAPTER_EUR, g.adapter);
+        Run memory c = _run(script, IRedeployDest.reserve.selector);
+        _succeeded(c, "control: reserve() from the live model adapter");
+        assertEq(_eurx(g.adapter), MODEL_RESERVE, "control: NEW_ADAPTER holds the model adapter's 1,000 EURX");
     }
 
     // ═══ the destination steps in runbook order (plan section 6, steps 3 to 7, 19, 20, 22) ═════════
@@ -1628,6 +1882,37 @@ contract RedeployDestTest is ForkBase {
                 ENDPOINT, g.adapter, g.wrapEur, g.wrapSgd, EURX_ARBITRUM, SGDX_ARBITRUM, MODEL_ROUTER, 100, pivot, ret, guard
             )
         );
+    }
+
+    /// A model adapter of the corridor's shape, built on the fork (R2b-6b): a manager of `managerOwner`, a copy of the
+    /// reception wEURX (over EURX) plugged into it, one policy listed for that wrapper on both selectors, and a
+    /// ComplianceOFTAdapter over that wrapper. The wrapper and the adapter are an account's of their own (the live
+    /// model adapter is not S's either): from one fixture to the next only the manager's owner changes.
+    struct ModelOnAManager {
+        address manager;
+        address policy;
+        address wrap;
+        address adapter;
+    }
+
+    function _modelAdapterOnAManagerOf(address managerOwner) internal returns (ModelOnAManager memory m) {
+        address deployer = makeAddr("the model adapter's deployer");
+        m.policy = address(new ForeignPolicy());
+        m.manager = address(new AtelierPolicyManager(managerOwner, true));
+        m.wrap = _newWrapperBy(deployer, WRAP_EUR);
+        _listOn(m.manager, managerOwner, m.wrap, m.policy);
+        _plugAsOwner(m.wrap, m.manager);
+        vm.prank(deployer);
+        m.adapter = address(new ComplianceOFTAdapter(m.wrap, ENDPOINT, deployer));
+    }
+
+    /// `policy` appended for `w` on both selectors of `manager`, with no parameter name, by the manager's owner.
+    function _listOn(address manager, address managerOwner, address w, address policy) internal {
+        bytes32[] memory none;
+        vm.startPrank(managerOwner);
+        AtelierPolicyManager(manager).addPolicy(w, TRANSFER, policy, none);
+        AtelierPolicyManager(manager).addPolicy(w, TRANSFER_FROM, policy, none);
+        vm.stopPrank();
     }
 
     /// Plugs `w` into the reused manager and puts `policy` at the head of one of its lists, as S.
