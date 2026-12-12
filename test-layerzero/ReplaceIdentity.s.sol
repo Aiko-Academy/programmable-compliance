@@ -31,10 +31,11 @@ interface IRegistryOwner {
 ///         cannot undo: the earlier registration transactions keep the old values in their calldata, in the chain's
 ///         history.
 ///
-///         Env, all required, no default, read with vm.envExists and vm.envString (never vm.envOr): SIGNER (the owner of
-///         both registries, the previous deployer), ACCOUNT (the tracker's party address), IDENTITY_REGISTRY and
+///         Env, all required, no default, each checked with vm.envExists then read with vm.envAddress: SIGNER (the owner
+///         of both registries, the previous deployer), ACCOUNT (the tracker's party address), IDENTITY_REGISTRY and
 ///         KYB_REGISTRY (the pin's IDS_SRC and CREDS_SRC on Sepolia, IDS_DST and CREDS_DST on Arbitrum Sepolia). An
-///         unset or empty variable is refused, naming it. Reached through test-layerzero/run-step.mjs.
+///         unset or empty variable, or one that is not an address, is refused, naming it and never quoting its value.
+///         Reached through test-layerzero/run-step.mjs.
 contract ReplaceIdentity is Script {
     /// The KYB credential type.
     bytes32 internal constant KYB = keccak256("KYB");
@@ -204,11 +205,13 @@ contract ReplaceIdentity is Script {
     }
 
     /// A required address from the environment, no default: unset (vm.envExists) or empty, it is refused naming it.
+    /// It is parsed by vm.envAddress, never by a cheatcode given its text: forge masks what its env cheatcodes return
+    /// and their parse errors, and prints the argument of any other cheatcode in a failed run's trace.
     function _envAddress(string memory name) private view returns (address) {
         string memory value;
         if (vm.envExists(name)) value = vm.envString(name);
         require(bytes(value).length != 0, string.concat("ReplaceIdentity: ", name, " is required, no default"));
-        try vm.parseAddress(value) returns (address parsed) {
+        try vm.envAddress(name) returns (address parsed) {
             return parsed;
         } catch {
             revert(string.concat("ReplaceIdentity: ", name, " is not an address"));

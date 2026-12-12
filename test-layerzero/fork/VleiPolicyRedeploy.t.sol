@@ -1622,6 +1622,47 @@ contract VleiPolicyRedeployTest is ForkBase {
         _refusesAModelPolicyThatAnswersNoManager(_sepolia());
     }
 
+    // ── R2b-5c item 1: each part of VERIFIERS and CONDUITS is checked in plain Solidity, 0x and 40 hex digits ──────
+    // forge prints the argument of vm.parseAddress and vm.split in the trace of a failed run (measured on forge 1.8.5:
+    // a marker in VERIFIERS printed 5 times, in a CONDUITS pair 7 times at -vvvv). Each part is checked in plain
+    // Solidity before any cheatcode sees it; what forge prints is witnessed by
+    // test-layerzero/script-values.forge.test.mjs. vm.parseAddress accepts 40 hex digits without 0x (measured): the
+    // check in plain Solidity does not.
+
+    /// The model's verifier written without 0x is refused before any write, naming VERIFIERS; written with 0x it is
+    /// accepted (accepted control).
+    function test_Sepolia_Configure_RefusesAVerifiersEntryWithout0x_NamingVerifiers() public {
+        Leg memory l = _sepolia();
+        (address w, address p) = _readyToConfigure(l);
+        assertTrue(
+            VleiAttestationPolicy(l.modelPolicy).isVerifier(VERIFIER), "precondition: the model holds the verifier"
+        );
+        _env("VERIFIERS", _digits(VERIFIER));
+        string memory what = "configurePolicy with the model's verifier written without 0x";
+        _refused("configurePolicy()", _words("VERIFIERS"), what);
+        _configureAccepted(l, w, p);
+    }
+
+    /// The return receiver's pair with either address written without 0x is refused before any write, naming
+    /// CONDUITS; written with 0x it is accepted (accepted control).
+    function test_Sepolia_Configure_RefusesAConduitsPartWithout0x_NamingConduits() public {
+        Leg memory l = _sepolia();
+        (address w, address p) = _readyToConfigure(l);
+        address rr = _newReturnReceiver(w);
+        string memory what = "configurePolicy with the old address of a CONDUITS pair written without 0x";
+        _env("CONDUITS", string.concat(_digits(RETURN_RECEIVER), ":", vm.toString(rr)));
+        _refused("configurePolicy()", _words("CONDUITS"), what);
+        what = "configurePolicy with the new address of a CONDUITS pair written without 0x";
+        _env("CONDUITS", string.concat(vm.toString(RETURN_RECEIVER), ":", _digits(rr)));
+        _refused("configurePolicy()", _words("CONDUITS"), what);
+        _configureAccepted(l, w, p);
+    }
+
+    /// The 40 hex digits of `a`, in lower case, without 0x.
+    function _digits(address a) internal pure returns (string memory) {
+        return vm.replace(vm.toLowercase(vm.toString(a)), "0x", "");
+    }
+
     // ═════════════════════════════════════════ shared bodies ═════════════════════════════════════════════════════════
 
     function _controlOldPolicy(Leg memory l) internal view {

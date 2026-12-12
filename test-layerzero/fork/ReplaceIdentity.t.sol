@@ -467,6 +467,111 @@ contract ForkAtRefusalsAndPartyFilesTest is ReplaceIdentityShared {
         _lacksQuietly(reason, "429", "an RPC that answered is not reported as a 429");
     }
 
+    // --- R2b-5c item 2: the RPC value checked by its form before any cheatcode sees it ----------------------
+    // forge redacts the URL argument of vm.rpc and vm.createFork only when it starts with "http" or "ws" in lower
+    // case, and its "invalid rpc url" error repeats the whole value (measured on forge 1.8.5: "HTTPS://..." and a bare
+    // value are each printed twice at -vvvv). ForkBase therefore takes a value only when it starts with "https://", or
+    // is plain http to a loopback host: "http://127.0.0.1", "http://localhost" or "http://[::1]". Anything else is
+    // refused in plain Solidity, naming the variable, before any request (security C2 of R2b-5b). Each value below is
+    // a literal of this file, in a variable of its own that no other test reads. What forge prints is witnessed by
+    // test-layerzero/fork/fork-base-rpc.forge.test.mjs.
+
+    /// A value of another form is refused before any request: the refusal names the variable and the form expected
+    /// (https), and is not the refusal of an RPC that did not answer, which it never asked.
+    function test_ForkAtFrom_RefusesByItsForm_AValueNeitherHttpsNorLoopbackHttp_BeforeAnyRequest() public {
+        string[6] memory values = [
+            "HTTPS://127.0.0.1:1/", // the scheme in capitals
+            "r2b5cNotAUrl", // not a URL
+            " https://127.0.0.1:1/", // a leading space
+            "http://0.0.0.0:1/", // plain http to a host that is not a loopback name
+            "HTTP://127.0.0.1:1/", // plain http in capitals
+            "ws://127.0.0.1:1/" // another scheme
+        ];
+        for (uint256 i; i < values.length; ++i) {
+            _refusedByItsForm(string.concat("R2B5C_RPC_FORM_", vm.toString(i)), values[i]);
+        }
+    }
+
+    /// The loopback rule is about the host, not the first characters of the value: a longer host name that starts
+    /// with a loopback name, and a loopback name given as the user part (before the at sign, with or without a
+    /// password after a colon), name another host and are refused.
+    function test_ForkAtFrom_RefusesByItsForm_AnHttpValueWhoseHostOnlyStartsLikeALoopback() public {
+        string[5] memory values = [
+            "http://127.0.0.1@0.0.0.0:1/",
+            "http://localhost@0.0.0.0:1/",
+            "http://127.0.0.1:1@0.0.0.0:1/",
+            "http://127.0.0.1.r2b5c.invalid:1/",
+            "http://localhost.r2b5c.invalid:1/"
+        ];
+        for (uint256 i; i < values.length; ++i) {
+            _refusedByItsForm(string.concat("R2B5C_RPC_HOST_", vm.toString(i)), values[i]);
+        }
+    }
+
+    /// Accepted control, passes today: https:// and the three loopback http forms pass the form and reach the RPC.
+    /// Nothing listens on port 1, so each is refused as an RPC that did not answer eth_chainId, never by its form.
+    function test_ForkAtFrom_AcceptsHttpsAndTheThreeLoopbackHttpForms_TheRpcIsAsked() public {
+        string[4] memory values =
+            ["https://127.0.0.1:1/", "http://127.0.0.1:1", "http://localhost:1/", "http://[::1]:1/"];
+        for (uint256 i; i < values.length; ++i) {
+            string memory variable = string.concat("R2B5C_RPC_ACCEPTED_", vm.toString(i));
+            vm.setEnv(variable, values[i]);
+            string memory reason = _forkAtFromRevert(ARBITRUM_SEPOLIA, ARBITRUM_SEPOLIA_FORK_BLOCK, variable);
+            _contains(reason, variable, string.concat(values[i], ": the refusal names the variable"));
+            _contains(
+                reason, "eth_chainId", string.concat(values[i], ": accepted by its form, the RPC is asked eth_chainId")
+            );
+        }
+    }
+
+    function _refusedByItsForm(string memory variable, string memory value) private {
+        vm.setEnv(variable, value);
+        string memory reason = _forkAtFromRevert(ARBITRUM_SEPOLIA, ARBITRUM_SEPOLIA_FORK_BLOCK, variable);
+        string memory what = string.concat("\"", value, "\" in ", variable);
+        _contains(reason, variable, string.concat(what, ": the refusal names the variable"));
+        string memory lower = vm.toLowercase(reason);
+        assertFalse(
+            _has(lower, "did not answer") || _has(lower, "unreachable"),
+            string.concat(what, ": refused by its form before any request, not as an RPC that did not answer: ", reason)
+        );
+        _contains(lower, "https", string.concat(what, ": the refusal says the form expected"));
+    }
+
+    // --- R2b-5c item 3: forkAtFrom answers the test contract only --------------------------------------------
+    // forkAtFrom is public so that a test reaches it by its name; a contract the fork holds could then call it back
+    // and make the test contract read any variable and open any fork (security Q1 of R2b-5b).
+
+    /// A caller other than the test contract is refused, with a reason, where the test contract's own call forks.
+    function test_ForkAtFrom_RefusesACallerOtherThanTheTestContract_TheTestContractItselfForks() public {
+        _rpcUrl("PC_RPC_421614");
+        address outsider = makeAddr("r2b5c a contract on a fork that calls forkAtFrom back");
+        vm.prank(outsider);
+        (bool ok, bytes memory data) = _forkAtFrom(ARBITRUM_SEPOLIA, ARBITRUM_SEPOLIA_FORK_BLOCK, "PC_RPC_421614");
+        assertFalse(ok, "forkAtFrom called by another address than the test contract is refused");
+        assertGt(data.length, 0, "the refusal of another caller carries a reason");
+
+        (ok, data) = _forkAtFrom(ARBITRUM_SEPOLIA, ARBITRUM_SEPOLIA_FORK_BLOCK, "PC_RPC_421614");
+        assertTrue(
+            ok && data.length == 32,
+            string.concat("accepted control: the test contract's own call forks; it reverted with: ", _reason(data))
+        );
+    }
+
+    /// The caller is refused before the variable is read: another caller naming an unset variable gets the refusal of
+    /// its call, not the refusal of a missing variable.
+    function test_ForkAtFrom_RefusesAnotherCaller_BeforeReadingTheVariable() public {
+        assertFalse(vm.envExists(UNSET_RPC_VARIABLE), string.concat("precondition: ", UNSET_RPC_VARIABLE, " is unset"));
+        vm.prank(makeAddr("r2b5c a contract on a fork that calls forkAtFrom back"));
+        (bool ok, bytes memory data) = _forkAtFrom(ARBITRUM_SEPOLIA, ARBITRUM_SEPOLIA_FORK_BLOCK, UNSET_RPC_VARIABLE);
+        assertFalse(ok, "forkAtFrom called by another address is refused");
+        assertGt(data.length, 0, "the refusal of another caller carries a reason");
+        string memory reason = _reason(data);
+        assertFalse(
+            _has(reason, "required"),
+            string.concat("another caller is refused before the variable is read, not for the unset variable: ", reason)
+        );
+    }
+
     // --- the files the script reads, and the storage layout the copy reads ----------------------------------
 
     /// The files the script reads: a 20-character LEI of capitals and digits for each party, a binding on the party's

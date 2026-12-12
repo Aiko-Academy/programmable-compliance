@@ -346,6 +346,8 @@ contract CopySanctionsWrapperTest is ForkBase {
         _containsAny(_refusedBeforeAnyWrite(e, "NEW_WRAP empty"), "NEW_WRAP", "the refusal names NEW_WRAP");
     }
 
+    /// R2b-5c item 1: the refusal names CONDUITS and never quotes a part that is not an address (it was quoted until
+    /// R2b-5c): such a part is raw text of the variable, which must not reach forge's output.
     function test_Sepolia_MalformedConduitPair_IsRefused() public {
         Case memory k = _sepolia();
         Env memory e = _env(k);
@@ -355,7 +357,10 @@ contract CopySanctionsWrapperTest is ForkBase {
         e.conduits = string.concat(vm.toString(SRC_ADAPTER_FX), ":0x1234");
         reason = _refusedBeforeAnyWrite(e, "a pair whose new address is not an address");
         _containsAny(reason, "CONDUITS", "the refusal of a pair whose new address is not an address names CONDUITS");
-        _containsAny(reason, "0x1234", "the refusal quotes the text that is not an address");
+        assertFalse(
+            vm.contains(reason, "0x1234"),
+            string.concat("the refusal does not quote the text that is not an address: ", reason)
+        );
     }
 
     /// Lead's ruling (round 2): an empty CONDUITS is refused, before any write, naming CONDUITS. Both models have
@@ -697,6 +702,78 @@ contract CopySanctionsWrapperTest is ForkBase {
             k.olds[0],
             "the refusal names the repeated address"
         );
+        _acceptedControl(k);
+    }
+
+    // ── R2b-5c item 1: a part of CONDUITS is checked in plain Solidity, 0x and 40 hex digits ────────────────
+    // forge prints the argument of vm.parseAddress and vm.split in the trace of a failed run, and its parse error
+    // quotes it (measured on forge 1.8.5: a marker in a pair printed up to 9 times at -vvvv). Each part is checked in
+    // plain Solidity before any cheatcode sees it; what forge prints is witnessed by
+    // test-layerzero/script-values.forge.test.mjs. vm.parseAddress accepts 40 hex digits without 0x (measured): the
+    // check in plain Solidity does not.
+
+    /// A part written without 0x is refused before any write, naming CONDUITS, on either side of its pair; the same
+    /// pairs written with 0x (as vm.toString gives them, in mixed case) are accepted and the copy completes.
+    function test_Sepolia_ConduitPartWithout0x_IsRefusedNamingConduits_TheSamePairsWith0xAreAccepted() public {
+        Case memory k = _sepolia();
+        Env memory e = _env(k);
+        e.conduits = string.concat(_hex(k.olds[0]), ":", vm.toString(k.news[0]), ",", _pair(k.olds[1], k.news[1]));
+        string memory reason = _refusedBeforeAnyWrite(e, "an old address written without 0x");
+        _containsAny(reason, "CONDUITS", "the refusal of an old address without 0x names CONDUITS");
+        e.conduits = string.concat(_pair(k.olds[0], k.news[0]), ",", vm.toString(k.olds[1]), ":", _hex(k.news[1]));
+        reason = _refusedBeforeAnyWrite(e, "a new address written without 0x");
+        _containsAny(reason, "CONDUITS", "the refusal of a new address without 0x names CONDUITS");
+        _acceptedControl(k);
+    }
+
+    // ── R2b-5c item 5: the policyManager() reads of MODEL_WRAP and NEW_WRAP tolerate no answer ─────────────
+
+    function test_Sepolia_ModelWrapThatAnswersNoManager_IsRefusedNamingItAndTheManager() public {
+        _refusesAWrapThatAnswersNoManager(_sepolia(), true);
+    }
+
+    function test_Sepolia_NewWrapThatAnswersNoManager_IsRefusedNamingItAndTheManager() public {
+        _refusesAWrapThatAnswersNoManager(_sepolia(), false);
+    }
+
+    function test_Arbitrum_ModelWrapThatAnswersNoManager_IsRefusedNamingItAndTheManager() public {
+        _refusesAWrapThatAnswersNoManager(_arbitrum(), true);
+    }
+
+    function test_Arbitrum_NewWrapThatAnswersNoManager_IsRefusedNamingItAndTheManager() public {
+        _refusesAWrapThatAnswersNoManager(_arbitrum(), false);
+    }
+
+    /// MODEL_WRAP (`model`) or NEW_WRAP whose policyManager() answers no manager address: a revert with no data (a
+    /// wrapper without the getter), then a word wider than an address whose low 160 bits are the model's manager (a
+    /// read that keeps the low bits would take it for the right manager). Each is refused before any write, the reason
+    /// naming the variable and the manager; with the answers restored the copy runs (accepted control).
+    function _refusesAWrapThatAnswersNoManager(Case memory k, bool model) private {
+        address wrap = model ? k.model : k.newWrap;
+        string memory variable = model ? "MODEL_WRAP" : "NEW_WRAP";
+        bytes memory getter = abi.encodeWithSignature("policyManager()");
+        assertEq(PolicyWrapperOZ4(wrap).policyManager(), k.manager, string.concat("fixture: ", variable, "'s manager"));
+
+        vm.mockCallRevert(wrap, getter, "");
+        (bool ok,) = wrap.staticcall(getter);
+        assertFalse(ok, string.concat("fixture: ", variable, "'s policyManager() reverts"));
+        string memory what = string.concat("a ", variable, " whose policyManager() reverts with no data");
+        string memory reason = _refusedBeforeAnyWrite(_env(k), what);
+        _containsAny(reason, variable, string.concat(what, ": the refusal names ", variable));
+        _containsAny(reason, "manager", string.concat(what, ": the refusal names the manager"));
+        vm.clearMockedCalls();
+
+        uint256 wide = (uint256(1) << 160) | uint256(uint160(k.manager));
+        vm.mockCall(wrap, getter, abi.encode(wide));
+        bytes memory answer;
+        (ok, answer) = wrap.staticcall(getter);
+        assertTrue(ok && answer.length == 32 && abi.decode(answer, (uint256)) == wide, "fixture: the wide answer");
+        what = string.concat("a ", variable, " whose policyManager() answers a word wider than an address");
+        reason = _refusedBeforeAnyWrite(_env(k), what);
+        _containsAny(reason, variable, string.concat(what, ": the refusal names ", variable));
+        _containsAny(reason, "manager", string.concat(what, ": the refusal names the manager"));
+        vm.clearMockedCalls();
+
         _acceptedControl(k);
     }
 

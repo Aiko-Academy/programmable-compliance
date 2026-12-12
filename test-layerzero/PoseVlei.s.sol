@@ -42,7 +42,9 @@ import {VleiAttestationPolicy} from "./VleiAttestationPolicy.sol";
 ///         The model wrapper and the old policy are only read: the old policy belongs to another account. Every value
 ///         comes from a getter or from the root file. The policyManager() of MODEL_WRAP, NEW_WRAP and MODEL_POLICY is
 ///         read by its signature with a static call: no answer, or a word wider than an address, is refused naming the
-///         variable. Each refusal reverts before any write and names what it refused.
+///         variable. Each refusal reverts before any write and names what it refused, never the text of a variable: a
+///         single address is read by vm.envAddress, and VERIFIERS and CONDUITS are split and each part checked (0x and
+///         40 hex digits) in plain Solidity, before any cheatcode sees it.
 ///
 ///         Env of both: SIGNER (the owner of the manager, the address that signs), MODEL_WRAP (the predecessor wrapper),
 ///         MODEL_POLICY (the predecessor vLEI policy, last in MODEL_WRAP's lists), NEW_WRAP (the successor wrapper:
@@ -361,11 +363,11 @@ contract PoseVlei is Script {
         if (bytes(raw).length == 0) {
             revert("PoseVlei: VERIFIERS is empty: a vLEI policy with no verifier refuses every transfer");
         }
-        string[] memory parts = vm.split(raw, ",");
+        bytes[] memory parts = _split(bytes(raw), ",");
         address[] memory all = new address[](parts.length);
         uint256 n;
         for (uint256 i; i < parts.length; ++i) {
-            address v = _parse("VERIFIERS", parts[i]);
+            address v = _parse("VERIFIERS", parts[i], "the entry", i);
             if (!model.isVerifier(v)) {
                 revert(string.concat("PoseVlei: VERIFIERS: ", vm.toString(v), " is not a verifier of MODEL_POLICY"));
             }
@@ -390,15 +392,19 @@ contract PoseVlei is Script {
     {
         string memory raw = vm.envString("CONDUITS");
         if (bytes(raw).length == 0) return new address[](0);
-        string[] memory pairs = vm.split(raw, ",");
+        bytes[] memory pairs = _split(bytes(raw), ",");
         address[] memory olds = new address[](pairs.length);
         address[] memory all = new address[](pairs.length);
         uint256 n;
         for (uint256 i; i < pairs.length; ++i) {
-            string[] memory pair = vm.split(pairs[i], ":");
-            if (pair.length != 2) revert("PoseVlei: CONDUITS holds an entry that is not an old:new address pair");
-            address old = _parse("CONDUITS", pair[0]);
-            address next = _parse("CONDUITS", pair[1]);
+            bytes[] memory pair = _split(pairs[i], ":");
+            if (pair.length != 2) {
+                revert(
+                    string.concat("PoseVlei: CONDUITS: the pair at position ", vm.toString(i), " is not an old:new address pair")
+                );
+            }
+            address old = _parse("CONDUITS", pair[0], "the old address of the pair", i);
+            address next = _parse("CONDUITS", pair[1], "the new address of the pair", i);
             if (!model.isConduit(m.modelWrap, old)) {
                 revert(
                     string.concat("PoseVlei: CONDUITS: ", vm.toString(old), " is not a conduit of MODEL_POLICY for MODEL_WRAP")
@@ -491,11 +497,18 @@ contract PoseVlei is Script {
         append = !done;
     }
 
-    /// The address in variable `name`, required.
+    /// The address in variable `name`, required: unset (vm.envExists) or empty, it is refused naming it. It is parsed by
+    /// vm.envAddress, never by a cheatcode given its text: forge masks what its env cheatcodes return and their parse
+    /// errors, and prints the argument of any other cheatcode in a failed run's trace.
     function _address(string memory name) internal view returns (address) {
-        string memory raw = vm.envString(name);
+        string memory raw;
+        if (vm.envExists(name)) raw = vm.envString(name);
         if (bytes(raw).length == 0) revert(string.concat("PoseVlei: ", name, " is required"));
-        return _parse(name, raw);
+        try vm.envAddress(name) returns (address a) {
+            return a;
+        } catch {
+            revert(string.concat("PoseVlei: ", name, " is not an address"));
+        }
     }
 
     /// The address in variable `name`, required, with code on this chain.
@@ -531,11 +544,51 @@ contract PoseVlei is Script {
         return (true, address(uint160(word)));
     }
 
-    function _parse(string memory name, string memory raw) internal pure returns (address) {
-        try vm.parseAddress(raw) returns (address a) {
-            return a;
-        } catch {
-            revert(string.concat("PoseVlei: ", name, " holds an entry that is not an address"));
+    /// The address `raw` spells, 0x and 40 hex digits, read in plain Solidity; anything else is refused naming the
+    /// variable `name`, the `part` and its position, never the text.
+    function _parse(string memory name, bytes memory raw, string memory part, uint256 position)
+        internal
+        pure
+        returns (address)
+    {
+        bool ok = raw.length == 42 && raw[0] == "0" && raw[1] == "x";
+        uint160 v;
+        for (uint256 i = 2; ok && i < 42; ++i) {
+            uint8 c = uint8(raw[i]);
+            uint8 digit;
+            if (c >= 0x30 && c <= 0x39) digit = c - 0x30; // 0-9
+            else if (c >= 0x61 && c <= 0x66) digit = c - 0x57; // a-f
+            else if (c >= 0x41 && c <= 0x46) digit = c - 0x37; // A-F
+            else ok = false;
+            v = (v << 4) | digit;
+        }
+        if (!ok) {
+            revert(
+                string.concat(
+                    "PoseVlei: ", name, ": ", part, " at position ", vm.toString(position), " is not an address (0x and 40 hex digits)"
+                )
+            );
+        }
+        return address(v);
+    }
+
+    /// `text` cut at each `separator`, in plain Solidity: one part more than it holds separators.
+    function _split(bytes memory text, bytes1 separator) internal pure returns (bytes[] memory parts) {
+        uint256 count = 1;
+        for (uint256 i; i < text.length; ++i) {
+            if (text[i] == separator) ++count;
+        }
+        parts = new bytes[](count);
+        uint256 start;
+        uint256 k;
+        for (uint256 i; i <= text.length; ++i) {
+            if (i < text.length && text[i] != separator) continue;
+            bytes memory part = new bytes(i - start);
+            for (uint256 j; j < part.length; ++j) {
+                part[j] = text[start + j];
+            }
+            parts[k++] = part;
+            start = i + 1;
         }
     }
 

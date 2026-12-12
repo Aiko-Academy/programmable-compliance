@@ -3,10 +3,6 @@ pragma solidity ^0.8.28;
 
 import {Script, console2} from "forge-std/Script.sol";
 
-interface ICopyWrapper {
-    function policyManager() external view returns (address);
-}
-
 interface ICopyManager {
     function owner() external view returns (address);
     function getPolicies(address target, bytes4 selector) external view returns (address[] memory);
@@ -50,12 +46,15 @@ interface ICopySanctionsPolicy {
 ///         - SIGNER: the address that signs; it must be the owner of the policy and of the manager;
 ///         - MODEL_WRAP: the old wrapper;
 ///         - NEW_WRAP: the new wrapper, attached to the model's manager;
-///         - CONDUITS: the model's conduits mapped to their successors, `<old>:<new>` pairs joined by commas.
+///         - CONDUITS: the model's conduits mapped to their successors, `<old>:<new>` pairs joined by commas, each
+///           address 0x and 40 hex digits. The list is split and each part checked in plain Solidity, before any
+///           cheatcode sees it: a refusal names the pair's position, never its text.
 ///
 ///         What it copies, from reads on chain:
 ///         - NEW_WRAP must be the model's twin: underlying(), name(), symbol() and decimals() answer the model's bytes,
 ///           and its owner() is SIGNER. Another wrapper on the same manager (the live reception wrapper is one) would
-///           otherwise receive the reused policy for good;
+///           otherwise receive the reused policy for good. The policyManager() of MODEL_WRAP and of NEW_WRAP is read
+///           by a static call: no answer, or a word wider than an address, is refused naming the variable;
 ///         - the policy is the element of the model's transfer list that answers listsOf(); its owner must be SIGNER,
 ///           like the manager's, and its manager the wrappers' manager;
 ///         - setConfig in the model's mode, only while the policy is not enabled for NEW_WRAP (setConfig clears the
@@ -140,9 +139,9 @@ contract CopySanctionsWrapper is Script {
         (bool answered, address newOwner) = _addressAnswer(p.newWrap, "owner()");
         if (!answered) revert(string.concat(NAME, "NEW_WRAP ", vm.toString(p.newWrap), " answers no owner()"));
         _requireOwner(p.signer, newOwner, "NEW_WRAP", p.newWrap);
-        address manager = ICopyWrapper(p.model).policyManager();
+        address manager = _manager(p.model, "MODEL_WRAP");
         if (manager == address(0)) revert(string.concat(NAME, "MODEL_WRAP has no policy manager"));
-        address newManager = ICopyWrapper(p.newWrap).policyManager();
+        address newManager = _manager(p.newWrap, "NEW_WRAP");
         if (newManager != manager) {
             revert(
                 string.concat(
@@ -398,7 +397,9 @@ contract CopySanctionsWrapper is Script {
         if (value == address(0)) revert(string.concat(NAME, name, " is the zero address"));
     }
 
-    /// CONDUITS: `<old>:<new>` pairs joined by commas, at least one; no address mapped to itself, none repeated.
+    /// CONDUITS: `<old>:<new>` pairs joined by commas, at least one; no address mapped to itself, none repeated. Split
+    /// and parsed in plain Solidity: forge prints the argument of vm.split and vm.parseAddress in a failed run's trace,
+    /// and its parse error quotes it.
     function _envConduits() private view returns (address[] memory olds, address[] memory news) {
         string memory text;
         try vm.envString("CONDUITS") returns (string memory v) {
@@ -413,16 +414,18 @@ contract CopySanctionsWrapper is Script {
                 )
             );
         }
-        string[] memory pairs = vm.split(text, ",");
+        bytes[] memory pairs = _split(bytes(text), ",");
         olds = new address[](pairs.length);
         news = new address[](pairs.length);
         for (uint256 i; i < pairs.length; ++i) {
-            string[] memory parts = vm.split(pairs[i], ":");
+            bytes[] memory parts = _split(pairs[i], ":");
             if (parts.length != 2) {
-                revert(string.concat(NAME, "CONDUITS: \"", pairs[i], "\" is not an old:new pair"));
+                revert(
+                    string.concat(NAME, "CONDUITS: the pair at position ", vm.toString(i), " is not an old:new pair")
+                );
             }
-            olds[i] = _parseAddress(parts[0]);
-            news[i] = _parseAddress(parts[1]);
+            olds[i] = _parseAddress(parts[0], i, "old");
+            news[i] = _parseAddress(parts[1], i, "new");
             if (olds[i] == news[i]) {
                 revert(string.concat(NAME, "CONDUITS: ", vm.toString(olds[i]), " is mapped to itself"));
             }
@@ -436,11 +439,56 @@ contract CopySanctionsWrapper is Script {
         }
     }
 
-    function _parseAddress(string memory text) private pure returns (address value) {
-        try vm.parseAddress(text) returns (address v) {
-            value = v;
-        } catch {
-            revert(string.concat(NAME, "CONDUITS: \"", text, "\" is not an address"));
+    /// The address `text` spells, 0x and 40 hex digits, read in plain Solidity; anything else is refused naming the
+    /// pair's position and side, never the text.
+    function _parseAddress(bytes memory text, uint256 position, string memory side)
+        private
+        pure
+        returns (address value)
+    {
+        bool ok = text.length == 42 && text[0] == "0" && text[1] == "x";
+        uint160 v;
+        for (uint256 i = 2; ok && i < 42; ++i) {
+            uint8 c = uint8(text[i]);
+            uint8 digit;
+            if (c >= 0x30 && c <= 0x39) digit = c - 0x30; // 0-9
+            else if (c >= 0x61 && c <= 0x66) digit = c - 0x57; // a-f
+            else if (c >= 0x41 && c <= 0x46) digit = c - 0x37; // A-F
+            else ok = false;
+            v = (v << 4) | digit;
+        }
+        if (!ok) {
+            revert(
+                string.concat(
+                    NAME,
+                    "CONDUITS: the ",
+                    side,
+                    " address of the pair at position ",
+                    vm.toString(position),
+                    " is not an address (0x and 40 hex digits)"
+                )
+            );
+        }
+        value = address(v);
+    }
+
+    /// `text` cut at each `separator`, in plain Solidity: one part more than it holds separators.
+    function _split(bytes memory text, bytes1 separator) private pure returns (bytes[] memory parts) {
+        uint256 count = 1;
+        for (uint256 i; i < text.length; ++i) {
+            if (text[i] == separator) ++count;
+        }
+        parts = new bytes[](count);
+        uint256 start;
+        uint256 k;
+        for (uint256 i; i <= text.length; ++i) {
+            if (i < text.length && text[i] != separator) continue;
+            bytes memory part = new bytes(i - start);
+            for (uint256 j; j < part.length; ++j) {
+                part[j] = text[start + j];
+            }
+            parts[k++] = part;
+            start = i + 1;
         }
     }
 
@@ -462,6 +510,18 @@ contract CopySanctionsWrapper is Script {
                     getter,
                     " differs from MODEL_WRAP's"
                 )
+            );
+        }
+    }
+
+    /// The manager that the wrapper `wrap` (variable `name`) answers through policyManager(), read by `_addressAnswer`:
+    /// no answer, or a word wider than an address, is refused naming the variable.
+    function _manager(address wrap, string memory name) private view returns (address manager) {
+        bool answered;
+        (answered, manager) = _addressAnswer(wrap, "policyManager()");
+        if (!answered) {
+            revert(
+                string.concat(NAME, name, " ", vm.toString(wrap), " answers no manager address through policyManager()")
             );
         }
     }
