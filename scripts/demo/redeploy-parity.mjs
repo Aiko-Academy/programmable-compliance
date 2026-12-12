@@ -32,8 +32,11 @@
 // function: a policy reads as "other" only when every kind probe reverted.
 // One exception, owner batch 19: the destination pair's raw receive ULN config at optional DVN count 0 on the old
 // adapter and 255 on the new one, both with no optional DVN and threshold 0 and every other field equal, is no
-// difference when the public tracker's live wiring block (wiring.destination) records receiveOptionalDVNCount 0 beside
-// its dated note; one line names it. The send side, and any other combination, stays a difference.
+// difference when the public tracker's live wiring block (wiring.destination, chainId 421614, adapter the pin's
+// predecessor RECV_ADAPTER_EUR, letter case aside) records receiveOptionalDVNCount 0 beside its dated note, and the old
+// adapter's effective receive config (its receive library's getUlnConfig at the block read, merged with LayerZero's
+// default) holds no optional DVN either; one line names it. A getUlnConfig that reverts grants nothing. The send side,
+// and any other combination, stays a difference.
 //
 // Files: the tree of PC_ROOT, else this repository. RPCs: PC_RPC_11155111 and PC_RPC_421614, else the public endpoints of
 // scripts/check-bytecode-corridor.mjs; each chain id is checked first, every state read of a chain is made at one block,
@@ -119,8 +122,9 @@ const IF = {
     'function isDefaultSendLibrary(address sender, uint32 dstEid) view returns (bool)',
     'function getReceiveLibrary(address receiver, uint32 srcEid) view returns (address lib, bool isDefault)',
   ]),
-  lib: new Interface([ // UlnBase and SendLibBase: the raw values set by the application
+  lib: new Interface([ // UlnBase and SendLibBase: the raw values set by the application, and the effective ULN config
     `function getAppUlnConfig(address oapp, uint32 remoteEid) view returns (${ULN})`,
+    `function getUlnConfig(address oapp, uint32 remoteEid) view returns (${ULN})`,
     'function executorConfigs(address oapp, uint32 eid) view returns (uint32 maxMessageSize, address executor)',
   ]),
 };
@@ -813,12 +817,19 @@ async function requireCode(ctx, entries) {
 // none) on both sides, while the live destination adapter's receive side holds 0 (it inherits LayerZero's default), as
 // the public tracker's live wiring block records it beside a dated note (wiring.destination.receiveOptionalDVNCount, the
 // number 0). Granted on the destination pair's receive side only, and only when both configs say "no optional DVN" (an
-// empty list, threshold 0) and every other field is equal; anything else stays a difference.
+// empty list, threshold 0) and every other field is equal; anything else stays a difference. The tracker's field speaks
+// for the predecessor adapter on Arbitrum Sepolia only: wiring.destination must carry chainId 421614 (the number) and,
+// as its adapter, the pin's predecessor RECV_ADAPTER_EUR (compared in lower case). And "inherits" is read, not assumed:
+// the old adapter's effective receive config, as its receive library merges it with LayerZero's default
+// (getUlnConfig(old adapter, remote eid) at the block read), must say "no optional DVN" too; a default that gained an
+// optional DVN makes the old adapter wait for it while the new one does not. A getUlnConfig that reverts grants nothing.
 const RECV_ULN = 'receive ULN config (raw getAppUlnConfig)';
 const EXCEPTION = "0 inherited, 255 explicit, by the tracker's dated note";
-function receiveUlnException(ctx, old, nw, expected, actual) {
+async function receiveUlnException(ctx, old, nw, oldFacts, expected, actual) {
   const live = ctx.wiring?.destination;
-  if (old.chain !== ARB || old.kind !== 'adapter' || !live || typeof live !== 'object' || Number(live.chainId) !== ARB) return null;
+  if (old.chain !== ARB || old.kind !== 'adapter' || !live || typeof live !== 'object' || live.chainId !== ARB) return null;
+  // old.address is the pin's predecessor RECV_ADAPTER_EUR, in lower case
+  if (typeof live.adapter !== 'string' || lc(live.adapter) !== old.address) return null;
   if (typeof live.receiveOptionalDVNCount !== 'number' || live.receiveOptionalDVNCount !== 0) return null;
   const e = expected[RECV_ULN];
   const a = actual[RECV_ULN];
@@ -826,7 +837,12 @@ function receiveUlnException(ctx, old, nw, expected, actual) {
     && c.optionalDVNThreshold === '0' && Array.isArray(c.optionalDVNs) && c.optionalDVNs.length === 0;
   if (!none(e, '0') || !none(a, '255')) return null;
   if (!same({ ...e, optionalDVNCount: null }, { ...a, optionalDVNCount: null })) return null;
-  return `  EXCEPTION  ${old.name} (chain ${old.chain}): ${RECV_ULN}: optional DVN count 0 on the old adapter ${old.address}, 255 on the new adapter ${nw.address}: ${EXCEPTION} (${rel(FILES.publicTracker)}, wiring.destination.receiveOptionalDVNCount)`;
+  const recvLib = oldFacts['getReceiveLibrary.lib'];
+  if (!isAddr(recvLib)) return null;
+  const ch = ctx.chains[ARB];
+  const effective = await tryCall(ch, IF.lib, recvLib, 'getUlnConfig', [old.address, await remoteEid(ctx, ARB)]);
+  if (!none(effective, '0')) return null;
+  return `  EXCEPTION  ${old.name} (chain ${old.chain}): ${RECV_ULN}: optional DVN count 0 on the old adapter ${old.address} (its effective config, getUlnConfig on ${recvLib} at block ${ch.block}, holds no optional DVN), 255 on the new adapter ${nw.address}: ${EXCEPTION} (${rel(FILES.publicTracker)}, wiring.destination.receiveOptionalDVNCount)`;
 }
 
 async function runCompare(ctx, o) {
@@ -860,7 +876,7 @@ async function runCompare(ctx, o) {
     if (old.kind === 'wrapper') expected.paused = false;
     for (const label of Object.keys(expected)) if (/^policy vlei( #\d+)?: configOf\.rootAid$/.test(label)) expected[label] = ctx.newRoot;
     const actual = facts.get(`new:${nw.name}`).facts;
-    const excepted = receiveUlnException(ctx, old, nw, expected, actual);
+    const excepted = await receiveUlnException(ctx, old, nw, facts.get(`old:${old.name}`).facts, expected, actual);
     if (excepted) { console.log(excepted); expected[RECV_ULN] = actual[RECV_ULN]; }
     const c = compare(old.name, expected, actual, o.partial);
     diffs += c.diffs;

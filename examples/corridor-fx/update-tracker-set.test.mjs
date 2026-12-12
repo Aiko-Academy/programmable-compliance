@@ -1559,3 +1559,108 @@ test('control: the frozen tracker and the pin print only addresses, with or with
     }
   } finally { rmSync(tree, { recursive: true, force: true }); }
 });
+
+// R2b-2e: a refusal never echoes a value that is neither empty nor an address (the reviews of R2b-2d: with
+// `--extra "return_receiver=$PRIVATE_KEY"`, the shell expands the key and the refusal wrote it to stderr, and from there
+// to a log). A malformed argument is named by the part before "=", or as "a bare argument" when it has no "="; its value
+// is withheld. The same holds for a flag typed with a value, wherever it stands, and, before --extra, for a pair given
+// without --extra (the same refusal family). The 64-hex values are drawn at run time, never written in this file, and
+// the names are built from fragments; a failing assertion shows stderr with its hex runs masked.
+const hexRun = (bytes) => randomBytes(bytes).toString('hex');
+const KEY_NAME = ['deployer', 'key'].join('_');
+const FORGE_FLAG = ['--private', 'key'].join('-');
+/** Every run of 16 consecutive hex digits of the value (its 0x dropped), lower case: none may appear in stderr. */
+const hexWindows = (value) => (lc(value).replace(/^0x/, '').match(/[0-9a-f]{16,}/g) ?? [])
+  .flatMap((d) => Array.from({ length: d.length - 15 }, (_, i) => d.slice(i, i + 16)));
+const masked = (s) => s.replace(/[0-9a-fA-F]{16,}/g, (m) => `<${m.length} hex digits>`);
+function assertWithheld(r, args, value, name) {
+  const shown = JSON.stringify(args.map(masked));
+  assert.equal(r.status, 2, `${shown}: exit 2 (stdout: ${masked(r.stdout).slice(0, 160)})`);
+  assert.equal(r.stdout, '', `${shown}: nothing printed on stdout`);
+  assert.match(r.stderr, /refused/, `${shown}: a refusal on stderr`);
+  const leaked = hexWindows(value).filter((w) => lc(r.stderr).includes(w));
+  assert.equal(leaked.length, 0, `${shown}: stderr holds ${leaked.length} run(s) of 16 hex digits of the value: ${masked(r.stderr)}`);
+  if (name instanceof RegExp) assert.match(r.stderr, name, `${shown}: the refusal says ${name} (stderr: ${masked(r.stderr)})`);
+  else if (name) assert.ok(r.stderr.includes(name), `${shown}: the refusal names ${JSON.stringify(name)} (stderr: ${masked(r.stderr)})`);
+}
+
+// [what, the malformed argument and its value, what stderr names]. v is "0x" and 64 hex digits, drawn for each run.
+const WITHHELD_AFTER_EXTRA = [
+  ['a lower-case name holding a 64-hex value', (v) => [`${KEY_NAME}=${v}`, v], KEY_NAME],
+  ['a bare 0x and 64 hex digits', (v) => [v, v], /a bare argument/i],
+  ['a flag with a 64-hex value (--flag=)', (v) => [`--flag=${v}`, v], '--flag'],
+  ['forge\'s key flag typed by habit, with its value', (v) => [`${FORGE_FLAG}=${v}`, v], FORGE_FLAG],
+  ['a mixed-case name holding upper-case hex digits', (v) => [`Deployer_Key=0x${v.slice(2).toUpperCase()}`, v], 'Deployer_Key'],
+  ['a hyphenated name holding a 64-hex value', (v) => [`DEPLOYER-KEY=${v}`, v], 'DEPLOYER-KEY'],
+  ['an em-dash flag with a 64-hex value', (v) => [`${EM_DASH}signer=${v}`, v], `${EM_DASH}signer`],
+  ['a bare run of 64 hex digits without its 0x', (v) => [v.slice(2), v], /a bare argument/i],
+  ['no name before "=" and a 64-hex value', (v) => [`=${v}`, v], null],
+  ['a lower-case name holding 128 hex digits (a signature, oversized)', () => { const w = `0x${hexRun(64)}`; return [`${KEY_NAME}=${w}`, w]; }, KEY_NAME],
+];
+for (const [what, argOf, name] of WITHHELD_AFTER_EXTRA) {
+  test(`corridor-env, after --extra, refuses ${what} without echoing the value (exit 2, nothing printed, no run of 16 hex digits of it on stderr)`, () => {
+    const tree = treeCopy({ pin: pinFixture() });
+    try {
+      for (const head of [['--extra'], ['--redeploy', '--extra'], ['--extra', `EXTRA_ONE=${addr()}`]]) {
+        const [arg, value] = argOf(`0x${hexRun(32)}`);
+        const args = [...head, arg];
+        assertWithheld(envCli(tree, args), args, value, name);
+      }
+    } finally { rmSync(tree, { recursive: true, force: true }); }
+  });
+}
+
+// The same refusal family before --extra: a flag typed with a value, a pair given without --extra, a bare argument.
+const WITHHELD_BEFORE_EXTRA = [
+  ['a flag with a 64-hex value (--flag=), alone', (v) => [[`--flag=${v}`], v], '--flag'],
+  ['forge\'s key flag with its value, before --redeploy', (v) => [[`${FORGE_FLAG}=${v}`, '--redeploy'], v], FORGE_FLAG],
+  ['a pair with a variable name and a 64-hex value, without --extra', (v) => [[`DEPLOYER_KEY=${v}`], v], 'DEPLOYER_KEY'],
+  ['a lower-case pair with a 64-hex value, without --extra', (v) => [[`${KEY_NAME}=${v}`], v], KEY_NAME],
+  ['a bare 0x and 64 hex digits between --redeploy and --extra', (v) => [['--redeploy', v, '--extra', `EXTRA_ONE=${addr()}`], v], null],
+];
+for (const [what, argsOf, name] of WITHHELD_BEFORE_EXTRA) {
+  test(`corridor-env, before --extra, refuses ${what} without echoing the value (exit 2, nothing printed, no run of 16 hex digits of it on stderr)`, () => {
+    const tree = treeCopy({ pin: pinFixture() });
+    try {
+      const [args, value] = argsOf(`0x${hexRun(32)}`);
+      assertWithheld(envCli(tree, args), args, value, name);
+    } finally { rmSync(tree, { recursive: true, force: true }); }
+  });
+}
+
+// A value that is not hex is withheld too: a key in another encoding, or a passphrase, is neither empty nor an address.
+test('corridor-env, after --extra, refuses a lower-case name holding a value in base64 without echoing it (exit 2, nothing printed)', () => {
+  const tree = treeCopy({ pin: pinFixture() });
+  try {
+    for (const head of [['--extra'], ['--redeploy', '--extra']]) {
+      const value = randomBytes(33).toString('base64url');
+      const args = [...head, `${KEY_NAME}=${value}`];
+      const r = envCli(tree, args);
+      assertWithheld(r, args, value, KEY_NAME);
+      assert.ok(!r.stderr.includes(value), `${JSON.stringify(head)}: the refusal echoes the value (stderr: ${r.stderr.split(value).join('<the value>')})`);
+    }
+  } finally { rmSync(tree, { recursive: true, force: true }); }
+});
+
+test('control: after --extra, a variable name holding a 64-hex value is refused, the variable named, the value withheld (as R2b-2d made it)', () => {
+  const tree = treeCopy({ pin: pinFixture() });
+  try {
+    for (const head of [['--extra'], ['--redeploy', '--extra']]) {
+      const v = `0x${hexRun(32)}`;
+      const args = [...head, `DEPLOYER_KEY=${v}`];
+      assertWithheld(envCli(tree, args), args, v, /\bDEPLOYER_KEY\b/);
+    }
+  } finally { rmSync(tree, { recursive: true, force: true }); }
+});
+
+// R2b-2e: the usage line in the header. eval of an empty string returns 0, so `eval "$(node ...)"` runs on after a
+// refusal with whatever the shell held (stale .env values included), and `set -e` does not stop it. The header shows
+// the form that stops on a refusal, and no longer the other.
+test('corridor-env\'s header shows the usage out=$(node examples/corridor-fx/corridor-env.mjs ...) && eval "$out", not eval "$(node ...)"', () => {
+  const src = readFileSync(join(RACINE, 'examples', 'corridor-fx', 'corridor-env.mjs'), 'utf8').split('\n');
+  const header = src.slice(0, src.findIndex((l) => !/^(#!|\/\/)/.test(l))).join('\n');
+  assert.ok(header.length > 0, 'corridor-env.mjs opens with a comment header');
+  assert.match(header, /out=\$\(node examples\/corridor-fx\/corridor-env\.mjs\b[^)\n]*\) && eval "\$out"/,
+    `the header shows out=$(node examples/corridor-fx/corridor-env.mjs ...) && eval "$out"\n--- header\n${header}`);
+  assert.ok(!header.includes('eval "$(node'), `the header still shows eval "$(node ...)", which runs on after a refusal\n--- header\n${header}`);
+});

@@ -1,16 +1,21 @@
 #!/usr/bin/env node
-// Prints, for `eval "$(node examples/corridor-fx/corridor-env.mjs)"`, the NON-SECRET addresses that the FX
-// corridor's Foundry scripts read, taken from the tracer (single source): never from a stale
-// environment variable (BENEFICIARY, COMPOSER_ARBITRUM_FX in .env have already lied). No key is printed.
+// Prints the NON-SECRET addresses that the FX corridor's Foundry scripts read, taken from the tracer (single source):
+// never from a stale environment variable (BENEFICIARY, COMPOSER_ARBITRUM_FX in .env have already lied). No key is
+// printed. Usage, so that a refusal stops the shell before the eval (an eval of an empty substitution returns 0 and
+// would run on with whatever the shell held):
+//   out=$(node examples/corridor-fx/corridor-env.mjs ...) && eval "$out"
 //   --extra NAME=value   adds or replaces a variable (e.g. RETURN_RECEIVER=0x...)
 //   --redeploy            prints instead, from the pin file test-layerzero/deployments-leg/redeploy-neutral-tag.json,
 //                        MODEL_<NAME> for every predecessor and NEW_<NAME> for every successor recorded. Refused, with
 //                        nothing printed, when the pin file is absent, a name is pinned on both chains, or a value is
 //                        not an address.
 // Any other flag (the plan's old --reprise among them), and before --extra any argument that is not one of the two
-// flags, is refused, exit 2 with nothing printed: a silent fallback to the tracker's exports would let eval "$(...)" run
-// on with the wrong set. After --extra (given once, with at least one pair) every argument but --redeploy is NAME=value,
+// flags, is refused, exit 2 with nothing printed: a silent fallback to the tracker's exports would let the eval run on
+// with the wrong set. After --extra (given once, with at least one pair) every argument but --redeploy is NAME=value,
 // NAME matching [A-Z][A-Z0-9_]* and the value an address; anything else is refused, naming it.
+// A refusal never echoes a value that is neither empty nor an address (a key typed by mistake, or expanded by the shell
+// from a variable, must not reach a log): it names the part before "=", or "a bare argument" when the argument has no
+// "=" and holds a run of 16 or more hex digits; a bare word without such a run is named as typed.
 // What is printed goes to eval: every value printed is an address (0x and 40 hex digits). A tracker value that is not
 // one is refused, naming its variable; an absent or null tracker value is not printed.
 import { readFileSync } from 'node:fs';
@@ -67,18 +72,30 @@ function tracker() {
 }
 
 // --redeploy anywhere; after --extra, every other argument is a NAME=value pair. Before --extra, any other argument (a
-// word, a flag typed with an en or em dash, a NAME=value pair, an empty argument) is refused: ignored, it would let
-// eval "$(...)" run on with the tracker's set. After --extra, a bare word or "NAME=" dropped would leave a variable
-// unexported without a word, and a name that is not a variable name, or a value that is not an address, would reach
-// an export line.
+// word, a flag typed with an en or em dash, a NAME=value pair, an empty argument) is refused: ignored, it would let the
+// eval run on with the tracker's set. After --extra, a bare word or "NAME=" dropped would leave a variable unexported
+// without a word, and a name that is not a variable name, or a value that is not an address, would reach an export line.
 const USAGE = 'usage: corridor-env.mjs [--redeploy] [--extra NAME=0x<40 hex digits> ...]';
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 const VARIABLE = /^[A-Z][A-Z0-9_]*$/;
-for (const a of args) if (a.startsWith('-') && a !== '--redeploy' && a !== '--extra') refuse(`unknown flag ${a}; ${USAGE}`);
+const LONG_HEX = /[0-9a-fA-F]{16}/;
+/** How a refusal names an argument: as typed only when it can hold no secret (a bare word without a run of 16 hex
+ *  digits, or a pair whose value is empty or an address); else the part before "=" with the value withheld, or "a bare
+ *  argument". A part before "=" that holds such a run is withheld too. */
+function shown(a) {
+  const eq = a.indexOf('=');
+  if (eq < 0) return LONG_HEX.test(a) ? 'a bare argument holding a run of 16 or more hex digits (withheld)' : JSON.stringify(a);
+  const k = a.slice(0, eq);
+  const val = a.slice(eq + 1);
+  if (LONG_HEX.test(k)) return 'an argument whose part before "=" holds a run of 16 or more hex digits (withheld)';
+  if (val === '' || ADDRESS.test(val)) return JSON.stringify(a);
+  return k === '' ? 'an argument with nothing before "=" (its value withheld)' : `${JSON.stringify(k)}=<value withheld>`;
+}
+for (const a of args) if (a.startsWith('-') && a !== '--redeploy' && a !== '--extra') refuse(`unknown flag: ${shown(a)}; ${USAGE}`);
 const i = args.indexOf('--extra');
 if (i >= 0 && args.indexOf('--extra', i + 1) >= 0) refuse(`--extra is given twice (one --extra, then every NAME=value pair); ${USAGE}`);
 for (const a of i >= 0 ? args.slice(0, i) : args) {
-  if (a !== '--redeploy') refuse(`unexpected argument ${JSON.stringify(a)} before --extra (a NAME=value pair goes after --extra); ${USAGE}`);
+  if (a !== '--redeploy') refuse(`before --extra, ${shown(a)} is not a known flag (a NAME=value pair goes after --extra); ${USAGE}`);
 }
 const extra = [];
 for (const a of i >= 0 ? args.slice(i + 1) : []) {
@@ -86,10 +103,9 @@ for (const a of i >= 0 ? args.slice(i + 1) : []) {
   const eq = a.indexOf('=');
   const [k, val] = eq < 0 ? [a, ''] : [a.slice(0, eq), a.slice(eq + 1)];
   if (eq < 0 || !VARIABLE.test(k) || val === '') {
-    refuse(`after --extra, ${JSON.stringify(a)} is not NAME=value (NAME matching [A-Z][A-Z0-9_]*, the value not empty); ${USAGE}`);
+    refuse(`after --extra, ${shown(a)} is not NAME=value (NAME matching [A-Z][A-Z0-9_]*, the value not empty); ${USAGE}`);
   }
-  // the variable is named, its value is not echoed: a key typed by mistake must not reach a log
-  if (!ADDRESS.test(val)) refuse(`--extra ${k}: the value is not an address (0x and 40 hex digits); ${USAGE}`);
+  if (!ADDRESS.test(val)) refuse(`after --extra, ${shown(a)}: the value is not an address (0x and 40 hex digits); ${USAGE}`);
   extra.push([k, val]);
 }
 if (i >= 0 && !extra.length) refuse(`--extra with no NAME=value pair after it; ${USAGE}`);

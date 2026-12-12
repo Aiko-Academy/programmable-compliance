@@ -68,6 +68,17 @@
 //   255 is left open (R2b-10 round 2 carried "limited to the receive count on the destination side"): no test asks it.
 // - The probe cache (a probe failed on an RPC error is not kept) has no effect the command line can show: every RPC error
 //   ends the run with exit 2. No test here; a question for the lead.
+// Readings added by unit R2b-2e (the reviews of R2b-2d: the exception read the raw configs and the field alone), also
+// open to contest:
+// - Besides R2b-2d's conditions, the exception needs the OLD destination adapter's effective receive config, the one the
+//   receive library merges with LayerZero's default (getUlnConfig(old adapter, the Sepolia eid 40161) on the receive
+//   library the endpoint names for it, at the block read), at optional DVN count 0 with an empty optional list. A default
+//   that gained an optional DVN at or before the block read is a difference, with no exception line; a default that
+//   changes after the block read does not move the run (every state read of a chain is made at one block). The stub
+//   answers that config by remote eid and block, through getUlnConfig and through the endpoint's getConfig alike.
+// - wiring.destination.adapter must be the pin's predecessor RECV_ADAPTER_EUR; addresses compare without regard to case
+//   (the trackers mix checksummed and lower-case forms). Another address, the successor, or no adapter: no exception.
+// - wiring.destination.chainId must be 421614: the Sepolia chain id there, or none, gives no exception.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -420,7 +431,7 @@ const KIND = {
     defaultReceiveLibrary: (s, [eid]) => [Number(eid) === s.remoteEid ? s.defaultRecv : ZeroAddress],
     isSupportedEid: (s, [eid]) => [Number(eid) === s.remoteEid],
     receiveLibraryTimeout: () => [ZeroAddress, 0n],
-    getConfig: (s, [o, lib, eid, type], k) => [configBytes(k.ch, o, lib, eid, type)],
+    getConfig: (s, [o, lib, eid, type], k) => [configBytes(k.ch, o, lib, eid, type, k.block)],
     isRegisteredLibrary: () => [true], lzToken: () => [ZeroAddress], nativeToken: () => [ZeroAddress],
   },
   sendlib: {
@@ -432,7 +443,7 @@ const KIND = {
   },
   recvlib: {
     getAppUlnConfig: (s, [o]) => [s.raw[lc(o)] ?? ZERO_ULN],
-    getUlnConfig: (s, [o]) => [s.eff[lc(o)] ?? s.defEff],
+    getUlnConfig: (s, [o, eid], k) => [effOf(s, o, eid, k.block)],
   },
   token: {
     name: (s) => [s.name], symbol: (s) => [s.symbol], decimals: (s) => [s.decimals], totalSupply: (s) => [s.totalSupply], balanceOf: () => [0n],
@@ -448,12 +459,18 @@ function recvOf(s, o, eid) {
   if (Number(eid) !== s.remoteEid) throw reverted();
   return s.recv[lc(o)] ?? { lib: s.defaultRecv, isDefault: true };
 }
-function configBytes(ch, o, lib, eid, type) {
+function configBytes(ch, o, lib, eid, type, block) {
   const c = ch.contracts.get(lc(lib));
   if (!c || !['sendlib', 'recvlib'].includes(c.kind)) throw reverted();
   if (Number(type) === 1 && c.kind === 'sendlib') return ABI.encode(['tuple(uint32,address)'], [c.s.exec[lc(o)] ?? c.s.defExec]);
-  if (Number(type) === 2) return ABI.encode([ULN], [c.s.eff[lc(o)] ?? c.s.defEff]);
+  if (Number(type) === 2) return ABI.encode([ULN], [c.kind === 'recvlib' ? effOf(c.s, o, eid, block) : c.s.eff[lc(o)] ?? c.s.defEff]);
   throw reverted();
+}
+// The effective (default-merged) receive ULN config of an application, as ReceiveUln302.getUlnConfig answers it.
+// s.effHook(oapp, remote eid, block), set by a test, stands for LayerZero's default changing on one pathway from one
+// block on (R2b-2e); without it the answer is the one the fixture laid, as before.
+function effOf(s, o, eid, block) {
+  return s.effHook?.(lc(o), Number(eid), block) ?? s.eff[lc(o)] ?? s.defEff;
 }
 
 // Solidity's layout of a short string in storage: the bytes left-aligned, the length times two in the last byte.
@@ -2067,6 +2084,109 @@ test('batch 19, no exception: a tracker field that is not the number 0 ("0", nul
     assertNoException(r);
   }
 });
+
+// ── R2b-2e: the exception reads the old adapter's effective receive config and the adapter the tracker names ───────
+// The old destination adapter's receive side at optional DVN count 0 inherits LayerZero's default. If that default gains
+// an optional DVN before phase 9, the old adapter effectively waits for that DVN and the new one (255, explicitly none)
+// does not: the raw configs and the tracker's field are unchanged, yet the chains differ. And the tracker's field is the
+// word of its live wiring block only while that block describes the predecessor adapter on Arbitrum Sepolia.
+const OPT_DVN = syn('d0e5', 3); // the optional DVN a default gains
+/** LayerZero's default receive config for the Sepolia pathway (remote eid 40161) on Arbitrum's receive library gains an
+ *  optional DVN list from block `from` on. Every adapter whose raw receive config inherits (optional count 0) then reads
+ *  it merged, as ReceiveUln302.getUlnConfig merges it: its own confirmations and required DVNs, the default's optional
+ *  part. An adapter at 255 (explicitly none) is not touched, nor is any other pathway. `count` and `threshold` default to
+ *  a well-formed list; a test passes others to stand for an answer that does not hold together. */
+function defaultGains(world, { from = HEAD[ARB] - 1000, optionalDVNs = [lc(OPT_DVN)], count = optionalDVNs.length, threshold = count ? 1 : 0 } = {}) {
+  const rl = st(world, ARB, WIRE[ARB].recv);
+  rl.effHook = (o, eid, block) => {
+    const raw = rl.raw[o];
+    if (eid !== EID[SEP] || block < from || !raw || Number(raw[2]) !== 0) return undefined;
+    return [raw[0], raw[1], count, threshold, raw[4], optionalDVNs];
+  };
+}
+/** The batch-19 world as R2-c will read it in phase 9, the exception granted today: the old receive side at 0, the new
+ *  at 255, the tracker's field 0 beside its note, wiring.destination naming the predecessor adapter on chain 421614. */
+function batch19World() {
+  const world = makeWorld('final');
+  liveReceiveInherits(world);
+  trackerRecords(world, 0);
+  return world;
+}
+const READ_PARTIAL = ['--partial', '--after', `${ARB}:${HEAD[ARB] - 8}`];
+
+for (const [mode, args] of [['final mode', []], ['--partial --after', READ_PARTIAL]]) {
+  test(`batch 19, effective config (${mode}): LayerZero's default gained an optional DVN before the block read, so the old adapter effectively holds one (count 1, one optional DVN): a named difference (exit 1), no exception line`, async () => {
+    const world = batch19World();
+    defaultGains(world);
+    const r = await play(world, args);
+    assertDifference(r, RECV_ULN_D);
+    assertNoException(r);
+  });
+}
+
+// Answers that do not hold together (a count without its list, a list without its count) are not "no optional DVN".
+const EFFECTIVE_NOT_NONE = [
+  ['an optional DVN count of 1 with an empty optional list', { count: 1, threshold: 1, optionalDVNs: [] }],
+  ['an optional DVN count of 0 with one optional DVN listed', { count: 0, threshold: 0, optionalDVNs: [lc(OPT_DVN)] }],
+  ['two optional DVNs, threshold 1', { optionalDVNs: [lc(OPT_DVN), syn('d0e5', 4)], count: 2, threshold: 1 }],
+];
+for (const [what, eff] of EFFECTIVE_NOT_NONE) {
+  test(`batch 19, effective config: the old adapter's effective receive config with ${what} is a named difference (exit 1), no exception line`, async () => {
+    const world = batch19World();
+    defaultGains(world, eff);
+    const r = await play(world, []);
+    assertDifference(r, RECV_ULN_D);
+    assertNoException(r);
+  });
+}
+
+test('control: the default gains its optional DVN only after the block read (head minus 7): the run reads one block, the exception holds, 0 difference', async () => {
+  const world = batch19World();
+  defaultGains(world, { from: HEAD[ARB] - 7 });
+  const r = await play(world, []);
+  assertZero(r);
+  assertOneException(r);
+});
+
+// wiring.destination must describe the predecessor adapter: the field is the tracker's word about that adapter only.
+const ADAPTER_NOT_PREDECESSOR = [
+  ['another address', (b) => { b.adapter = syn('ad0b', 1); }],
+  ['the successor adapter (a wiring block already moved to the new pair)', (b) => { b.adapter = NEW.A_D; }],
+  ['no adapter', (b) => { delete b.adapter; }],
+];
+for (const [what, edit] of ADAPTER_NOT_PREDECESSOR) {
+  test(`batch 19, adapter: wiring.destination.adapter is ${what}, not the pin's predecessor RECV_ADAPTER_EUR: a named difference (exit 1), no exception line`, async () => {
+    const world = batch19World();
+    edit(world.publicTracker.wiring.destination);
+    const r = await play(world, []);
+    assertDifference(r, RECV_ULN_D);
+    assertNoException(r);
+  });
+}
+
+test('control: wiring.destination.adapter written in lower case is still the predecessor (the pin holds it checksummed): the exception holds, 0 difference', async () => {
+  const world = batch19World();
+  assert.notEqual(world.pin.predecessor[ARB].RECV_ADAPTER_EUR, lc(OLD.A_D), 'fixture: the pin carries upper-case letters');
+  world.publicTracker.wiring.destination.adapter = lc(OLD.A_D);
+  const r = await play(world, []);
+  assertZero(r);
+  assertOneException(r);
+});
+
+// The chain id of the live wiring block: untested by R2b-2d (a reader without the check kept every test green).
+const NOT_ARBITRUM = [
+  ['the Sepolia chain id', (b) => { b.chainId = SEP; }],
+  ['absent', (b) => { delete b.chainId; }],
+];
+for (const [what, edit] of NOT_ARBITRUM) {
+  test(`batch 19, chain: wiring.destination.chainId ${what}, not 421614: a named difference (exit 1), no exception line`, async () => {
+    const world = batch19World();
+    edit(world.publicTracker.wiring.destination);
+    const r = await play(world, []);
+    assertDifference(r, RECV_ULN_D);
+    assertNoException(r);
+  });
+}
 
 // Last: the slow witness started in the background above.
 test('rate limit: an endpoint that keeps answering 429 fails the run (exit 2) after seven refusals of one request, backing off', async () => {
