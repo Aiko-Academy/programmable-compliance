@@ -84,3 +84,6 @@ jobs:
       - name: Tests of the redeploy step table
         # reads the compiled scripts with forge inspect under FOUNDRY_PROFILE=lz: after the build above
         run: node --test test-layerzero/run-step-table.test.mjs
+      - name: Tests of the demo readers and the corridor examples
+        # every chain they read is a local stub: no RPC variable and no key is needed
+        run: node --test scripts/demo/ examples/corridor-fx/
