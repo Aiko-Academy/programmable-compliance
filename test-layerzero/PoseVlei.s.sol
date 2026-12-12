@@ -5,6 +5,11 @@ import {Script, console2} from "forge-std/Script.sol";
 import {AtelierPolicyManager} from "./AtelierPolicies.sol";
 import {VleiAttestationPolicy} from "./VleiAttestationPolicy.sol";
 
+/// @notice The one getter of a corridor wrapper the redeploy reads.
+interface IVleiSubject {
+    function policyManager() external view returns (address);
+}
+
 /// @title PoseVlei
 /// @notice Installs the vLEI policy on a corridor wrapper: deployment, verifier, configuration, installation at the end of the
 ///         list (after requirements, binding, validator and sanctions) on `transfer` and `transferFrom`. Reversible action:
@@ -16,9 +21,55 @@ import {VleiAttestationPolicy} from "./VleiAttestationPolicy.sol";
 ///         ECR = 4, agent = 8), MAX_AGE (seconds), ROOT_AID (keccak256 of the AID of the pinned root), TERMS_HASH (fingerprint of the reliance
 ///         terms document), ALLOCATION (1 to 4), DISPUTE_REF (fingerprint of the dispute reference), VLEI_VERIFIER (address
 ///         of the attester, never its key), CONDUIT (optional: an infrastructure address that is not screened).
+///
+///         The redeploy under a new root, run by test-layerzero/run-step.mjs, one broadcast per function, both
+///         broadcasting as SIGNER (Sepolia and Arbitrum Sepolia only):
+///         - `deployPolicy()`: one CREATE, `new VleiAttestationPolicy(<manager of NEW_WRAP>, SIGNER)`, then
+///           `POSE VLEI_POLICY=<address>`. It configures nothing.
+///         - `configurePolicy()`: the model's configuration (MODEL_POLICY.configOf(MODEL_WRAP), enabled) set on NEW_POLICY
+///           for NEW_WRAP with the root replaced by keccak256 of the rootAid of vlei/sorties/config-verificateur.json,
+///           refused if it equals the model's; each VERIFIERS entry registered; each CONDUITS pair mapped; NEW_POLICY
+///           appended last on `transfer` and `transferFrom` with the model's parameter names, only while NEW_WRAP's list
+///           is MODEL_WRAP's up to that position. It sends only what differs: a rerun sends nothing.
+///         The model wrapper and the old policy are only read: the old policy belongs to another account. Every value
+///         comes from a getter or from the root file. Each refusal reverts before any write and names what it refused.
+///
+///         Env of both: SIGNER (the owner of the manager, the address that signs), MODEL_WRAP (the predecessor wrapper),
+///         MODEL_POLICY (the predecessor vLEI policy, last in MODEL_WRAP's lists), NEW_WRAP (the successor wrapper, on
+///         the model's manager). Env of `configurePolicy()` also: NEW_POLICY (owned by SIGNER, on the same manager),
+///         VERIFIERS (addresses joined by commas, each a verifier of MODEL_POLICY; empty is refused), CONDUITS (`old:new`
+///         address pairs joined by commas, each old a conduit of MODEL_POLICY for MODEL_WRAP; empty maps nothing).
 contract PoseVlei is Script {
     bytes4 private constant SEL_TRANSFER = 0xa9059cbb;
     bytes4 private constant SEL_TRANSFER_FROM = 0x23b872dd;
+    uint256 private constant SEPOLIA = 11155111;
+    uint256 private constant ARBITRUM_SEPOLIA = 421614;
+    /// The verifier configuration of the re-issued test ecosystem: its rootAid is the root the new policy pins.
+    string private constant ROOT_FILE = "vlei/sorties/config-verificateur.json";
+
+    /// The redeploy's inputs, checked by `_model()`.
+    struct Model {
+        address signer;
+        address modelWrap;
+        address modelPolicy;
+        address newWrap;
+        AtelierPolicyManager manager; // the manager of MODEL_WRAP, of MODEL_POLICY and of NEW_WRAP
+    }
+
+    /// What `configurePolicy()` sends: only what differs from the chain.
+    struct Plan {
+        address signer;
+        address newWrap;
+        VleiAttestationPolicy policy;
+        AtelierPolicyManager manager;
+        address[] verifiers; // to register
+        address[] conduits; // to set for NEW_WRAP
+        bool config; // whether setConfig is sent
+        VleiAttestationPolicy.Config c; // the model's configuration with the new root
+        bool[2] append; // transfer, transferFrom
+        bytes32[][2] names; // the model's parameter names, per selector
+        uint256 writes;
+    }
 
     function poser() external {
         AtelierPolicyManager mgr = AtelierPolicyManager(vm.envAddress("MANAGER"));
@@ -63,5 +114,276 @@ contract PoseVlei is Script {
         }
         vm.stopBroadcast();
         console2.log(string.concat("REMOVED VleiAttestationPolicy=", vm.toString(pol)));
+    }
+
+    /// @notice Creates the successor vLEI policy on the model's manager, owned by SIGNER. One broadcast, one CREATE.
+    function deployPolicy() external {
+        Model memory m = _model();
+        vm.startBroadcast(m.signer);
+        VleiAttestationPolicy pol = new VleiAttestationPolicy(address(m.manager), m.signer);
+        vm.stopBroadcast();
+        console2.log(string.concat("POSE VLEI_POLICY=", vm.toString(address(pol))));
+    }
+
+    /// @notice Sets NEW_POLICY for NEW_WRAP as the model is set, under the new root, then appends it. One broadcast,
+    ///         holding only what differs from the chain.
+    function configurePolicy() external {
+        Plan memory p = _plan();
+        if (p.writes == 0) {
+            console2.log("configurePolicy: NEW_POLICY already holds the model's configuration and its place, nothing to send");
+            return;
+        }
+        vm.startBroadcast(p.signer);
+        for (uint256 i; i < p.verifiers.length; ++i) {
+            p.policy.setVerifier(p.verifiers[i], true);
+        }
+        if (p.config) {
+            VleiAttestationPolicy.Config memory c = p.c;
+            p.policy.setConfig(p.newWrap, c.side, c.maxAge, c.roleMask, c.rootAid, c.termsHash, c.allocation, c.disputeRef);
+        }
+        for (uint256 i; i < p.conduits.length; ++i) {
+            p.policy.setConduit(p.newWrap, p.conduits[i], true);
+        }
+        bytes4[2] memory sels = [SEL_TRANSFER, SEL_TRANSFER_FROM];
+        for (uint256 k; k < 2; ++k) {
+            if (p.append[k]) p.manager.addPolicy(p.newWrap, sels[k], address(p.policy), p.names[k]);
+        }
+        vm.stopBroadcast();
+        console2.log(string.concat("configurePolicy: ", vm.toString(p.writes), " transaction(s) from SIGNER in this broadcast"));
+    }
+
+    // ── the redeploy's checks: static reads only, every refusal before any write ─────────────────────────────
+
+    /// The chain, SIGNER, the model and NEW_WRAP: MODEL_POLICY is last in MODEL_WRAP's lists, the three share one
+    /// manager, and SIGNER owns it.
+    function _model() internal view returns (Model memory m) {
+        if (block.chainid != SEPOLIA && block.chainid != ARBITRUM_SEPOLIA) {
+            revert(string.concat("PoseVlei: chain ", vm.toString(block.chainid), " is outside the corridor (11155111, 421614)"));
+        }
+        m.signer = _address("SIGNER");
+        m.modelWrap = _contract("MODEL_WRAP");
+        m.modelPolicy = _contract("MODEL_POLICY");
+        m.newWrap = _contract("NEW_WRAP");
+        if (m.newWrap == m.modelWrap) revert("PoseVlei: NEW_WRAP is MODEL_WRAP");
+
+        address manager = IVleiSubject(m.modelWrap).policyManager();
+        if (manager == address(0)) revert("PoseVlei: MODEL_WRAP has no manager");
+        m.manager = AtelierPolicyManager(manager);
+        address newManager = IVleiSubject(m.newWrap).policyManager();
+        if (newManager == address(0)) revert("PoseVlei: NEW_WRAP has no manager");
+        if (newManager != manager) {
+            revert(
+                string.concat(
+                    "PoseVlei: NEW_WRAP's manager ", vm.toString(newManager), " is not MODEL_WRAP's manager ", vm.toString(manager)
+                )
+            );
+        }
+        _isLast(m, SEL_TRANSFER, "transfer");
+        _isLast(m, SEL_TRANSFER_FROM, "transferFrom");
+        if (VleiAttestationPolicy(m.modelPolicy).policyManager() != manager) {
+            revert("PoseVlei: MODEL_POLICY's manager is not MODEL_WRAP's manager");
+        }
+        address managerOwner = m.manager.owner();
+        if (managerOwner != m.signer) {
+            revert(
+                string.concat(
+                    "PoseVlei: SIGNER ", vm.toString(m.signer), " is not the owner of the manager (", vm.toString(managerOwner), ")"
+                )
+            );
+        }
+    }
+
+    /// MODEL_POLICY must be the last entry of MODEL_WRAP's list for `sel`.
+    function _isLast(Model memory m, bytes4 sel, string memory selName) internal view {
+        address[] memory list = m.manager.getPolicies(m.modelWrap, sel);
+        if (list.length == 0 || list[list.length - 1] != m.modelPolicy) {
+            revert(
+                string.concat(
+                    "PoseVlei: MODEL_POLICY ", vm.toString(m.modelPolicy), " is not the last entry of MODEL_WRAP's ", selName, " list"
+                )
+            );
+        }
+    }
+
+    /// What configurePolicy() sends, once every input has passed.
+    function _plan() internal view returns (Plan memory p) {
+        Model memory m = _model();
+        p.signer = m.signer;
+        p.newWrap = m.newWrap;
+        p.manager = m.manager;
+        p.policy = VleiAttestationPolicy(_contract("NEW_POLICY"));
+        if (p.policy.policyManager() != address(m.manager)) revert("PoseVlei: NEW_POLICY's manager is not NEW_WRAP's manager");
+        address policyOwner = p.policy.owner();
+        if (policyOwner != m.signer) {
+            revert(
+                string.concat("PoseVlei: SIGNER ", vm.toString(m.signer), " does not own NEW_POLICY (owner ", vm.toString(policyOwner), ")")
+            );
+        }
+
+        VleiAttestationPolicy model = VleiAttestationPolicy(m.modelPolicy);
+        p.c = model.configOf(m.modelWrap);
+        if (!p.c.enabled) revert("PoseVlei: MODEL_POLICY's configuration for MODEL_WRAP is disabled: nothing to copy");
+        bytes32 root = _fileRoot();
+        if (root == p.c.rootAid) {
+            revert(string.concat("PoseVlei: the root of ", ROOT_FILE, " equals MODEL_POLICY's root: the redeploy needs a new root"));
+        }
+        p.c.rootAid = root;
+        p.config = keccak256(abi.encode(p.policy.configOf(m.newWrap))) != keccak256(abi.encode(p.c));
+
+        p.verifiers = _verifiers(model, p.policy);
+        p.conduits = _conduits(m, model, p.policy);
+        (p.append[0], p.names[0]) = _slot(m, address(p.policy), SEL_TRANSFER, "transfer");
+        (p.append[1], p.names[1]) = _slot(m, address(p.policy), SEL_TRANSFER_FROM, "transferFrom");
+
+        p.writes = p.verifiers.length + p.conduits.length;
+        if (p.config) ++p.writes;
+        if (p.append[0]) ++p.writes;
+        if (p.append[1]) ++p.writes;
+    }
+
+    /// keccak256 of the rootAid string of ROOT_FILE.
+    function _fileRoot() internal view returns (bytes32) {
+        string memory aid = vm.parseJsonString(vm.readFile(ROOT_FILE), ".rootAid");
+        if (bytes(aid).length == 0) revert(string.concat("PoseVlei: ", ROOT_FILE, " has an empty rootAid"));
+        return keccak256(bytes(aid));
+    }
+
+    /// VERIFIERS, each a verifier of the model; returns those NEW_POLICY does not hold yet.
+    function _verifiers(VleiAttestationPolicy model, VleiAttestationPolicy policy)
+        internal
+        view
+        returns (address[] memory missing)
+    {
+        string memory raw = vm.envString("VERIFIERS");
+        if (bytes(raw).length == 0) {
+            revert("PoseVlei: VERIFIERS is empty: a vLEI policy with no verifier refuses every transfer");
+        }
+        string[] memory parts = vm.split(raw, ",");
+        address[] memory all = new address[](parts.length);
+        uint256 n;
+        for (uint256 i; i < parts.length; ++i) {
+            address v = _parse("VERIFIERS", parts[i]);
+            if (!model.isVerifier(v)) {
+                revert(string.concat("PoseVlei: VERIFIERS: ", vm.toString(v), " is not a verifier of MODEL_POLICY"));
+            }
+            _unique("VERIFIERS", all, i, v);
+            all[i] = v;
+            if (!policy.isVerifier(v)) ++n;
+        }
+        missing = new address[](n);
+        n = 0;
+        for (uint256 i; i < all.length; ++i) {
+            if (!policy.isVerifier(all[i])) missing[n++] = all[i];
+        }
+    }
+
+    /// CONDUITS, `old:new` pairs, each old a conduit of the model for MODEL_WRAP and each new a contract; returns the
+    /// new ones NEW_POLICY does not hold yet for NEW_WRAP. Empty maps nothing.
+    function _conduits(Model memory m, VleiAttestationPolicy model, VleiAttestationPolicy policy)
+        internal
+        view
+        returns (address[] memory missing)
+    {
+        string memory raw = vm.envString("CONDUITS");
+        if (bytes(raw).length == 0) return new address[](0);
+        string[] memory pairs = vm.split(raw, ",");
+        address[] memory all = new address[](pairs.length);
+        uint256 n;
+        for (uint256 i; i < pairs.length; ++i) {
+            string[] memory pair = vm.split(pairs[i], ":");
+            if (pair.length != 2) revert("PoseVlei: CONDUITS holds an entry that is not an old:new address pair");
+            address old = _parse("CONDUITS", pair[0]);
+            address next = _parse("CONDUITS", pair[1]);
+            if (!model.isConduit(m.modelWrap, old)) {
+                revert(
+                    string.concat("PoseVlei: CONDUITS: ", vm.toString(old), " is not a conduit of MODEL_POLICY for MODEL_WRAP")
+                );
+            }
+            if (next == old) revert(string.concat("PoseVlei: CONDUITS: ", vm.toString(old), " is mapped to itself"));
+            if (next.code.length == 0) {
+                revert(string.concat("PoseVlei: CONDUITS: the new conduit ", vm.toString(next), " has no code on this chain"));
+            }
+            _unique("CONDUITS", all, i, next);
+            all[i] = next;
+            if (!policy.isConduit(m.newWrap, next)) ++n;
+        }
+        missing = new address[](n);
+        n = 0;
+        for (uint256 i; i < all.length; ++i) {
+            if (!policy.isConduit(m.newWrap, all[i])) missing[n++] = all[i];
+        }
+    }
+
+    /// Whether NEW_POLICY must be appended to NEW_WRAP's list for `sel`, and the model's parameter names. That list must
+    /// be MODEL_WRAP's up to MODEL_POLICY's position (NEW_POLICY is then appended), or that followed by NEW_POLICY with
+    /// the model's names (nothing is sent). Anything else is refused.
+    function _slot(Model memory m, address policy, bytes4 sel, string memory selName)
+        internal
+        view
+        returns (bool append, bytes32[] memory names)
+    {
+        address[] memory model = m.manager.getPolicies(m.modelWrap, sel);
+        address[] memory list = m.manager.getPolicies(m.newWrap, sel);
+        uint256 at = model.length - 1; // MODEL_POLICY's position: last, checked by _model()
+        bool done = list.length == model.length && list[at] == policy;
+        if (!done && list.length != at) {
+            revert(
+                string.concat(
+                    "PoseVlei: NEW_WRAP's ",
+                    selName,
+                    " list holds ",
+                    vm.toString(list.length),
+                    " policies; NEW_POLICY goes at position ",
+                    vm.toString(at),
+                    ", after MODEL_WRAP's first ",
+                    vm.toString(at)
+                )
+            );
+        }
+        for (uint256 i; i < at; ++i) {
+            if (list[i] != model[i]) {
+                revert(
+                    string.concat("PoseVlei: NEW_WRAP's ", selName, " list differs from MODEL_WRAP's at index ", vm.toString(i))
+                );
+            }
+        }
+        names = m.manager.getPolicyParameterNames(m.modelWrap, sel, m.modelPolicy);
+        if (done) {
+            bytes32[] memory have = m.manager.getPolicyParameterNames(m.newWrap, sel, policy);
+            if (keccak256(abi.encode(have)) != keccak256(abi.encode(names))) {
+                revert(string.concat("PoseVlei: NEW_POLICY sits last in NEW_WRAP's ", selName, " list with other parameter names than the model's"));
+            }
+        }
+        append = !done;
+    }
+
+    /// The address in variable `name`, required.
+    function _address(string memory name) internal view returns (address) {
+        string memory raw = vm.envString(name);
+        if (bytes(raw).length == 0) revert(string.concat("PoseVlei: ", name, " is required"));
+        return _parse(name, raw);
+    }
+
+    /// The address in variable `name`, required, with code on this chain.
+    function _contract(string memory name) internal view returns (address a) {
+        a = _address(name);
+        if (a.code.length == 0) {
+            revert(string.concat("PoseVlei: ", name, " ", vm.toString(a), " has no code on chain ", vm.toString(block.chainid)));
+        }
+    }
+
+    function _parse(string memory name, string memory raw) internal pure returns (address) {
+        try vm.parseAddress(raw) returns (address a) {
+            return a;
+        } catch {
+            revert(string.concat("PoseVlei: ", name, " holds an entry that is not an address"));
+        }
+    }
+
+    /// Refuses `a` if it is among the first `count` entries of `seen`.
+    function _unique(string memory name, address[] memory seen, uint256 count, address a) internal pure {
+        for (uint256 j; j < count; ++j) {
+            if (seen[j] == a) revert(string.concat("PoseVlei: ", name, " names ", vm.toString(a), " twice"));
+        }
     }
 }
