@@ -6,6 +6,8 @@
 //   successorsUsed(row, ctx)  the pin successors the row uses, [{ chain, name }] (environment, checks, conduit mappings)
 //   chainsRead(row)           the chains whose RPC the row reads
 //   checksOf(row, ctx)        the chain reads to make before forge, [{ chain, kind, to, getter, arg, expect }]
+//   readsOf(row, ctx)         the chain reads whose answers ctx.reads hands back, [{ chain, to, getter }] (handover only)
+//   checksBeforeKey(row, ctx) the checks of checksOf that need no signer, made before any key (handover only: X4)
 //   provenance(s, ctx)        P1 to P3 for one successor { chain, name }: recorded by update-tracker-set, the signer's CREATE
 // The module names no module, reads no file, no variable and no network: run-step loads it after its tree check, so its
 // bytes are proved equal to the index before it runs, and hands it parsed copies:
@@ -610,14 +612,34 @@ export function chainsRead(row) {
 export function checksOf(row, ctx) {
   const r = tableRow(row);
   checkContext(ctx);
-  return checkSpecs(r).map((c) => ({
-    chain: chainOfCheck(r, c),
-    kind: c.kind,
-    to: valueOf(ctx, r, c.to),
-    getter: c.getter ?? null,
-    arg: c.arg === undefined ? null : valueOf(ctx, r, c.arg),
-    expect: c.expect === undefined ? null : valueOf(ctx, r, c.expect),
-  }));
+  return checkSpecs(r).map((c) => resolvedCheck(ctx, r, c));
+}
+
+/** One check of `row`, resolved as checksOf returns it. */
+const resolvedCheck = (ctx, row, c) => ({
+  chain: chainOfCheck(row, c),
+  kind: c.kind,
+  to: valueOf(ctx, row, c.to),
+  getter: c.getter ?? null,
+  arg: c.arg === undefined ? null : valueOf(ctx, row, c.arg),
+  expect: c.expect === undefined ? null : valueOf(ctx, row, c.expect),
+});
+
+/** The chain reads the runner makes before any key, resolved: [{ chain, to, getter }], the handover rows' owner read
+ *  R(of, getter) on the step chain, none for another row. The runner hands their answers back in ctx.reads. */
+export function readsOf(row, ctx) {
+  const r = tableRow(row);
+  checkContext(ctx);
+  return (r.reads ?? []).map((d) => ({ chain: r.chain, to: valueOf(ctx, r, d.of), getter: d.getter }));
+}
+
+/** X4 before any key: the handover rows' witness, then their settings, resolved as checksOf resolves them, from
+ *  ctx.reads and without the signer (none of them names it; ownerRead leaves its signer check to resolveEnv once the
+ *  signer is derived). checksOf returns them again, after the row's checks. None for another row. */
+export function checksBeforeKey(row, ctx) {
+  const r = tableRow(row);
+  checkContext(ctx);
+  return [...(r.witness ?? []), ...(r.settings ?? [])].map((c) => resolvedCheck(ctx, r, c));
 }
 
 /** P1 to P3 for one successor { chain, name }: the pin records it (P1); the private tracker holds exactly one

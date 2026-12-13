@@ -49,9 +49,13 @@
 // tree, the fake solc into its HOME, as the contract below says.
 // R2b-3e (the lead's rulings of 2026-12-13, before R2-c's first broadcast): a keyless `run-step <step> --close` for a
 // broadcast log left without a footer, update-tracker-set recording the closed log; forge's argv pinned whole, the one
-// run-step.forge.test.mjs runs with the real forge; every PATH folder scanned before git's hit held to rule F; the node's
-// error text through scripts/demo/server-text.mjs. The fake forge can print lines of a script (a POSE line), and the
-// stub answers the transaction reads update-tracker-set makes.
+// run-step.forge.test.mjs runs with the real forge; every child run-step starts handed a PATH whose first entry is the
+// checked git's own folder, the caller's PATH following unchanged, and no folder of PATH walked for that (the lead's
+// ruling of 2026-12-13 03:47 UTC); the node's error text through scripts/demo/server-text.mjs. The fake forge can print
+// lines of a script (a POSE line), and the stub answers the transaction reads update-tracker-set makes.
+// R2b-12d (plan R2b-12 unit U4, the lead's rulings of 2026-12-13): the two handover rows run: NEW_OWNER and
+// HANDOVER_CONFIRM read on chain, accepted under the witness rule and the settings check, both before any key; and the
+// three findings carried from the R2b-3e review (the checked git reached through a link, C2's message, these comments).
 // Run: node --test test-layerzero/run-step.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -545,10 +549,11 @@ async function makeFixture({ sealed = false, successors = false, origin = ORIGIN
   const sepolia = await stub(SEPOLIA);
   const arbitrum = await stub(ARBITRUM);
   const env = {
-    // R2b-3e: the fake forge's folder, then the folder of the git this machine's PATH finds first, then that PATH: run-step
-    // holds every folder it scans before git's hit to rule F, and no folder of the host's PATH may come before git there
-    // (measured 2026-12-13 on macOS 27.2.1: /System/Cryptexes/App/usr/bin, before /usr/bin in the default PATH, lies
-    // through /System/Volumes/Preboot/Cryptexes, a folder of mode 777)
+    // R2b-3e: the fake forge's folder, then the folder of the git this machine's PATH finds first, then that PATH, so that
+    // the git run-step checks is the host's first git. run-step walks no PATH folder before git's hit (the lead's ruling of
+    // 2026-12-13 03:47 UTC): it hands every child a PATH whose first entry is the checked git's own folder, the caller's
+    // PATH following unchanged (measured 2026-12-13 on macOS 27.2.1: /System/Cryptexes/App/usr/bin, before /usr/bin in
+    // the default PATH, lies through /System/Volumes/Preboot/Cryptexes, a folder of mode 777)
     PATH: `${bin}:${HOST_GIT_FOLDER}:${process.env.PATH}`,
     HOME: home,
     ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}),
@@ -4587,6 +4592,16 @@ function goldenEnvOf(id, news) {
       SIGNER: S, MODEL_WRAP: sep.WRAP_SRC, MODEL_POLICY: sep.VLEI_POLICY_SRC, NEW_WRAP: nsep.WRAP_SRC,
       NEW_POLICY: nsep.VLEI_POLICY_SRC, VERIFIERS: LITERAL.VERIFIER_SEP, CONDUITS: `${sep.RETURN_RECEIVER}:${nsep.RETURN_RECEIVER}`,
     },
+    // R2b-12d: rows 28 and 29 (plan section 6), NEW_OWNER and HANDOVER_CONFIRM the old adapter's owner() read on the step
+    // chain, which the fixture's chains answer with the test Safe; no gas amounts (WireLZ handover() reads none)
+    'handover-src': {
+      SIGNER: S, LOCAL_ADAPTER: nsep.SRC_ADAPTER_FX, REMOTE_ADAPTER: narb.RECV_ADAPTER_EUR, EXTRA_REQUIRED_DVN: LITERAL.DVN_SOURCE,
+      NEW_OWNER: LITERAL.TEST_SAFE, HANDOVER_CONFIRM: LITERAL.TEST_SAFE,
+    },
+    'handover-dest': {
+      SIGNER: S, LOCAL_ADAPTER: narb.RECV_ADAPTER_EUR, REMOTE_ADAPTER: nsep.SRC_ADAPTER_FX, EXTRA_REQUIRED_DVN: LITERAL.DVN_DESTINATION,
+      NEW_OWNER: LITERAL.TEST_SAFE, HANDOVER_CONFIRM: LITERAL.TEST_SAFE,
+    },
   }[id];
   assert.ok(golden, `fixture: no golden environment for ${id}`);
   return golden;
@@ -5385,17 +5400,12 @@ test('R2b-12c: an unknown step is refused after the tree check: a well-formed un
   });
 });
 
-test('R2b-12c: the handover rows are refused as not wired (step), simulation and broadcast, before any key, with every successor recorded', async () => {
-  await withTableFixture({}, async (fx) => {
-    for (const id of ['handover-src', 'handover-dest']) {
-      fx.at(id);
-      await refusedAs(fx, SIM(id), id, ['step'], { beforeKey: true, pattern: /not wired/i });
-      await refusedAs(fx, BROADCAST(id), `${id} --broadcast`, ['step'], { beforeKey: true, pattern: /not wired/i });
-    }
-  });
-});
+// R2b-12d item 6: U3's test "the handover rows are refused as not wired (step)" stood here; the handover rows now run
+// (their reads, witness and settings are wired), and their tests are in the R2b-12d section at the end of this file.
 
-test('R2b-12c: a row carrying a field the runner does not implement (witness, or one no runner knows) is refused (step) before any key, naming the field; the same row without it is accepted', async () => {
+// R2b-12d item 6: the field this test planted was `witness`, which run-step now implements (the handover rows carry it);
+// `later`, a list of checks under a name no runner knows, takes its place beside `note`.
+test('R2b-12c: a row carrying a field the runner does not implement (a check list under a name no runner knows, or a note) is refused (step) before any key, naming the field; the same row without it is accepted', async () => {
   await withTableFixture({ sealed: false }, async (fx) => {
     const rel = 'test-layerzero/run-step-table.mjs';
     const p = join(fx.repo, rel);
@@ -5408,7 +5418,7 @@ test('R2b-12c: a row carrying a field the runner does not implement (witness, or
       fx.git(['commit', '-q', '--no-verify', '-m', message, '--', rel]);
       normalize(fx.repo);
     };
-    for (const [field, line] of [['witness', "    witness: [hasCode(N('WRAP_SRC'))],\n"], ['note', "    note: 'a field no runner knows',\n"]]) {
+    for (const [field, line] of [['later', "    later: [hasCode(N('WRAP_SRC'))],\n"], ['note', "    note: 'a field no runner knows',\n"]]) {
       commit(original.replace(anchor, anchor + line), `src-gate carries ${field}`);
       fx.at('src-gate');
       await refusedAs(fx, SIM('src-gate'), `src-gate carrying ${field}`, ['step'], { beforeKey: true, pattern: new RegExp(`\\b${field}\\b`) });
@@ -6597,5 +6607,743 @@ test('R2b-3e item 4: the node error text run-step prints goes through scripts/de
       noSecretIn(r.out + r.err, 'the chain read after forge');
       check(r, 'the chain read after forge', 'invalid API key');
     });
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// R2b-12d (plan R2b-12 unit U4, section 7 X4; the owner's answer of 2026-12-12 14:23 UTC on the test Safe's witness; the
+// lead's rulings of 2026-12-13). What these tests fix:
+//   1. handover-src (11155111) and handover-dest (421614) run through run-step as the other keyed rows do, U3's checks
+//      before the key and before forge included. forge gets WireLZ handover() with LOCAL_ADAPTER, REMOTE_ADAPTER and
+//      EXTRA_REQUIRED_DVN as section 6 says, NEW_OWNER and HANDOVER_CONFIRM both the old adapter's owner() read on the
+//      step chain (never a value of the caller's), SIGNER, and nothing else: no REQUIRE_CONTRACT_OWNER, no ALLOW_EOA_OWNER.
+//   2. the witness rule, read before any key and again on a broadcast: o, the old adapter's owner() on the step chain,
+//      is one address word; it equals the other chain's old adapter's owner(), equals RECORDED_TEST_SAFE, holds code on
+//      the step chain (whole bytes of hex, neither "0x" nor any answer opening with 0xef, an EIP-7702 designator among
+//      them), is the old adapter's delegate at the tracker's endpoint, and is not the signer. Otherwise the row is
+//      refused (owner or precondition) before any key.
+//   3. the settings check, before any key, on the new local adapter: on 11155111 peers(40231) is the new remote adapter
+//      as a 32-byte word, beneficiaryGate() the new gate, composers(the new return receiver) true; on 421614
+//      peers(40161) is the new remote adapter and composers(the new composer) true. A missing or wrong setting is refused
+//      (owner or precondition), naming it.
+//   4. an interrupted handover (the new adapter's endpoint delegate already the test Safe, its owner still the signer) is
+//      accepted, simulation and broadcast; a complete one (its owner the test Safe) is refused by the owner probe (owner,
+//      or successor when P5 reads it first).
+//   5. a broadcast whose chain read changed since its simulation is refused (the witness read again, or the simulation's
+//      environment digest, which covers NEW_OWNER); once the chains are back, the broadcast runs.
+//   6. the handover rows are no longer refused as not wired (U3's test removed above, the field test changed).
+//   7. carried from the R2b-3e review (fingerprint 96942751): (a) the git run-step checks reached through a link to a
+//      file of another name, a different git beside it, or its folder's path holding ":"; (b) C2's message for a log
+//      without a footer names `run-step <step> --close`; (c) the comments at the top and in makeFixture (done above).
+// Measured on c812fff: both handover rows are refused before any key, "step: row <id> is not wired: run-step does not
+// implement its reads, witness, settings", so every test below that expects a run, or a refusal by another component or
+// for another reason, fails there. That proves the fixture reaches the rows up to the table's load; it does not prove
+// that the chains below satisfy every check a runner makes (a scratch prototype of the runner was run against them).
+// The fixture: the R2b-12c table fixture at the row's runbook state (every CREATE recorded), plus what X4 reads.
+
+const SAFE = LITERAL.TEST_SAFE;
+// the LayerZero endpoint id of each chain, as plan section 7 X4 names them: peers(40231) on the source adapter (its
+// remote is on 421614), peers(40161) on the destination adapter (its remote is on 11155111)
+const EID_OF = { [SEPOLIA]: 40161, [ARBITRUM]: 40231 };
+// each handover row: its step chain, the other chain, and the pin names of the local and the remote adapter
+const HANDOVER = {
+  'handover-src': { chain: SEPOLIA, other: ARBITRUM, local: 'SRC_ADAPTER_FX', remote: 'RECV_ADAPTER_EUR' },
+  'handover-dest': { chain: ARBITRUM, other: SEPOLIA, local: 'RECV_ADAPTER_EUR', remote: 'SRC_ADAPTER_FX' },
+};
+const ZERO_ADDRESS = `0x${'0'.repeat(40)}`;
+/** A word whose low 20 bytes are `a` and whose high bytes are not all zero: no address word. */
+const highWord = (a) => `0x01${'0'.repeat(22)}${a.slice(2).toLowerCase()}`;
+
+/** Row `id` of the handover at its runbook state (fx.at), its chains as X4 reads them, on top of worldOf (which answers
+ *  both old adapters' owner() with the test Safe, and composers(the new composer) true on the new destination adapter):
+ *  the test Safe holds code on both chains and is, on each, the delegate of the old adapter at the tracker's endpoint
+ *  (the endpoint the old adapter's endpoint() names); the new adapters carry every setting of X4. */
+function atHandover(fx, id, opts) {
+  const s = fx.at(id, opts);
+  const ns = s.news[SEPOLIA], na = s.news[ARBITRUM];
+  for (const [c, name] of [[SEPOLIA, 'SRC_ADAPTER_FX'], [ARBITRUM, 'RECV_ADAPTER_EUR']]) {
+    const old = lower(OLD[c][name]);
+    fx.setCode(c, SAFE, SOME_CODE);
+    fx.answer(c, old, 'endpoint()', [], word(ENDPOINT));
+    fx.answer(c, ENDPOINT, 'delegates(address)', [old], word(SAFE));
+  }
+  fx.answer(SEPOLIA, ns.SRC_ADAPTER_FX, 'peers(uint32)', [EID_OF[ARBITRUM]], word(na.RECV_ADAPTER_EUR));
+  fx.answer(SEPOLIA, ns.SRC_ADAPTER_FX, 'beneficiaryGate()', [], word(ns.BENEFICIARY_GATE));
+  fx.answer(SEPOLIA, ns.SRC_ADAPTER_FX, 'composers(address)', [ns.RETURN_RECEIVER], TRUE_WORD);
+  fx.answer(ARBITRUM, na.RECV_ADAPTER_EUR, 'peers(uint32)', [EID_OF[SEPOLIA]], word(ns.SRC_ADAPTER_FX));
+  fx.answer(ARBITRUM, na.RECV_ADAPTER_EUR, 'composers(address)', [na.COMPOSER_ARBITRUM_FX], TRUE_WORD);
+  return s;
+}
+
+// what a handover row refuses its witness and its settings with (plan section 7 X4: an owner read, or a precondition)
+const X4 = ['owner', 'precondition'];
+
+// ------------------------------------------------------------------------------------------------ R2b-12d items 1 and 6
+
+test('R2b-12d items 1 and 6: handover-src and handover-dest simulate and broadcast in their runbook state: forge gets WireLZ handover() with the row\'s LOCAL_ADAPTER, REMOTE_ADAPTER and EXTRA_REQUIRED_DVN, NEW_OWNER and HANDOVER_CONFIRM both the test Safe read on chain, SIGNER, and nothing else (no ALLOW_EOA_OWNER, no REQUIRE_CONTRACT_OWNER); the caller\'s own NEW_OWNER, HANDOVER_CONFIRM, ALLOW_EOA_OWNER and REQUIRE_CONTRACT_OWNER never reach forge', async (t) => {
+  await withTableFixture({}, async (fx) => {
+    const decoys = { NEW_OWNER: OTHER.address, HANDOVER_CONFIRM: OTHER.address, ALLOW_EOA_OWNER: 'true', REQUIRE_CONTRACT_OWNER: 'false' };
+    for (const id of Object.keys(HANDOVER)) {
+      await t.test(id, async () => {
+        atHandover(fx, id);
+        await acceptedRow(fx, id, `${id}: the simulation`, { env: decoys });
+        await rowBroadcast(fx, id, `${id}: the broadcast`, { env: decoys });
+        const b = fx.scripts().at(-1);
+        assert.equal(b.values.NEW_OWNER, SAFE, `${id}: the broadcast's NEW_OWNER is not the test Safe read on chain`);
+        assert.equal(b.values.HANDOVER_CONFIRM, SAFE, `${id}: the broadcast's HANDOVER_CONFIRM is not the test Safe read on chain`);
+        for (const n of ['ALLOW_EOA_OWNER', 'REQUIRE_CONTRACT_OWNER']) assert.ok(!b.names.includes(n), `${id}: ${n} reached forge on the broadcast`);
+        assert.equal(b.keyInEnv, false, `${id}: a key fragment in forge's environment on the broadcast`);
+      });
+    }
+  });
+});
+
+test('R2b-12d item 1: U3\'s checks before the key hold on the handover rows: without the other chain\'s PC_RPC_ (handover-src reads 421614, handover-dest 11155111), or with a successor only the settings read not recorded in the pin (BENEFICIARY_GATE on 11155111, COMPOSER_ARBITRUM_FX on 421614), the row is refused before any key', async (t) => {
+  await withTableFixture({}, async (fx) => {
+    for (const [id, { other }] of Object.entries(HANDOVER)) {
+      await t.test(`${id}: PC_RPC_${other} unset`, async () => {
+        atHandover(fx, id);
+        await refusedAs(fx, SIM(id), `${id}: PC_RPC_${other} unset`, [`PC_RPC_${other}`], { beforeKey: true, unset: [`PC_RPC_${other}`] });
+      });
+    }
+    for (const [id, chain, name] of [['handover-src', SEPOLIA, 'BENEFICIARY_GATE'], ['handover-dest', ARBITRUM, 'COMPOSER_ARBITRUM_FX']]) {
+      await t.test(`${id}: ${name} on ${chain} not recorded in the pin`, async () => {
+        atHandover(fx, id, { edit: (s) => { s.pin.successor[chain][name] = null; } });
+        await refusedAs(fx, SIM(id), `${id}: ${name} not recorded`, ['successor'], { beforeKey: true, pattern: new RegExp(name) });
+      });
+    }
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ R2b-12d item 2: the witness
+
+// a code answer that is not a contract's: whole bytes of hex, and nothing that opens with 0xef (EIP-3541 forbids a contract
+// that starts with 0xef; EIP-7702 writes 0xef0100 and 20 bytes for an account that delegated its code)
+const NOT_CODE = [
+  ['an EIP-7702 delegation designator (0xef0100 and 20 bytes)', DELEGATED],
+  ['the designator in upper case', `0xEF0100${'AB'.repeat(20)}`],
+  ['0xef0101 and 20 bytes (another designator version)', `0xef0101${'ab'.repeat(20)}`],
+  ['0xef0100 and 19 bytes', `0xef0100${'ab'.repeat(19)}`],
+  ['0xef0100 and 21 bytes', `0xef0100${'ab'.repeat(21)}`],
+  ['0xef alone', '0xef'],
+  ['a body opening with 0xef', `0xef${SOME_CODE.slice(2)}`],
+  ['hex of an odd length (not whole bytes)', SOME_CODE.slice(0, -1)],
+  ['not hex', '0x6080zz'],
+];
+// an owner() answer that is not one address word
+const NOT_AN_OWNER = [
+  ['"0x" (no code, or a revert)', '0x'],
+  ['31 bytes', word(SAFE).slice(0, -2)],
+  ['33 bytes', `${word(SAFE)}00`],
+  ['a word whose high bytes are not zero', highWord(SAFE)],
+];
+
+test('R2b-12d item 2: the witness rule, before any key: each row is refused (owner or precondition) when the other chain\'s old adapter has another owner, when the owner is not RECORDED_TEST_SAFE, when it holds no code on the step chain or a code answer that is not whole bytes of hex or opens with 0xef, when it is not the old adapter\'s delegate, when it is the signer, and when either owner() answer is not one address word ("0x", 31 or 33 bytes, high bytes set, an RPC error); each row accepted when the witness holds', async (t) => {
+  await withTableFixture({}, async (fx) => {
+    for (const [id, { chain, other, local, remote }] of Object.entries(HANDOVER)) {
+      const oldLocal = lower(OLD[chain][local]);
+      const oldRemote = lower(OLD[other][remote]);
+      const ownedBy = (c, adapter, who) => fx.answer(c, adapter, 'owner()', [], word(who));
+      const delegateIs = (c, adapter, answer) => fx.answer(c, ENDPOINT, 'delegates(address)', [adapter], answer);
+      const otherChain = new RegExp(`${other}|other chain|both chains`, 'i');
+      const cases = [
+        [`the old ${remote} on ${other} owned by another contract`, otherChain, () => {
+          const x = randomAddress();
+          fx.setCode(other, x, SOME_CODE);
+          ownedBy(other, oldRemote, x);
+        }],
+        [`the old ${remote} on ${other} owned by the signer`, otherChain, () => ownedBy(other, oldRemote, SIGNER.address)],
+        ['both old adapters owned by a contract other than RECORDED_TEST_SAFE, with code on both chains and the delegate of both', /RECORDED_TEST_SAFE/, () => {
+          const x = randomAddress();
+          for (const c of [chain, other]) fx.setCode(c, x, SOME_CODE);
+          ownedBy(chain, oldLocal, x);
+          ownedBy(other, oldRemote, x);
+          delegateIs(chain, oldLocal, word(x));
+          delegateIs(other, oldRemote, word(x));
+        }],
+        [`the test Safe without code on ${chain} (it has some on ${other})`, /code/i, () => fx.setCode(chain, SAFE, null)],
+        ...NOT_CODE.map(([what, code]) => [`the test Safe's code on ${chain} answered as ${what}`, /code|7702|designat|delegat|0xef/i, () => fx.setCode(chain, SAFE, code)]),
+        ...[['another address', word(OTHER.address)], ['the signer', word(SIGNER.address)], ['the zero address', word(ZERO_ADDRESS)], ['"0x"', '0x']]
+          .map(([what, answer]) => [`the old ${local}'s delegate on ${chain} is ${what}`, /delegate/i, () => delegateIs(chain, oldLocal, answer)]),
+        ['both old adapters owned by the signer, the delegate of both', /RECORDED_TEST_SAFE|signer/i, () => {
+          ownedBy(chain, oldLocal, SIGNER.address);
+          ownedBy(other, oldRemote, SIGNER.address);
+          delegateIs(chain, oldLocal, word(SIGNER.address));
+          delegateIs(other, oldRemote, word(SIGNER.address));
+        }],
+        ...NOT_AN_OWNER.map(([what, answer]) => [`the old ${local}.owner() on ${chain} answers ${what}`, /owner/, () => fx.answer(chain, oldLocal, 'owner()', [], answer)]),
+        ...NOT_AN_OWNER.slice(0, 2).map(([what, answer]) => [`the old ${remote}.owner() on ${other} answers ${what}`, /owner/, () => fx.answer(other, oldRemote, 'owner()', [], answer)]),
+      ];
+      await t.test(id, async (t2) => {
+        for (const [what, pattern, change] of cases) {
+          await t2.test(what, async () => {
+            atHandover(fx, id);
+            change();
+            await refusedAs(fx, SIM(id), `${id}: ${what}`, X4, { beforeKey: true, pattern });
+          });
+        }
+        await t2.test(`the old ${local}.owner() on ${chain} answered by an RPC error`, async () => {
+          atHandover(fx, id);
+          fx.answer(chain, oldLocal, 'owner()', [], { error: { code: -32000, message: 'execution reverted' } });
+          await refusedAs(fx, SIM(id), `${id}: an RPC error on owner()`, [...X4, `PC_RPC_${chain}`, 'rpc'], { beforeKey: true });
+        });
+        await t2.test('control: the witness holds', async () => {
+          atHandover(fx, id);
+          await acceptedRow(fx, id, `${id}: the witness holds`);
+        });
+      });
+    }
+  });
+});
+
+test('R2b-12d item 2 (U1 review minor 2): the table\'s owner read, through resolveEnv of each handover row, refuses (owner) an owner() answer that is not RECORDED_TEST_SAFE, the signer\'s address, and the test Safe when it is the signer; the test Safe, the signer another address, gives NEW_OWNER and HANDOVER_CONFIRM', async () => {
+  const T = await import(new URL('./run-step-table.mjs', import.meta.url).href);
+  const state = tableState('handover-src');
+  for (const [id, { chain, local }] of Object.entries(HANDOVER)) {
+    const row = T.ROWS.find((r) => r.id === id);
+    assert.ok(row, `the table has no row ${id}`);
+    const ctx = (value, signer) => ({
+      pin: structuredClone(state.pin), privateTracker: structuredClone(state.privateTracker),
+      publicTracker: structuredClone(state.publicTracker), discovery: null,
+      reads: [{ chain, to: OLD[chain][local], getter: 'owner()', value }], signer,
+      address: (a) => getAddress(a), createAddress: (from, nonce) => getCreateAddress({ from, nonce }),
+    });
+    const env = T.resolveEnv(row, ctx(lower(SAFE), SIGNER.address));
+    assert.equal(env.NEW_OWNER, SAFE, `${id}: NEW_OWNER is not the test Safe read`);
+    assert.equal(env.HANDOVER_CONFIRM, SAFE, `${id}: HANDOVER_CONFIRM is not the test Safe read`);
+    for (const [what, value, signer, pattern] of [
+      ['another contract', lower(randomAddress()), SIGNER.address, /RECORDED_TEST_SAFE/],
+      ['the signer\'s address', lower(SIGNER.address), SIGNER.address, /RECORDED_TEST_SAFE|signer/],
+      ['the test Safe, which is the signer', lower(SAFE), SAFE, /signer/],
+    ]) {
+      let e = null;
+      try { T.resolveEnv(row, ctx(value, signer)); } catch (x) { e = x; }
+      assert.ok(e instanceof T.TableRefusal, `${id}: an owner() read of ${what} resolved (${e?.stack ?? 'accepted'})`);
+      assert.equal(e.component, 'owner', `${id}: an owner() read of ${what} refused by "${e.component}"`);
+      assert.match(e.reason, pattern, `${id}: the refusal of ${what} does not say why: ${e.reason}`);
+    }
+  }
+});
+
+// ------------------------------------------------------------------------------------------------ R2b-12d item 3: the settings
+
+test('R2b-12d item 3: the settings check, before any key, on the new local adapter: handover-src is refused (owner or precondition), naming the setting, when peers(40231) is not the new RECV_ADAPTER_EUR as a word (unset, set for 40161 only, the old adapter, a high byte set, "0x"), beneficiaryGate() is not the new gate (zero, the old gate, "0x") or composers(the new RETURN_RECEIVER) is not true (false, the old receiver admitted only, "0x"); handover-dest likewise for peers(40161) and composers(the new COMPOSER_ARBITRUM_FX); each accepted when every setting holds', async (t) => {
+  await withTableFixture({}, async (fx) => {
+    const casesOf = (id, s) => {
+      const ns = s.news[SEPOLIA], na = s.news[ARBITRUM];
+      if (id === 'handover-src') {
+        const a = ns.SRC_ADAPTER_FX;
+        const peer = (eid, answer) => fx.answer(SEPOLIA, a, 'peers(uint32)', [eid], answer);
+        const gate = (answer) => fx.answer(SEPOLIA, a, 'beneficiaryGate()', [], answer);
+        const composer = (who, answer) => fx.answer(SEPOLIA, a, 'composers(address)', [who], answer);
+        return [
+          ['peers(40231) unset', /peer/i, () => peer(40231, ZERO_WORD)],
+          ['peers(40231) unset, the new remote adapter set for 40161', /peer/i, () => { peer(40231, ZERO_WORD); peer(40161, word(na.RECV_ADAPTER_EUR)); }],
+          ['peers(40231) the old RECV_ADAPTER_EUR', /peer/i, () => peer(40231, word(OLD[ARBITRUM].RECV_ADAPTER_EUR))],
+          ['peers(40231) the new RECV_ADAPTER_EUR with a high byte set', /peer/i, () => peer(40231, highWord(na.RECV_ADAPTER_EUR))],
+          ['peers(40231) answering "0x"', /peer/i, () => peer(40231, '0x')],
+          ['beneficiaryGate() zero', /beneficiary ?gate/i, () => gate(ZERO_WORD)],
+          ['beneficiaryGate() the old BENEFICIARY_GATE', /beneficiary ?gate/i, () => gate(word(OLD[SEPOLIA].BENEFICIARY_GATE))],
+          ['beneficiaryGate() answering "0x"', /beneficiary ?gate/i, () => gate('0x')],
+          ['composers(the new RETURN_RECEIVER) false', /composer/i, () => composer(ns.RETURN_RECEIVER, ZERO_WORD)],
+          ['composers(the new RETURN_RECEIVER) false, the old RETURN_RECEIVER admitted', /composer/i, () => {
+            composer(ns.RETURN_RECEIVER, ZERO_WORD);
+            composer(lower(OLD[SEPOLIA].RETURN_RECEIVER), TRUE_WORD);
+          }],
+          ['composers(the new RETURN_RECEIVER) answering "0x"', /composer/i, () => composer(ns.RETURN_RECEIVER, '0x')],
+        ];
+      }
+      const a = na.RECV_ADAPTER_EUR;
+      const peer = (eid, answer) => fx.answer(ARBITRUM, a, 'peers(uint32)', [eid], answer);
+      const composer = (who, answer) => fx.answer(ARBITRUM, a, 'composers(address)', [who], answer);
+      return [
+        ['peers(40161) unset', /peer/i, () => peer(40161, ZERO_WORD)],
+        ['peers(40161) unset, the new remote adapter set for 40231', /peer/i, () => { peer(40161, ZERO_WORD); peer(40231, word(ns.SRC_ADAPTER_FX)); }],
+        ['peers(40161) the old SRC_ADAPTER_FX', /peer/i, () => peer(40161, word(OLD[SEPOLIA].SRC_ADAPTER_FX))],
+        ['peers(40161) the new SRC_ADAPTER_FX with a high byte set', /peer/i, () => peer(40161, highWord(ns.SRC_ADAPTER_FX))],
+        ['peers(40161) answering "0x"', /peer/i, () => peer(40161, '0x')],
+        ['composers(the new COMPOSER_ARBITRUM_FX) false', /composer/i, () => composer(na.COMPOSER_ARBITRUM_FX, ZERO_WORD)],
+        ['composers(the new COMPOSER_ARBITRUM_FX) false, the old composer admitted', /composer/i, () => {
+          composer(na.COMPOSER_ARBITRUM_FX, ZERO_WORD);
+          composer(lower(OLD[ARBITRUM].COMPOSER_ARBITRUM_FX), TRUE_WORD);
+        }],
+        ['composers(the new COMPOSER_ARBITRUM_FX) answering "0x"', /composer/i, () => composer(na.COMPOSER_ARBITRUM_FX, '0x')],
+      ];
+    };
+    for (const id of Object.keys(HANDOVER)) {
+      await t.test(id, async (t2) => {
+        for (const [what] of casesOf(id, fx.at(id))) {
+          await t2.test(what, async () => {
+            const s = atHandover(fx, id);
+            const [, pattern, change] = casesOf(id, s).find(([w]) => w === what);
+            change();
+            await refusedAs(fx, SIM(id), `${id}: ${what}`, X4, { beforeKey: true, pattern });
+          });
+        }
+        await t2.test('control: every setting holds', async () => {
+          atHandover(fx, id);
+          await acceptedRow(fx, id, `${id}: every setting holds`);
+        });
+      });
+    }
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ R2b-12d items 4 and 5
+
+test('R2b-12d item 4: an interrupted handover (the new adapter\'s endpoint delegate already the test Safe, its owner still the signer) is accepted, simulation and broadcast, so that the operator reruns the row; a complete one (the new adapter\'s owner the test Safe) is refused by the owner probe (owner, or successor when P5 reads it first), forge never run', async (t) => {
+  await withTableFixture({}, async (fx) => {
+    for (const [id, { chain, local }] of Object.entries(HANDOVER)) {
+      await t.test(`${id}: interrupted, accepted`, async () => {
+        const s = atHandover(fx, id);
+        fx.answer(chain, ENDPOINT, 'delegates(address)', [s.news[chain][local]], word(SAFE));
+        await acceptedRow(fx, id, `${id}: interrupted, the simulation`);
+        await rowBroadcast(fx, id, `${id}: interrupted, the broadcast`);
+      });
+      await t.test(`${id}: complete, refused`, async () => {
+        const s = atHandover(fx, id);
+        fx.answer(chain, ENDPOINT, 'delegates(address)', [s.news[chain][local]], word(SAFE));
+        fx.answer(chain, s.news[chain][local], 'owner()', [], word(SAFE));
+        await refusedAs(fx, SIM(id), `${id}: complete`, ['owner', 'successor'], { pattern: /owner\(\)/ });
+      });
+    }
+  });
+});
+
+test('R2b-12d items 2 and 5: the witness and the settings are read again for the broadcast, before any key, and the simulation binds what was read: a broadcast is refused when, since its simulation, both old adapters were handed to another contract (owner, precondition or simulation), the test Safe lost its code on the step chain, or a setting was undone; once the chains are back, the broadcast runs with NEW_OWNER and HANDOVER_CONFIRM the test Safe', async (t) => {
+  await withTableFixture({}, async (fx) => {
+    for (const [id, { chain, other, local, remote }] of Object.entries(HANDOVER)) {
+      await t.test(id, async () => {
+        const s = atHandover(fx, id);
+        const oldLocal = lower(OLD[chain][local]);
+        const oldRemote = lower(OLD[other][remote]);
+        const ownersAre = (who) => {
+          fx.answer(chain, oldLocal, 'owner()', [], word(who));
+          fx.answer(other, oldRemote, 'owner()', [], word(who));
+          fx.answer(chain, ENDPOINT, 'delegates(address)', [oldLocal], word(who));
+          fx.answer(other, ENDPOINT, 'delegates(address)', [oldRemote], word(who));
+        };
+        await acceptedRow(fx, id, `${id}: the simulation`);
+        const x = randomAddress();
+        for (const c of [chain, other]) fx.setCode(c, x, SOME_CODE);
+        ownersAre(x);
+        await rowBroadcast(fx, id, `${id}: both old adapters handed to another contract since the simulation`, { refusedBy: [...X4, 'simulation'] });
+        ownersAre(SAFE);
+        fx.setCode(chain, SAFE, null);
+        await refusedAs(fx, BROADCAST(id), `${id}: the test Safe without code on ${chain} since the simulation`, X4, { beforeKey: true, pattern: /code/i });
+        fx.setCode(chain, SAFE, SOME_CODE);
+        const setting = id === 'handover-src'
+          ? [SEPOLIA, s.news[SEPOLIA].SRC_ADAPTER_FX, 'composers(address)', [s.news[SEPOLIA].RETURN_RECEIVER]]
+          : [ARBITRUM, s.news[ARBITRUM].RECV_ADAPTER_EUR, 'composers(address)', [s.news[ARBITRUM].COMPOSER_ARBITRUM_FX]];
+        fx.answer(...setting, ZERO_WORD);
+        await refusedAs(fx, BROADCAST(id), `${id}: composers() false since the simulation`, X4, { beforeKey: true, pattern: /composer/i });
+        fx.answer(...setting, TRUE_WORD);
+        await rowBroadcast(fx, id, `${id}: the chains back`);
+        const b = fx.scripts().at(-1);
+        assert.equal(b.values.NEW_OWNER, SAFE, `${id}: the broadcast's NEW_OWNER is not the test Safe`);
+        assert.equal(b.values.HANDOVER_CONFIRM, SAFE, `${id}: the broadcast's HANDOVER_CONFIRM is not the test Safe`);
+        assert.ok(!b.names.includes('ALLOW_EOA_OWNER'), `${id}: ALLOW_EOA_OWNER reached forge on the broadcast`);
+      });
+    }
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ R2b-12d item 7(a): git
+
+/** The first executable regular file named git in the absolute folders of `path`, as key-file and fetch-corridor-deps
+ *  --check look git up (a relative entry is never read), by its physical path; null when there is none. */
+function firstGitOn(path) {
+  for (const d of String(path ?? '').split(delimiterOf())) {
+    if (!isAbsolute(d)) continue;
+    try {
+      const s = statSync(join(d, 'git'));
+      if (s.isFile() && (s.mode & 0o111)) return realpathSync.native(join(d, 'git'));
+    } catch { /* the next folder */ }
+  }
+  return null;
+}
+
+test('R2b-12d item 7(a) (R2b-3e review M1, security F1a and F1b): when the git found on PATH is a link to a file of another name, when the checked file\'s folder holds a different git, or when that folder\'s path holds ":", run-step either refuses (git) before any key or hands its children a PATH whose first git is the file it checked: no other git runs, a git dropped after the check into a folder of the caller\'s PATH included; a link to a file named git is accepted', async (t) => {
+  await withFixture({}, async (fx) => {
+    // children that look git up: fetch-corridor-deps --check in a git dependency, key-file for a key file in the tree
+    const dep = addGitDependency(fx);
+    const head = fx.head();
+    editPin(fx, (pin) => { pin.source_commit = head; });
+    fx.git(['add', PIN]);
+    fx.git(['commit', '-q', '--no-verify', '-m', 'seal after the git dependency']);
+    const inTree = folder(join(fx.repo, 'private-keys'), 0o700);
+    appendFileSync(join(fx.repo, '.git', 'info', 'exclude'), 'private-keys/\n');
+    const keyFile = join(inTree, 'signer.env');
+    copyFileSync(fx.keyFile, keyFile);
+    chmodSync(keyFile, 0o600);
+    normalize(fx.repo);
+    fx.setForge({ record: ['PATH'] });
+
+    // the checked git: the recording git (it logs each call, then runs the real git), moved and renamed by each case
+    const shim = recordingGit(fx);
+    const shimDir = join(fx.base, 'recording-git');
+    const linked = folder(join(fx.base, 'linked-bin'), 0o755);
+    const early = folder(join(fx.base, 'early-path'), 0o755);
+    const droppedLog = join(fx.base, 'dropped-git.log');
+    const dropped = {
+      calls: () => (existsSync(droppedLog) ? readFileSync(droppedLog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []),
+      forget: () => rmSync(droppedLog, { force: true }),
+    };
+    const droppedGit = `#!${process.execPath}
+// a git dropped after run-step's check, in a folder of the caller's PATH: it must never run
+const fs = require('fs'); const { spawnSync } = require('child_process');
+fs.appendFileSync(${JSON.stringify(droppedLog)}, JSON.stringify({ cwd: fs.realpathSync(process.cwd()), argv: process.argv.slice(2) }) + '\\n');
+const r = spawnSync(${JSON.stringify(join(HOST_GIT_FOLDER, 'git'))}, process.argv.slice(2), { stdio: 'inherit' });
+process.exit(r.status ?? 1);
+`;
+    const dropAtStatus = () => shim.plan([{ cwd: realpathSync.native(fx.repo), folder: early, files: { git: droppedGit }, mode: 0o755 }]);
+
+    /** One simulation with the caller's PATH `callerPath`: refused (git) before any key, or accepted with the first git
+     *  of forge's PATH the file `checked`, key-file's and fetch-corridor-deps' git calls reaching it; either way no git of
+     *  `others` ran. */
+    const outcome = async (label, { callerPath, checked, others, drops = false }) => {
+      const w = keyWitness(fx);
+      shim.forget();
+      for (const o of others) o.forget();
+      rmSync(join(early, 'git'), { force: true });
+      const calls = fx.scripts().length;
+      const r = await runStep(fx, SIM('src-wrap'), { env: { PATH: callerPath, ENV_FILE: keyFile, TMPDIR: w.dir } });
+      const wasDropped = existsSync(join(early, 'git'));
+      rmSync(join(early, 'git'), { force: true });
+      noSecretIn(r.out + r.err, label);
+      for (const o of others) assert.deepEqual(o.calls().map((c) => `${c.cwd}: ${c.argv.join(' ')}`), [], `${label}: a git other than the one run-step checked ran`);
+      if (r.status === 2) {
+        const last = lastLine(r.err);
+        assert.match(last, /^run-step: refused: git: \S/, `${label}: refused, but not by the git check: ${last}`);
+        assert.ok(!r.err.includes(`signer ${KEY_NAME}`) && w.untouched(), `${label}: refused after scripts/with-key.mjs read a key`);
+        assert.equal(fx.scripts().length, calls, `${label}: forge ran`);
+        return;
+      }
+      assert.equal(r.status, 0, `${label}: exit ${r.status}, expected an accepted run or a refusal (git)\n${tail(r.out + r.err)}`);
+      if (drops) assert.ok(wasDropped, `fixture: ${label}: no git was dropped into the early folder, so the case witnesses nothing`);
+      const scripts = fx.scripts();
+      assert.equal(scripts.length, calls + 1, `${label}: forge script did not run once`);
+      assert.equal(firstGitOn(scripts.at(-1).values.PATH), realpathSync.native(checked),
+        `${label}: the first git on the PATH forge was handed is not the git run-step checked`);
+      const fromChildren = shim.calls().filter((c) => c.argv[0] !== '--no-replace-objects');
+      assert.ok(fromChildren.some((c) => c.argv.includes('check-ignore')), `${label}: key-file's git check-ignore did not reach the checked git`);
+      assert.ok(fromChildren.some((c) => c.cwd === realpathSync.native(dep.dir)), `${label}: no git of fetch-corridor-deps --check reached the checked git in ${LZ}`);
+    };
+
+    await t.test('the git found on PATH a link to ../recording-git/git-2.47, a git dropped after the check into an empty folder of the caller\'s PATH before the link', async () => {
+      renameSync(join(shimDir, 'git'), join(shimDir, 'git-2.47'));
+      symlinkSync('../recording-git/git-2.47', join(linked, 'git'));
+      dropAtStatus();
+      try {
+        await outcome('a link to git-2.47', {
+          callerPath: [fx.bin, early, linked, process.env.PATH].join(delimiterOf()),
+          checked: join(shimDir, 'git-2.47'), others: [dropped], drops: true,
+        });
+      } finally {
+        shim.plan([]);
+        rmSync(join(linked, 'git'), { force: true });
+        renameSync(join(shimDir, 'git-2.47'), join(shimDir, 'git'));
+      }
+    });
+
+    await t.test('the git found on PATH a link to ../recording-git/git-2.47, a different git placed beside it as recording-git/git', async () => {
+      renameSync(join(shimDir, 'git'), join(shimDir, 'git-2.47'));
+      symlinkSync('../recording-git/git-2.47', join(linked, 'git'));
+      const beside = gitRecorderAt(shimDir, join(fx.base, 'beside-git.log'));
+      try {
+        await outcome('a different git beside the checked one', {
+          callerPath: [fx.bin, linked, process.env.PATH].join(delimiterOf()),
+          checked: join(shimDir, 'git-2.47'), others: [beside],
+        });
+      } finally {
+        rmSync(join(shimDir, 'git'), { force: true });
+        rmSync(join(linked, 'git'), { force: true });
+        renameSync(join(shimDir, 'git-2.47'), join(shimDir, 'git'));
+      }
+    });
+
+    await t.test('the git found on PATH a link to ../odd:git/git, its folder\'s path holding ":", a different git in the folder odd', async () => {
+      const colon = join(fx.base, 'odd:git');
+      renameSync(shimDir, colon);
+      symlinkSync('../odd:git/git', join(linked, 'git'));
+      const odd = folder(join(fx.base, 'odd'), 0o755);
+      const split = gitRecorderAt(odd, join(fx.base, 'odd-git.log'));
+      try {
+        await outcome('a folder holding ":"', {
+          callerPath: [fx.bin, linked, process.env.PATH].join(delimiterOf()),
+          checked: join(colon, 'git'), others: [split],
+        });
+      } finally {
+        rmSync(odd, { recursive: true, force: true });
+        rmSync(join(linked, 'git'), { force: true });
+        renameSync(colon, shimDir);
+      }
+    });
+
+    await t.test('control: the git found on PATH a link to ../recording-git/git (a file named git), a git dropped after the check into an empty folder before the link: accepted, the dropped git never runs', async () => {
+      symlinkSync('../recording-git/git', join(linked, 'git'));
+      dropAtStatus();
+      try {
+        const w = keyWitness(fx);
+        dropped.forget();
+        shim.forget();
+        const r = await runStep(fx, SIM('src-wrap'), { env: { PATH: [fx.bin, early, linked, process.env.PATH].join(delimiterOf()), ENV_FILE: keyFile, TMPDIR: w.dir } });
+        const wasDropped = existsSync(join(early, 'git'));
+        rmSync(join(early, 'git'), { force: true });
+        noSecretIn(r.out + r.err, 'a link to a file named git');
+        assert.equal(r.status, 0, `a link to a file named git: exit ${r.status}\n${tail(r.out + r.err)}`);
+        assert.ok(wasDropped, 'fixture: no git was dropped into the early folder, so the control witnesses nothing');
+        assert.deepEqual(dropped.calls().map((c) => c.argv.join(' ')), [], 'a link to a file named git: the dropped git ran');
+        assert.equal(firstGitOn(fx.scripts().at(-1).values.PATH), realpathSync.native(join(shimDir, 'git')), 'a link to a file named git: the first git on the PATH forge was handed is not the checked git');
+      } finally {
+        shim.plan([]);
+        rmSync(join(linked, 'git'), { force: true });
+      }
+    });
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ R2b-12d item 7(b): C2's message
+
+test('R2b-12d item 7(b) (R2b-3e review M2): C2\'s refusal of a CREATE row whose broadcast log has no footer (run-step stopped while forge ran, or once forge ended) names `run-step <step> --close` beside update-tracker-set, which refuses a log without a footer: src-wrap, and dest-vlei-deploy (the longest id of a CREATE row), the refusal line not cut before the command', async (t) => {
+  const plantFooterless = (fx, id, chain, withExit) => {
+    const name = `2026-12-13T090000.000Z-${id}-${chain}-broadcast.log`;
+    const token = randomBytes(16).toString('hex');
+    const header = `RUN-STEP step=${id} chain=${chain} mode=broadcast head=${fx.head()} source=null signer=${SIGNER.address} nonce=${NONCE} block=${BLOCK - 5} forge=/opt/forge/bin/forge files=${'0'.repeat(64)} env=${'1'.repeat(64)} token=${token}`;
+    const lines = [header, 'Script ran successfully.', '', ...(withExit ? [`RUN-STEP exit=0 token=${token}`] : [])];
+    const p = join(fx.logDir, name);
+    rmSync(p, { force: true });
+    writeFileSync(p, `${lines.join('\n')}\n`, { mode: 0o600 });
+    chmodSync(p, 0o600);
+    return p;
+  };
+  const cases = [['run-step stopped while forge ran (no exit line)', false], ['run-step stopped once forge ended (the exit line, no footer)', true]];
+  await t.test('src-wrap', async () => {
+    await withFixture({}, async (fx) => {
+      for (const [what, withExit] of cases) {
+        const p = plantFooterless(fx, 'src-wrap', SEPOLIA, withExit);
+        try {
+          const r = await refusedAs(fx, SIM('src-wrap'), `src-wrap: ${what}`, ['create'], { beforeKey: true, pattern: /update-tracker-set/ });
+          assert.ok(lastLine(r.err).includes('run-step src-wrap --close'), `src-wrap: ${what}: the refusal does not name run-step src-wrap --close: ${lastLine(r.err)}`);
+        } finally { rmSync(p, { force: true }); }
+      }
+    });
+  });
+  await t.test('dest-vlei-deploy', async () => {
+    await withTableFixture({}, async (fx) => {
+      for (const [what, withExit] of cases) {
+        fx.at('dest-vlei-deploy');
+        const p = plantFooterless(fx, 'dest-vlei-deploy', ARBITRUM, withExit);
+        try {
+          const r = await refusedAs(fx, SIM('dest-vlei-deploy'), `dest-vlei-deploy: ${what}`, ['create'], { beforeKey: true, pattern: /update-tracker-set/ });
+          assert.ok(lastLine(r.err).includes('run-step dest-vlei-deploy --close'), `dest-vlei-deploy: ${what}: the refusal does not name run-step dest-vlei-deploy --close: ${lastLine(r.err)}`);
+        } finally { rmSync(p, { force: true }); }
+      }
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// R2b-12d round 2 (the lead's rulings of 2026-12-13 on the two reviews of b151cad2):
+//   1. B1: each handover row names the other chain's new adapter (REMOTE_ADAPTER, and the peer word), and E4's P5 asked
+//      its owner() to be the signer; the runbook runs row 28, then row 29, and once row 28 is broadcast the new source
+//      adapter is the test Safe's, so row 29 was refused (the reverse order the same). The round-1 fixture hid it:
+//      worldOf answers owner() of every successor with the signer whatever row is current. Ruling: on a handover row
+//      only, that successor passes P5 when its owner() is the signer or RECORDED_TEST_SAFE; any other owner is refused
+//      (successor); P1 to P4 stay for it; the row's local adapter, its other successors and every other row keep P5
+//      strict.
+//   2. Q1: the old adapter's owner() on the step chain is read again after the key, and the run is refused (owner),
+//      before forge, when it changed since the read before the key.
+//   3. Q3: the witness reads the old adapter's endpoint() on the step chain and refuses (owner), before any key, unless
+//      it is the tracker's lzEndpointV2: the delegate witness then reads the old adapter's real endpoint.
+// Measured on the staged round-1 code: ruling 1's two accepted runs are refused, "successor: owner() of the successor
+// <other chain> <remote> is not the signer's address (P5)"; ruling 2's changed owner() is accepted, forge run (the
+// owner is read once, before the key); ruling 3's wrong endpoint() is accepted (no endpoint() read). The other round-2
+// cases (any other owner of the remote adapter, P4 for it, P5 strict elsewhere) hold today and guard the relaxation;
+// each is proved by a mutant.
+
+/** The new adapter `name` of `chain` handed over to the test Safe, as the handover row of its chain leaves it: its owner()
+ *  and its delegate at the tracker's endpoint are the Safe. */
+function handOver(fx, s, chain, name) {
+  const a = s.news[chain][name];
+  fx.answer(chain, a, 'owner()', [], word(SAFE));
+  fx.answer(chain, ENDPOINT, 'delegates(address)', [a], word(SAFE));
+}
+
+/** `getter`(`args`) of `to` on `chain` answers `before` until scripts/with-key.mjs has read the key (the dead helper's folder of
+ *  keyWitness `w` still there), `after` from then on: a chain that changes between the read before the key and a read
+ *  after it, wherever and however often each comes. */
+function answerAfterKey(fx, chain, to, getter, args, before, after, w) {
+  const st = (chain === SEPOLIA ? fx.sepolia : fx.arbitrum).st;
+  const key = `${lower(to)}|${calldata(getter, args)}`;
+  st.calls.delete(key);
+  const fallback = st.fallback;
+  st.fallback = (t, d) => (`${t}|${d}` === key ? { result: w.untouched() ? before : after } : fallback?.(t, d));
+}
+
+/** A refusal that comes after the key and before forge: exit 2, one refusal line of a component of `components` matching
+ *  `pattern`, scripts/with-key.mjs having read the key (keyWitness `w` touched), forge never run, nothing written in the
+ *  log folder, no key or URL shown. */
+async function refusedAfterKey(fx, args, label, w, components, pattern) {
+  const before = listing(fx.logDir);
+  const calls = fx.scripts().length;
+  const r = await runStep(fx, args, { env: { TMPDIR: w.dir } });
+  const out = r.out + r.err;
+  noSecretIn(out, label);
+  assert.equal(r.status, 2, `${label}: exit ${r.status}, the run must be refused\n${tail(out)}`);
+  assert.equal(fx.scripts().length, calls, `${label}: forge ran`);
+  assert.deepEqual(listing(fx.logDir), before, `${label}: something was written in the log folder`);
+  const m = /^run-step: refused: ([^:\s]+): (.+)$/.exec(lastLine(r.err));
+  assert.ok(m && components.includes(m[1]), `${label}: refused by "${m?.[1]}", expected ${components.join(' or ')}: ${lastLine(r.err)}`);
+  assert.match(lastLine(r.err), pattern, `${label}: the refusal does not say what the ruling says`);
+  assert.ok(!w.untouched(), `${label}: refused before scripts/with-key.mjs read the key, not after it`);
+  return r;
+}
+
+// ------------------------------------------------------------------------------------------------ round 2, ruling 1 (B1)
+
+test('R2b-12d round 2, ruling 1 (B1): once one handover row is broadcast, the other runs: handover-dest is accepted, simulation and broadcast, with the new SRC_ADAPTER_FX on 11155111 handed to the test Safe (row 28 done), and handover-src with the new RECV_ADAPTER_EUR on 421614 handed to it (the reverse order)', async (t) => {
+  await withTableFixture({}, async (fx) => {
+    for (const [id, { other, remote }] of Object.entries(HANDOVER)) {
+      await t.test(`${id}, the new ${remote} on ${other} the test Safe's`, async () => {
+        const s = atHandover(fx, id);
+        handOver(fx, s, other, remote);
+        await acceptedRow(fx, id, `${id}: the simulation, the new ${remote} handed over`);
+        await rowBroadcast(fx, id, `${id}: the broadcast, the new ${remote} handed over`);
+        const b = fx.scripts().at(-1);
+        assert.equal(b.values.NEW_OWNER, SAFE, `${id}: the broadcast's NEW_OWNER is not the test Safe`);
+        assert.equal(b.values.REMOTE_ADAPTER, s.news[other][remote], `${id}: the broadcast's REMOTE_ADAPTER is not the new ${remote}`);
+      });
+    }
+  });
+});
+
+test('R2b-12d round 2, ruling 1 (B1): on a handover row the other chain\'s new adapter passes P5 only for the signer or the test Safe: an owner() that is another contract, an account without code that is neither, or "0x" is refused (successor), and P4 stays (the Safe\'s adapter without code is refused)', async (t) => {
+  await withTableFixture({}, async (fx) => {
+    for (const [id, { other, remote }] of Object.entries(HANDOVER)) {
+      const cases = [
+        ['owned by another contract', /owner\(\)/, (s) => {
+          const x = randomAddress();
+          fx.setCode(other, x, SOME_CODE);
+          fx.answer(other, s.news[other][remote], 'owner()', [], word(x));
+        }],
+        ['owned by an account without code, neither the signer nor the test Safe', /owner\(\)/, (s) => fx.answer(other, s.news[other][remote], 'owner()', [], word(randomAddress()))],
+        ['whose owner() answers "0x"', /owner\(\)/, (s) => fx.answer(other, s.news[other][remote], 'owner()', [], '0x')],
+        ['handed to the test Safe, without code', /code|P4/, (s) => {
+          handOver(fx, s, other, remote);
+          fx.setCode(other, s.news[other][remote], null);
+        }],
+      ];
+      for (const [what, pattern, change] of cases) {
+        await t.test(`${id}: the new ${remote} on ${other} ${what}`, async () => {
+          const s = atHandover(fx, id);
+          change(s);
+          await refusedAs(fx, SIM(id), `${id}: the new ${remote} ${what}`, ['successor'], { pattern });
+        });
+      }
+    }
+  });
+});
+
+test('R2b-12d round 2, ruling 1 (B1): P5 stays strict everywhere else: a new adapter handed to the test Safe is refused (successor) on the rows that use it but do not hand it over (wire-src and wire-dest as REMOTE_ADAPTER, dest-composer and src-bind through their checks); on a handover row, another successor (RETURN_RECEIVER, BENEFICIARY_GATE, COMPOSER_ARBITRUM_FX) answering the test Safe is refused (successor), and its local adapter handed over too (a complete handover after the other row) is refused (owner or successor)', async (t) => {
+  await withTableFixture({}, async (fx) => {
+    for (const [id, chain, name] of [
+      ['wire-src', ARBITRUM, 'RECV_ADAPTER_EUR'], ['wire-dest', SEPOLIA, 'SRC_ADAPTER_FX'],
+      ['dest-composer', SEPOLIA, 'SRC_ADAPTER_FX'], ['src-bind', ARBITRUM, 'RECV_ADAPTER_EUR'],
+    ]) {
+      await t.test(`${id}: the new ${name} on ${chain} handed to the test Safe`, async () => {
+        const s = fx.at(id);
+        handOver(fx, s, chain, name);
+        await refusedAs(fx, SIM(id), `${id}: the new ${name} the test Safe's`, ['successor'], { pattern: /owner\(\)/ });
+      });
+    }
+    for (const [id, chain, name, getter] of [
+      ['handover-src', SEPOLIA, 'RETURN_RECEIVER', 'owner()'], ['handover-src', SEPOLIA, 'BENEFICIARY_GATE', 'relayer()'],
+      ['handover-dest', ARBITRUM, 'COMPOSER_ARBITRUM_FX', 'operator()'],
+    ]) {
+      await t.test(`${id}: the new ${name}.${getter} the test Safe`, async () => {
+        const s = atHandover(fx, id);
+        fx.answer(chain, s.news[chain][name], getter, [], word(SAFE));
+        await refusedAs(fx, SIM(id), `${id}: the new ${name}.${getter} the test Safe`, ['successor'], { pattern: new RegExp(getter.replace(/[()]/g, '\\$&')) });
+      });
+    }
+    for (const [id, { chain, other, local, remote }] of Object.entries(HANDOVER)) {
+      await t.test(`${id}: its new ${local} handed over too, after the other row`, async () => {
+        const s = atHandover(fx, id);
+        handOver(fx, s, other, remote);
+        handOver(fx, s, chain, local);
+        await refusedAs(fx, SIM(id), `${id}: both new adapters the test Safe's`, ['owner', 'successor'], { pattern: /owner\(\)/ });
+      });
+    }
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ round 2, ruling 2 (Q1)
+
+test('R2b-12d round 2, ruling 2 (Q1): the old adapter\'s owner() on the step chain is read again after the key: answering the test Safe before the key and another contract after it, the run is refused (owner) after the key and before forge, simulation and broadcast; answering the Safe both times, it is accepted', async (t) => {
+  await withTableFixture({}, async (fx) => {
+    for (const [id, { chain, local }] of Object.entries(HANDOVER)) {
+      const oldLocal = OLD[chain][local];
+      /** The old adapter's owner() on the step chain answers the test Safe before the key and another contract after it;
+       *  nothing else changes (the other chain's old adapter, the Safe's code and the delegate still answer for the Safe),
+       *  so only a second read of that owner() after the key can see the change. */
+      const changeAfterKey = (w) => {
+        const x = randomAddress();
+        fx.setCode(chain, x, SOME_CODE);
+        answerAfterKey(fx, chain, oldLocal, 'owner()', [], word(SAFE), word(x), w);
+      };
+      await t.test(`${id}: the simulation`, async () => {
+        atHandover(fx, id);
+        const w = keyWitness(fx);
+        changeAfterKey(w);
+        await refusedAfterKey(fx, SIM(id), `${id}: owner() changed after the key`, w, ['owner'], /owner/);
+      });
+      await t.test(`${id}: the broadcast, after an accepted simulation`, async () => {
+        atHandover(fx, id);
+        await acceptedRow(fx, id, `${id}: the simulation`);
+        const w = keyWitness(fx);
+        changeAfterKey(w);
+        await refusedAfterKey(fx, BROADCAST(id), `${id}: owner() changed after the key of the broadcast`, w, ['owner'], /owner/);
+      });
+      await t.test(`${id}: control, the Safe before and after the key`, async () => {
+        atHandover(fx, id);
+        const w = keyWitness(fx);
+        answerAfterKey(fx, chain, oldLocal, 'owner()', [], word(SAFE), word(SAFE), w);
+        await acceptedRow(fx, id, `${id}: owner() the Safe before and after the key`, { env: { TMPDIR: w.dir } });
+        assert.ok(!w.untouched(), `fixture: ${id}: with-key did not read the key, so the switch after the key witnesses nothing`);
+      });
+    }
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ round 2, ruling 3 (Q3)
+
+test('R2b-12d round 2, ruling 3 (Q3): the witness reads the old adapter\'s endpoint() on the step chain and refuses (owner) before any key unless it is the tracker\'s lzEndpointV2: another address (where the test Safe is the delegate too), "0x", 31 bytes, a word with high bytes set; accepted when it is', async (t) => {
+  await withTableFixture({}, async (fx) => {
+    for (const [id, { chain, local }] of Object.entries(HANDOVER)) {
+      const oldLocal = lower(OLD[chain][local]);
+      const cases = [
+        ['another address, where the test Safe is the old adapter\'s delegate too', () => {
+          const e = randomAddress();
+          fx.setCode(chain, e, SOME_CODE);
+          fx.answer(chain, oldLocal, 'endpoint()', [], word(e));
+          fx.answer(chain, e, 'delegates(address)', [oldLocal], word(SAFE));
+        }],
+        ['"0x"', () => fx.answer(chain, oldLocal, 'endpoint()', [], '0x')],
+        ['31 bytes', () => fx.answer(chain, oldLocal, 'endpoint()', [], word(ENDPOINT).slice(0, -2))],
+        ['a word whose high bytes are not zero', () => fx.answer(chain, oldLocal, 'endpoint()', [], highWord(ENDPOINT))],
+      ];
+      for (const [what, change] of cases) {
+        await t.test(`${id}: the old ${local}.endpoint() on ${chain} answers ${what}`, async () => {
+          atHandover(fx, id);
+          change();
+          await refusedAs(fx, SIM(id), `${id}: endpoint() answers ${what}`, ['owner'], { beforeKey: true, pattern: /endpoint/ });
+        });
+      }
+      await t.test(`${id}: control, endpoint() the tracker's lzEndpointV2`, async () => {
+        atHandover(fx, id);
+        await acceptedRow(fx, id, `${id}: endpoint() the tracker's`);
+      });
+    }
   });
 });
