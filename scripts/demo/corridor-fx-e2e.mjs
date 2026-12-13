@@ -43,6 +43,20 @@
 // Read only. No build, no private key, no local node, no dependency: JSON-RPC over fetch, and a small
 // Keccak-256 inside this file to derive event and error selectors from the ABIs of abi/.
 //
+// A node's or fetch's text (an error an endpoint answers, the message of a fetch that failed, the last line
+// route-agent.mjs writes when it fails) is printed through the one filter of the demo readers
+// (scripts/demo/server-text.mjs), told each endpoint this run may open before any call: each --rpc-* value, or each
+// candidate of a chain that has none. fetch's own error quotes a value that is not a URL, which the filter is not told:
+// each of those values is first replaced by its host. Its URL becomes its host, its path, query, path segments and
+// query values of 8 characters or more are withheld wherever they appear, then each character outside printable ASCII
+// is "?", and each place keeps its own cut (60, 80 or 90 characters), applied after the filter. A text decoded from a
+// node's answer (a revert message, from error data or from a Refused log, and the fields of a VleiReliedUpon log) goes
+// through the same filter with a cut of 120. A receipt's to and from, and an address decoded from a node's answer, are
+// printed only when they are 0x and 40 hex digits; a guid read from a log topic is used and printed only when it is
+// 0x and 64 hex digits: any other answer is withheld and fails its check, so none can start a line (a to that is null
+// or absent is a contract creation). Not caught: a malformed number, or a log field that is not a string, in a node's
+// answer still stops the run.
+//
 //   node scripts/demo/corridor-fx-e2e.mjs
 //
 // Needs Node 18+. Options:
@@ -60,6 +74,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { textFilter } from './server-text.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const argv = process.argv.slice(2);
@@ -182,6 +197,13 @@ const CHAINS = {
 const T = (tracker.source && tracker.source.contracts) || {};
 const D = (tracker.destination && tracker.destination.contracts) || {};
 const lc = (s) => (s || '').toLowerCase();
+// A receipt's to and from: printed and compared only when they are 0x and 40 hex digits.
+const isAddr = (v) => typeof v === 'string' && /^0x[0-9a-fA-F]{40}$/.test(v);
+const NOT_ADDR = 'an answer that is not an address (withheld)';
+const shownTo = (v) => (isAddr(v) ? v : v == null ? '(contract creation)' : NOT_ADDR);
+const shownAddr = (v) => (isAddr(v) ? v : NOT_ADDR);
+// A guid read from a log topic: used and printed only when it is 0x and 64 hex digits.
+const isGuid = (v) => typeof v === 'string' && /^0x[0-9a-fA-F]{64}$/.test(v);
 const at = (path) => path.split('.').reduce((o, k) => (o == null ? o : o[k]), tracker);
 
 // Default endpoints, tried in order when no --rpc-* flag is given. Public endpoints differ: some prune old receipts
@@ -193,6 +215,20 @@ const RPC_CANDIDATES = {
   11155111: ['https://sepolia.gateway.tenderly.co', 'https://sepolia.drpc.org', 'https://ethereum-sepolia-rpc.publicnode.com'],
   421614: ['https://arbitrum-sepolia.gateway.tenderly.co', 'https://sepolia-rollup.arbitrum.io/rpc'],
 };
+// A node's or fetch's text, as printed: through the one filter of the demo readers (server-text.mjs), told before any
+// call each endpoint this run may open (a node may echo the other chain's URL), then cut where it is printed. fetch's
+// own error quotes a value that is not a URL ("Failed to parse URL from <value>"), which the filter is not told: each
+// raw value is first replaced by its host, the longest first (one may be a prefix of another).
+const hostOf = (url) => { try { return new URL(url).host; } catch { return 'an unparsable URL'; } };
+const FILTER = textFilter();
+const RAW = [];
+for (const [id, c] of Object.entries(CHAINS)) {
+  for (const url of c.rpc ? [c.rpc] : RPC_CANDIDATES[id]) { FILTER.add(url); RAW.push(String(url)); }
+}
+RAW.sort((a, b) => b.length - a.length);
+const nodeText = (s, cut) => FILTER.printable(RAW.reduce((t, url) => t.split(url).join(hostOf(url)), String(s ?? '')), cut);
+// A text decoded from a node's answer (a revert message, a field of a log): filtered, 120 characters at most.
+const decoded = (s) => nodeText(s, 120);
 function lastTxOn(chainId) {
   let tx = null;
   for (const p of Object.values(tracker.demonstration_passes || {})) {
@@ -262,11 +298,12 @@ async function rpc(url, method, params) {
 // not serve the state of an old block answers with an error that is NOT a revert: it is never read as one.
 async function ethCall(chainId, tx, block) {
   let j;
-  try { j = await rpcRaw(CHAINS[chainId].rpc, 'eth_call', [tx, block]); } catch (e) { return { unavailable: true, message: String(e.message).slice(0, 80) }; }
+  try { j = await rpcRaw(CHAINS[chainId].rpc, 'eth_call', [tx, block]); } catch (e) { return { unavailable: true, message: nodeText(String(e.message), 80) }; }
   if (!j.error) return { ok: true, result: j.result };
   const data = typeof j.error.data === 'string' && j.error.data.startsWith('0x') ? j.error.data : null;
-  if (j.error.code === 3 || data || /revert/i.test(j.error.message || '')) return { revert: true, data, message: j.error.message };
-  return { unavailable: true, message: String(j.error.message).slice(0, 80) };
+  // a revert's text is kept whole (filtered); each place that prints it keeps its own cut
+  if (j.error.code === 3 || data || /revert/i.test(j.error.message || '')) return { revert: true, data, message: j.error.message == null ? j.error.message : nodeText(String(j.error.message)) };
+  return { unavailable: true, message: nodeText(String(j.error.message), 80) };
 }
 const hexBlock = (n) => '0x' + n.toString(16);
 const call = (to, sel, ...words) => ({ to, data: sel + words.map((w) => w.replace(/^0x/, '').padStart(64, '0')).join('') });
@@ -279,7 +316,7 @@ async function chainReady(chainId) {
   try {
     const id = parseInt(await rpc(CHAINS[chainId].rpc, 'eth_chainId', []), 16);
     st = id === chainId ? { ok: true } : { ok: false, wrong: id };
-  } catch (e) { st = { ok: false, down: String(e.message).slice(0, 60) }; }
+  } catch (e) { st = { ok: false, down: nodeText(String(e.message), 60) }; }
   chainState.set(chainId, st);
   return st;
 }
@@ -340,11 +377,12 @@ function decodeRevert(data) {
 function matchRevert(d, ex) {
   if (!d) return bad('the call did not return a decodable revert');
   const why = [];
-  if (d.error !== ex.error) why.push(`error ${d.error}, expected ${ex.error}`);
-  if (ex.selector && d.selector !== SEL[ex.selector]) why.push(`gated selector ${d.selector}, expected ${ex.selector}`);
-  if (ex.policy) { const p = at(ex.policy); if (lc(d.policy) !== lc(p)) why.push(`policy ${d.policy}, expected ${ex.policy} (${p})`); }
-  if (ex.contains && !(d.message || '').includes(ex.contains)) why.push(`message "${d.message}" lacks "${ex.contains}"`);
-  const what = `${d.error}${d.policy ? ` by ${label(d.policy) || d.policy}` : ''}: "${d.message || ''}"`;
+  // compared as decoded, printed through the filter (texts) or only when 0x and 40 hex digits (the policy)
+  if (d.error !== ex.error) why.push(`error ${decoded(d.error)}, expected ${ex.error}`);
+  if (ex.selector && d.selector !== SEL[ex.selector]) why.push(`gated selector ${decoded(d.selector)}, expected ${ex.selector}`);
+  if (ex.policy) { const p = at(ex.policy); if (lc(d.policy) !== lc(p)) why.push(`policy ${shownAddr(d.policy)}, expected ${ex.policy} (${p})`); }
+  if (ex.contains && !(d.message || '').includes(ex.contains)) why.push(`message "${decoded(d.message)}" lacks "${ex.contains}"`);
+  const what = `${decoded(d.error)}${d.policy ? ` by ${isAddr(d.policy) ? label(d.policy) || d.policy : NOT_ADDR}` : ''}: "${decoded(d.message || '')}"`;
   return why.length ? bad(`revert reason differs from the tracker: ${why.join('; ')}`) : ok(`reverted for the reason the tracker names: ${what}`);
 }
 
@@ -363,12 +401,16 @@ function routeCheck(p, block, delivered) {
   const r = spawnSync(process.execPath, [join(ROOT, 'scripts', 'demo', 'route-agent.mjs'), '--amount', String(p.amount_eurx), '--block', String(block - 1), '--rpc-arbitrum', CHAINS[421614].rpc],
     { encoding: 'utf8', timeout: 90000 });
   const line = (r.stdout || '').split('\n').find((l) => l.startsWith('PC_FX_ROUTE='));
-  if (r.status !== 0 || !line) return [unv(`route quotes at block ${block - 1} could not be made (${((r.stderr || '').trim().split('\n').pop() || 'no answer').slice(0, 90)})`)];
+  if (r.status !== 0 || !line) return [unv(`route quotes at block ${block - 1} could not be made (${nodeText((r.stderr || '').trim().split('\n').pop() || 'no answer', 90)})`)];
   const q = JSON.parse(line.slice('PC_FX_ROUTE='.length));
   const out = [];
   const [direct, pivot] = [0, 1].map((i) => q.quotes.find((x) => x.route === i)?.out);
+  // route-agent writes out: null for a route it set aside (its quote reverted): the verdict names that route
+  const outOf = (r) => (r === 1 ? pivot : direct);
+  const quoted = (r) => (outOf(r) == null ? `route ${r} (${r === 1 ? 'pivot' : 'direct'}) set aside, its quote reverted` : `${f18(outOf(r))} SGDX`);
+  const [used, other] = p.route === 1 ? [1, 0] : [0, 1];
   out.push(verdict(q.route === p.route,
-    `at block ${block - 1} the rule picks route ${q.route}, the route the pass used (${p.route === 1 ? 'pivot' : 'direct'}): ${f18(p.route === 1 ? pivot : direct)} SGDX against ${f18(p.route === 1 ? direct : pivot)} for the other route`,
+    `at block ${block - 1} the rule picks route ${q.route}, the route the pass used (${p.route === 1 ? 'pivot' : 'direct'}): ${quoted(used)}${outOf(other) == null ? `; ${quoted(other)}` : ` against ${f18(outOf(other))} for the other route`}`,
     `at block ${block - 1} the rule picks route ${q.route}, the pass used route ${p.route}`));
   out.push(verdict(BigInt(q.convertAmount) === delivered, 'the SGDX delivered equals the quote of the chosen route, to the wei',
     `the SGDX delivered (${f18(delivered)}) differs from the quote of the chosen route (${f18(q.convertAmount)})`));
@@ -452,22 +494,23 @@ async function vleiChecks(l, p, rcpt, block, sideKey, ctx) {
     verifier: '0x' + d.slice(d.length - 40),
     terms: words === 12 ? { termsHash: '0x' + d.slice(2 + 7 * 64, 2 + 8 * 64), allocation: Number(wordAt(d, 8)), disputeRef: '0x' + d.slice(2 + 9 * 64, 2 + 10 * 64) } : null,
   };
+  // every field of `e` is the node's answer: a text is printed through decoded(), an address through shownAddr()
   const pinnedTerms = VLEI.reliance_terms;
   if (e.terms && pinnedTerms) out.push(verdict(lc(e.terms.termsHash) === lc(pinnedTerms.termsHash) && e.terms.allocation === pinnedTerms.allocation && lc(e.terms.disputeRef) === lc(pinnedTerms.disputeRef),
     `relied upon under the reliance terms the tracker pins (termsHash ${short(pinnedTerms.termsHash)}, allocation ${pinnedTerms.allocation})`,
-    `the event carries termsHash ${e.terms.termsHash}, allocation ${e.terms.allocation}, disputeRef ${e.terms.disputeRef}; generation.vlei.reliance_terms differs`));
+    `the event carries termsHash ${decoded(e.terms.termsHash)}, allocation ${e.terms.allocation}, disputeRef ${decoded(e.terms.disputeRef)}; generation.vlei.reliance_terms differs`));
   out.push(verdict(lc(e.subject) === lc(wrapper) && lc(e.wallet) === lc(rec.wallet) && lc(rec.wallet) === lc(party),
-    `relied upon for wallet ${short(e.wallet)}, the ${sideKey === 'payer' ? 'originating' : 'beneficiary'} FI as recorded, on the ${src ? 'source wEURX' : 'delivery wSGDX'} wrapper`,
-    `VleiReliedUpon names wrapper ${e.subject} and wallet ${e.wallet}; the pass records wallet ${rec.wallet} for the party ${party}`));
+    `relied upon for wallet ${short(shownAddr(e.wallet))}, the ${sideKey === 'payer' ? 'originating' : 'beneficiary'} FI as recorded, on the ${src ? 'source wEURX' : 'delivery wSGDX'} wrapper`,
+    `VleiReliedUpon names wrapper ${shownAddr(e.subject)} and wallet ${shownAddr(e.wallet)}; the pass records wallet ${rec.wallet} for the party ${party}`));
   out.push(verdict(e.lei === rec.lei_presented && rec.lei_presented === rec.lei_expected,
-    `LEI ${e.lei}: the LEI presented, and the LEI the counterparty expected`,
-    `the event carries LEI "${e.lei}"; the pass records "${rec.lei_presented}" presented and "${rec.lei_expected}" expected`));
+    `LEI ${decoded(e.lei)}: the LEI presented, and the LEI the counterparty expected`,
+    `the event carries LEI "${decoded(e.lei)}"; the pass records "${rec.lei_presented}" presented and "${rec.lei_expected}" expected`));
   out.push(verdict(e.role === rec.role && ((roleMask >> e.role) & 1) === 1,
     `role ${e.role} = ${rec.role_name || 'unnamed'}, as recorded, accepted by the role mask ${roleMask}`,
     `role ${e.role} in the event, ${rec.role} recorded, role mask ${roleMask}`));
   out.push(verdict(lc(e.root) === lc(VLEI.pinned_root_keccak256) && lc(e.verifier) === lc(VLEI.verifier) && lc(p.counterparty_check.verifier || VLEI.verifier) === lc(VLEI.verifier),
     `chained to the pinned root and attested by the registered verifier ${short(VLEI.verifier)}`,
-    `root ${short(e.root)} or verifier ${e.verifier} differs from generation.vlei`));
+    `root ${short(decoded(e.root))} or verifier ${shownAddr(e.verifier)} differs from generation.vlei`));
   let blk = null;
   try { blk = await rpc(CHAINS[l.chainId].rpc, 'eth_getBlockByNumber', [hexBlock(block), false]); } catch { /* reported below */ }
   const recT = Date.parse(rec.verifiedAt) / 1000;
@@ -484,11 +527,11 @@ async function vleiChecks(l, p, rcpt, block, sideKey, ctx) {
     hasMandate ? 'the pass records a mandate, but the event carries no mandate digest' : 'the event carries a mandate digest that the pass does not record'));
   if (sideKey === 'payer') {
     ctx.uetr = e.uetr;
-    out.push(verdict(lc(e.uetr) === lc(p.uetr), `uetr ${e.uetr}, the payment identifier the pass records`, `uetr ${e.uetr} in the event, ${p.uetr} recorded`));
+    out.push(verdict(lc(e.uetr) === lc(p.uetr), `uetr ${decoded(e.uetr)}, the payment identifier the pass records`, `uetr ${decoded(e.uetr)} in the event, ${p.uetr} recorded`));
   } else {
     out.push(verdict(lc(e.uetr) === lc(p.uetr) && lc(e.uetr) === lc(ctx.uetr || ''),
-      `LINK: uetr ${e.uetr}, the same payment identifier as the payer side on the source chain`,
-      `uetr ${e.uetr} in the event, ${p.uetr} recorded, ${ctx.uetr || 'none'} on the payer side`));
+      `LINK: uetr ${decoded(e.uetr)}, the same payment identifier as the payer side on the source chain`,
+      `uetr ${decoded(e.uetr)} in the event, ${p.uetr} recorded, ${ctx.uetr ? decoded(ctx.uetr) : 'none'} on the payer side`));
   }
   return out;
 }
@@ -511,8 +554,8 @@ async function legChecks(l, p, rcpt, txn, ctx) {
   if (l.phase === 'expect_revert') {
     const ex = l.expected_revert || {};
     out.push(verdict(!succeeded, 'the transaction failed at EVM level (a reverted transaction carries no log by construction)', `status ${rcpt.status}: the transaction did not revert`));
-    out.push(verdict(lc(rcpt.to) === lc(T.SRC_ADAPTER_FX), `sent to the source adapter ${short(T.SRC_ADAPTER_FX)}, the entry of the corridor`, `sent to ${rcpt.to}, not to the source adapter`));
-    out.push(verdict(lc(rcpt.from) === lc(fi), 'sent by the originating FI', `sent by ${rcpt.from}, not by the originating FI`));
+    out.push(verdict(isAddr(rcpt.to) && lc(rcpt.to) === lc(T.SRC_ADAPTER_FX), `sent to the source adapter ${short(T.SRC_ADAPTER_FX)}, the entry of the corridor`, `sent to ${shownTo(rcpt.to)}, not to the source adapter`));
+    out.push(verdict(isAddr(rcpt.from) && lc(rcpt.from) === lc(fi), 'sent by the originating FI', `sent by ${shownAddr(rcpt.from)}, not by the originating FI`));
     const gasLimit = parseInt(txn.gas, 16), gasUsed = parseInt(rcpt.gasUsed, 16);
     out.push(verdict(gasUsed < gasLimit, `gas used ${gasUsed} of ${gasLimit}: not an out-of-gas`, `gas used ${gasUsed} equals the limit ${gasLimit}: this may be an out-of-gas, not a refusal`));
     if (SKIP_HISTORY) {
@@ -550,11 +593,13 @@ async function legChecks(l, p, rcpt, txn, ctx) {
     const sent = evs(rcpt, EV.OFTSent, T.SRC_ADAPTER_FX)[0];
     if (!sent) out.push(bad('no OFTSent from the source adapter: nothing was sent through LayerZero'));
     else {
-      ctx.guid = sent.topics[1];
-      out.push(verdict(Number(wordAt(sent.data, 0)) === dstEid && wordAt(sent.data, 1) === want && wordAt(sent.data, 2) === want,
-        `LayerZero send to endpoint id ${dstEid}: exactly ${p.amount_eurx} sent and received, guid ${short(ctx.guid)}`, `OFTSent differs: dstEid ${Number(wordAt(sent.data, 0))}, sent ${f18(wordAt(sent.data, 1))}, received ${f18(wordAt(sent.data, 2))}`));
+      // the guid is a log topic, the node's answer: used and printed only when it is 0x and 64 hex digits
+      ctx.guid = isGuid(sent.topics[1]) ? sent.topics[1] : null;
+      out.push(!ctx.guid ? bad('the OFTSent of the source adapter carries a guid that is not 0x and 64 hex digits (withheld): nothing links the lock to the arrival')
+        : verdict(Number(wordAt(sent.data, 0)) === dstEid && wordAt(sent.data, 1) === want && wordAt(sent.data, 2) === want,
+          `LayerZero send to endpoint id ${dstEid}: exactly ${p.amount_eurx} sent and received, guid ${short(ctx.guid)}`, `OFTSent differs: dstEid ${Number(wordAt(sent.data, 0))}, sent ${f18(wordAt(sent.data, 1))}, received ${f18(wordAt(sent.data, 2))}`));
       const pk = evs(rcpt, EV.PacketSent, tracker.lzEndpointV2)[0];
-      out.push(verdict(pk && packetGuid(pk) === ctx.guid, 'the LayerZero packet itself carries that guid (PacketSent from the Endpoint V2)', 'the PacketSent of the Endpoint V2 does not carry the guid of OFTSent'));
+      out.push(verdict(!!ctx.guid && pk && packetGuid(pk) === ctx.guid, 'the LayerZero packet itself carries that guid (PacketSent from the Endpoint V2)', 'the PacketSent of the Endpoint V2 does not carry the guid of OFTSent'));
     }
     if (p.guid) out.push(verdict(ctx.guid === p.guid, 'the guid of the lock is the guid the tracker records for this pass', `the guid of the lock (${short(ctx.guid || '0x')}) differs from the tracker (${short(p.guid)})`));
   } else if (l.phase === 'swap+deliver') {
@@ -603,7 +648,7 @@ async function legChecks(l, p, rcpt, txn, ctx) {
     const got = findTransfer(rcpt, sgdx, undefined, pad(ben), delivered);
     out.push(verdict(!!got, 'the same amount of SGDX reaches the beneficiary FI', 'no SGDX transfer to the beneficiary FI'));
   } else if (l.phase === 'revoke-key' || l.phase === 'restore-key') {
-    out.push(verdict(lc(rcpt.to) === lc(D.TestSeal), `sent to the demonstration attestation seal ${short(D.TestSeal)}`, `sent to ${rcpt.to}, not to the seal`));
+    out.push(verdict(isAddr(rcpt.to) && lc(rcpt.to) === lc(D.TestSeal), `sent to the demonstration attestation seal ${short(D.TestSeal)}`, `sent to ${shownTo(rcpt.to)}, not to the seal`));
     out.push({ s: 'declared', t: 'an operator act on a demonstration seal (test key): the receipt shows the call, not the key state; the order of blocks below shows the window' });
   } else if (l.phase === 'refuse') {
     const ex = l.expected_refusal || {};
@@ -635,10 +680,12 @@ async function legChecks(l, p, rcpt, txn, ctx) {
     const sent = evs(rcpt, EV.OFTSent, D.RECV_ADAPTER_EUR)[0];
     if (!sent) out.push(bad('no OFTSent from the arrival adapter: the return was not sent through LayerZero'));
     else {
-      ctx.guid2 = sent.topics[1];
-      out.push(verdict(Number(wordAt(sent.data, 0)) === srcEid && wordAt(sent.data, 1) === back, `LayerZero send back to endpoint id ${srcEid}: exactly ${p.returned_amount_eurx}, new guid ${short(ctx.guid2)}`, 'the return send differs in destination or amount'));
+      // the second guid, a log topic as well: used and printed only when it is 0x and 64 hex digits
+      ctx.guid2 = isGuid(sent.topics[1]) ? sent.topics[1] : null;
+      out.push(!ctx.guid2 ? bad('the OFTSent of the arrival adapter carries a guid that is not 0x and 64 hex digits (withheld): nothing links the return to the payer')
+        : verdict(Number(wordAt(sent.data, 0)) === srcEid && wordAt(sent.data, 1) === back, `LayerZero send back to endpoint id ${srcEid}: exactly ${p.returned_amount_eurx}, new guid ${short(ctx.guid2)}`, 'the return send differs in destination or amount'));
       const pk = evs(rcpt, EV.PacketSent, tracker.lzEndpointV2)[0];
-      out.push(verdict(pk && packetGuid(pk) === ctx.guid2, 'the packet of the return carries that second guid', 'the PacketSent of the return does not carry the second guid'));
+      out.push(verdict(!!ctx.guid2 && pk && packetGuid(pk) === ctx.guid2, 'the packet of the return carries that second guid', 'the PacketSent of the return does not carry the second guid'));
     }
   } else if (l.phase === 'credit-payer') {
     const back = wei({ amount_eurx: p.returned_amount_eurx });
@@ -675,7 +722,7 @@ async function leg(l, p, ctx) {
   try {
     [rcpt, txn] = [await rpc(c.rpc, 'eth_getTransactionReceipt', [l.tx]), await rpc(c.rpc, 'eth_getTransactionByHash', [l.tx])];
   } catch (e) {
-    console.log(`    [${l.phase}] ${c.name}: RPC unreachable (${String(e.message).slice(0, 60)}); explorer link stands`);
+    console.log(`    [${l.phase}] ${c.name}: RPC unreachable (${nodeText(String(e.message), 60)}); explorer link stands`);
     console.log(`        ${link}`);
     tally.unv++; legs.unv++; return;
   }
@@ -686,10 +733,10 @@ async function leg(l, p, ctx) {
   }
   const block = parseInt(rcpt.blockNumber, 16);
   const okStatus = rcpt.status === '0x1';
-  const named = label(rcpt.to || '');
+  const named = isAddr(rcpt.to) ? label(rcpt.to) : undefined;
   ctx.blocks[l.phase] = block;
   console.log(`    [${l.phase}] ${c.name}  block ${block}  EVM status ${okStatus ? 'success' : 'failed'}${l.phase === 'expect_revert' ? ' (expected: failed)' : ''}`);
-  console.log(`        to ${rcpt.to || '(contract creation)'}${named ? `  (corridor: ${named})` : ''}`);
+  console.log(`        to ${shownTo(rcpt.to)}${named ? `  (corridor: ${named})` : ''}`);
   console.log(`        ${l.what}`);
   console.log(`        ${link}`);
   const checks = await legChecks(l, p, rcpt, txn, ctx);

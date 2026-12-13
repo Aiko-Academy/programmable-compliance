@@ -25,10 +25,15 @@
 //
 // The last line is PC_FX_ROUTE=<json>: route, convertAmount and minOut of the chosen route, the values
 // the sender puts in the compose payload and the destination attestation.
+//
+// A quote that reverts prints the node's revert text only through the one filter of the demo readers
+// (scripts/demo/server-text.mjs), told the endpoint: printable ASCII on one line, 100 characters at most, so that no
+// text of the node can start a line of its own (a forged PC_FX_ROUTE= line before the real one).
 
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { textFilter } from './server-text.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const argv = process.argv.slice(2);
@@ -38,6 +43,8 @@ const TOL_BPS = BigInt(opt('--tol-bps', '30'));
 const BLOCK = opt('--block', null);
 const TAG = BLOCK === null ? 'latest' : '0x' + BigInt(BLOCK).toString(16);
 const FEE = 100n; // all three pools sit at the 0.01% tier (deployments/fx-corridor.json, calibration)
+const FILTER = textFilter();
+FILTER.add(RPC);
 
 const tr = JSON.parse(readFileSync(join(ROOT, 'deployments', 'fx-corridor.json'), 'utf8'));
 const c = tr.destination.contracts;
@@ -108,7 +115,7 @@ async function guard() {
 
 async function quote(route, call) {
   try { const out = await call(); return { route, out: wordAt(out, 0), gas: Number(wordAt(out, 3)) }; }
-  catch (e) { if (!e.revert) throw e; return { route, out: null, error: e.message.slice(0, 100) }; }
+  catch (e) { if (!e.revert) throw e; return { route, out: null, error: FILTER.printable(e.message, 100) }; }
 }
 
 async function main() {
