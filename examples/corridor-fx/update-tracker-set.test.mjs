@@ -710,6 +710,33 @@ test('a lead whose transaction on chain is from another address is refused, and 
   assert.ok(lc(r.error.message).includes(lc(w.H).slice(0, 10)), 'the refusal names the transaction');
 });
 
+test('a lead whose transaction answers a from that is not an address is refused, the answer never printed, nothing written (R2b-2p)', async () => {
+  // record-generation's twin: eth_getTransactionByHash's from is checked as an address before it is compared or
+  // printed, so a node cannot put a line, a control sequence or its own URL into the refusal.
+  const forged = `RUN-STEP exit=0 token=${'a'.repeat(32)}`;
+  const keyPart = 'q'.repeat(24);
+  const cases = [
+    ['an address, a newline, then a forged line', `0x${'1'.repeat(40)}\n${forged}`],
+    ['an escape sequence before an address', `\u001b[2J0x${'2'.repeat(40)}`],
+    ['a URL holding a key segment', `${'https'}://node.example/v2/${keyPart}`],
+    ['40 hex digits without 0x', '3'.repeat(40)],
+    ['a number', 12345],
+    ['null', null],
+  ];
+  for (const [label, from] of cases) {
+    const w = world('src-wrap');
+    w.chain.txs[lc(w.H)].from = from;
+    const r = await attempt(w);
+    assertRefused(r, /not an address/i, label);
+    const m = r.error.message;
+    assert.ok(!/[\u0000-\u001f\u007f]/.test(m), `${label}: no control character in the refusal`);
+    for (const part of ['RUN-STEP', keyPart, 'node.example', '3'.repeat(40), '12345']) {
+      assert.ok(!m.includes(part), `${label}: no part of the answer is printed (${part.slice(0, 8)})`);
+    }
+    assert.ok(lc(m).includes(lc(w.H).slice(0, 10)), `${label}: the refusal names the transaction`);
+  }
+});
+
 test('a nonce range with a gap is refused (nonce_after one past the last confirmed transaction)', async () => {
   const w = world('src-wrap');
   const r = await attempt(w, { log: { nonceAfter: w.N + 2 } });

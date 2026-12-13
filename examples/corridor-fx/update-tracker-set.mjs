@@ -399,6 +399,10 @@ async function record(step, s, { pin: pin0, tracker: tracker0, log, logDir, broa
     if (typeof h !== 'string' || !HASH.test(h)) refuse(`forge's broadcast file holds a transaction hash that is not one: ${String(h).slice(0, 20)}`);
     const tx = await rpc(url, 'eth_getTransactionByHash', [h]);
     if (!tx) refuse(`transaction ${h} is unknown to chain ${chain}`);
+    // as record-generation: a from that is not an address is refused before it is compared or printed
+    if (typeof tx.from !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(tx.from)) {
+      refuse(`transaction ${h}: eth_getTransactionByHash answered a from that is not an address (not printed)`);
+    }
     if (lc(tx.from) !== lc(run.signer)) refuse(`transaction ${h} is from ${tx.from}, not the signer ${run.signer}`);
     const n = quantity(tx.nonce, `the nonce of ${h}`);
     if (n < run.nonce || n >= run.nonceAfter) refuse(`transaction ${h} has nonce ${n}, outside [${run.nonce}, ${run.nonceAfter})`);
