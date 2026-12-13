@@ -56,6 +56,10 @@
 // R2b-12d (plan R2b-12 unit U4, the lead's rulings of 2026-12-13): the two handover rows run: NEW_OWNER and
 // HANDOVER_CONFIRM read on chain, accepted under the witness rule and the settings check, both before any key; and the
 // three findings carried from the R2b-3e review (the checked git reached through a link, C2's message, these comments).
+// R2b-12e (plan R2b-12 unit U5, the lead's rulings of 2026-12-13): the six keyless check rows run, the test Safe read back
+// after the handover, no footer after a failed chain read, forge's output through the shared filter, an upper-case
+// scheme refused, and the endpoint() witness tied to the check itself (the section at the end of this file). The fake
+// forge can write raw pieces of text on stdout and stderr (cfg.writes).
 // Run: node --test test-layerzero/run-step.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -453,7 +457,9 @@ const FORGED_FOOTER = `RUN-STEP exit=0 nonce_after=${NONCE} block_after=${BLOCK}
 // cfg: exit (its code), estimated (null: no "Estimated amount required" line), estimateTwice (that line twice), marker;
 // forgedFooter (print FORGED_FOOTER last); hang (write forge.pid, then wait until killed); markDone (write forge-done
 // just before exiting); record (the names of the variables whose values it also records, R2b-12c); lines (lines it
-// prints among its logs, as a script's console.log would: a POSE line, R2b-3e).
+// prints among its logs, as a script's console.log would: a POSE line, R2b-3e); writes (R2b-12e: [{ to: 'out' | 'err',
+// text, wait }] written as they are, in order, each `wait` ms after the previous one has been written, after the
+// summary and before it exits: a text with no newline, or a line in two pieces, reaches run-step as forge sends it).
 const FAKE_FORGE = (dir) => `#!${process.execPath}
 // The fake forge of the run-step witness: records what it was given, prints a forge-like summary, exits as told.
 const fs = require('fs'); const path = require('path'); const crypto = require('crypto');
@@ -491,13 +497,23 @@ if (cfg.estimateTwice) console.log('Estimated amount required: ' + cfg.estimated
 console.log('');
 console.log('==========================');
 if (cfg.forgedFooter) console.log(${JSON.stringify(FORGED_FOOTER)});
-if (cfg.hang) {
-  fs.writeFileSync(path.join(dir, 'forge.pid'), String(process.pid));
-  setTimeout(() => process.exit(cfg.exit), 120000);
-} else {
-  if (cfg.markDone) fs.writeFileSync(path.join(dir, 'forge-done'), '');
-  process.exit(cfg.exit);
-}
+const finish = () => {
+  if (cfg.hang) {
+    fs.writeFileSync(path.join(dir, 'forge.pid'), String(process.pid));
+    setTimeout(() => process.exit(cfg.exit), 120000);
+  } else {
+    if (cfg.markDone) fs.writeFileSync(path.join(dir, 'forge-done'), '');
+    process.exit(cfg.exit);
+  }
+};
+const writes = cfg.writes ?? [];
+const next = (i) => {
+  if (i >= writes.length) return finish();
+  const w = writes[i];
+  const stream = w.to === 'err' ? process.stderr : process.stdout;
+  setTimeout(() => stream.write(w.text, () => next(i + 1)), w.wait ?? 0);
+};
+next(0);
 `;
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -7345,5 +7361,652 @@ test('R2b-12d round 2, ruling 3 (Q3): the witness reads the old adapter\'s endpo
         await acceptedRow(fx, id, `${id}: endpoint() the tracker's`);
       });
     }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// R2b-12e (plan R2b-12 unit U5; the lead's rulings of 2026-12-13 on the triage rows T101, T218 to T221, T248 and T250;
+// U4's security review N1, fingerprint 8656f442). What these tests fix:
+//   1. The six keyless check rows run: `run-step <check id>` with no --key and no key file (ENV_FILE unset here, the
+//      caller's key-like decoys still in the environment). --key and --broadcast are refused, naming the option, before
+//      anything is read. scripts/with-key.mjs never runs; no nonce is read (both chains answer the nonce reads with an
+//      error) and no probe is made (the new adapters' owner() answers "0x" on check-wire-src and check-wire-dest, the
+//      test Safe on check-handover-src and check-handover-dest); the tree check holds; P1 to P4 hold for every
+//      successor the row uses, the signer read from the pin generation's entries of the private tracker (one signer
+//      across them); no P5. forge gets `script scripts/wiring/WireLZ.s.sol:WireLZ --sig check()` with --force and
+//      `--use <the checked solc> --offline`, no --sender and no --broadcast, and the row's environment (plan section 6,
+//      run-step-table.test.mjs GOLDEN) beside PATH, HOME, TMPDIR, FOUNDRY_PROFILE and FOUNDRY_ETH_RPC_URL, nothing else
+//      (no SIGNER). The log: <UTC>-<id>-<chain>-check.log, mode 600, its first line `RUN-STEP step=<id> chain=<chain>
+//      mode=check ... signer=none ... token=<32 hex digits>`, forge's output, and a RUN-STEP line of the run carrying
+//      forge's exit code; run-step exits with forge's code. A check log is never taken for a run of a keyed row:
+//      update-tracker-set refuses it, `run-step <check id> --close` is refused and leaves it as it is, and a copy of it
+//      under a simulation's name opens no broadcast.
+//   2. (T101) check-handover-src and check-handover-dest hand forge REQUIRE_CONTRACT_OWNER=true (item 1's golden
+//      environment); WireLZ check()'s own polarity is held by scripts/wiring/WireLZ.forge.test.mjs.
+//   3. (T221) on check-handover-src and check-handover-dest, before forge: the new local adapter's owner() on the step
+//      chain is RECORDED_TEST_SAFE (the step chain's adapter only, the lead's ruling Q2: check-handover-src runs between
+//      rows 28 and 29), and the Safe's getThreshold() there is one 32-byte word of at least 1. Another owner
+//      (the signer, another contract, the zero address, "0x", a word with high bytes set) and a threshold of 0, "0x" or
+//      31 bytes are refused (owner or precondition), forge never run, nothing written; thresholds 1 and 2 are accepted.
+//   4. (T248) when the chain read after forge fails (eth_getTransactionCount or eth_blockNumber), no footer is written:
+//      the log keeps its header, forge's output and the exit line; run-step says that the chain was not read and names
+//      `run-step <step> --close`. After a broadcast so left, the next simulation of the CREATE row is refused (create)
+//      naming that command; --close, once the chain answers, appends the footer; update-tracker-set records the log.
+//   5. (T250) forge's output, to the terminal and to the log, goes through scripts/demo/server-text.mjs line by line:
+//      each PC_RPC_ value's URL as its host (an upper-case form included), its path, query, segments and values
+//      withheld, every control character but newline and tab as "?", no cut (a line of 300 characters kept whole); a
+//      line forge writes in two pieces is filtered whole, and a last line without a newline is shown, filtered. Held on
+//      a simulation, a broadcast and a check row. A PC_RPC_ value whose scheme is not written in lower case is refused
+//      before any key, naming its PC_RPC_ variable and the scheme's case, never the value: on a keyed row (either
+//      chain), on a check row and on --close.
+//   6. (N1) the endpoint() read of the delegate witness is triggered by the check itself, wherever the table puts it: in
+//      a committed copy of the table whose handover witness entries are reordered (the delegate witness first), and in
+//      one whose checks list the settings, then the witness, then the row's own checks (checksOf and checksBeforeKey
+//      alike), a wrong endpoint() is refused (owner): before the key when it is wrong from the start, after the key
+//      when it changes once the key is read. These copies are made from the table's own text at three anchors (the
+//      handover witness list, checkSpecs and checksBeforeKey's return line); a fixture assertion says when one moved.
+// Measured on 251c59b: every check row is refused before the tree check, "--key: --key NAME is required (no default)",
+// and with --key, "step: <id> is a keyless check row: not wired in run-step"; a failed chain read after forge writes
+// `nonce_after=unknown block_after=unknown`; forge's output reaches the terminal and the log byte for byte; an upper-case
+// scheme passes rpcOf (new URL lowers it); in the copy whose checks list the settings first, a wrong endpoint() is
+// accepted before and after the key (x4 is paired by position); the reordered witness list is accepted as the table is.
+
+/** One 32-byte word holding the number `n`. */
+const uintWord = (n) => `0x${BigInt(n).toString(16).padStart(64, '0')}`;
+// each check row: its chain, and the runbook state it is read in (plan R2b-12 section 8): the old pair before phase 0,
+// the new pair after wire-src and wire-dest (still the signer's), then after both handover rows
+const CHECK_ROW = {
+  'check-wire-old-src': { chain: SEPOLIA, at: 'identity-source' },
+  'check-wire-old-dest': { chain: ARBITRUM, at: 'identity-source' },
+  'check-wire-src': { chain: SEPOLIA, at: 'wire-dest' },
+  'check-wire-dest': { chain: ARBITRUM, at: 'dest-composer' },
+  'check-handover-src': { chain: SEPOLIA, at: 'handover-dest', handedOver: true },
+  'check-handover-dest': { chain: ARBITRUM, at: 'handover-dest', handedOver: true },
+};
+// the new adapter of each chain
+const NEW_ADAPTER_OF = { [SEPOLIA]: 'SRC_ADAPTER_FX', [ARBITRUM]: 'RECV_ADAPTER_EUR' };
+
+/** The environment of a check row as plan R2b-12 section 6 writes it (run-step-table.test.mjs GOLDEN), with this
+ *  fixture's successors; no SIGNER. */
+function goldenCheckEnvOf(id, news) {
+  const sep = OLD[SEPOLIA], arb = OLD[ARBITRUM], nsep = news[SEPOLIA], narb = news[ARBITRUM];
+  const gas = { ENFORCED_LZRECEIVE_GAS: '500000', ENFORCED_COMPOSE_GAS: '4500000' };
+  const src = { EXTRA_REQUIRED_DVN: LITERAL.DVN_SOURCE, ...gas };
+  const dest = { EXTRA_REQUIRED_DVN: LITERAL.DVN_DESTINATION, ...gas };
+  const golden = {
+    'check-wire-old-src': {
+      LOCAL_ADAPTER: sep.SRC_ADAPTER_FX, REMOTE_ADAPTER: arb.RECV_ADAPTER_EUR, ...src, RECEIVE_OPTIONAL_DVN_COUNT: '255', REQUIRE_CONTRACT_OWNER: 'true',
+    },
+    'check-wire-old-dest': {
+      LOCAL_ADAPTER: arb.RECV_ADAPTER_EUR, REMOTE_ADAPTER: sep.SRC_ADAPTER_FX, ...dest, RECEIVE_OPTIONAL_DVN_COUNT: '0', REQUIRE_CONTRACT_OWNER: 'true',
+    },
+    'check-wire-src': {
+      LOCAL_ADAPTER: nsep.SRC_ADAPTER_FX, REMOTE_ADAPTER: narb.RECV_ADAPTER_EUR, ...src, RECEIVE_OPTIONAL_DVN_COUNT: '255', REQUIRE_CONTRACT_OWNER: 'false',
+    },
+    'check-wire-dest': {
+      LOCAL_ADAPTER: narb.RECV_ADAPTER_EUR, REMOTE_ADAPTER: nsep.SRC_ADAPTER_FX, ...dest, RECEIVE_OPTIONAL_DVN_COUNT: '255', REQUIRE_CONTRACT_OWNER: 'false',
+    },
+    'check-handover-src': {
+      LOCAL_ADAPTER: nsep.SRC_ADAPTER_FX, REMOTE_ADAPTER: narb.RECV_ADAPTER_EUR, ...src, RECEIVE_OPTIONAL_DVN_COUNT: '255', REQUIRE_CONTRACT_OWNER: 'true',
+    },
+    'check-handover-dest': {
+      LOCAL_ADAPTER: narb.RECV_ADAPTER_EUR, REMOTE_ADAPTER: nsep.SRC_ADAPTER_FX, ...dest, RECEIVE_OPTIONAL_DVN_COUNT: '255', REQUIRE_CONTRACT_OWNER: 'true',
+    },
+  }[id];
+  assert.ok(golden, `fixture: no golden environment for ${id}`);
+  return golden;
+}
+
+/** Both chains answer the nonce reads with an error while `on`: no nonce is read on a check row. */
+function noNonceReads(fx, on) {
+  for (const st of [fx.sepolia.st, fx.arbitrum.st]) st.errors = on ? { eth_getTransactionCount: 'the stub serves no nonce read to a check row' } : null;
+}
+
+/** Keyed row `id` at its runbook state (fx.at), the nonce reads served again (after a check row's atCheck). */
+function atRow(fx, id, opts) {
+  noNonceReads(fx, false);
+  return fx.at(id, opts);
+}
+
+/** Check row `id` at its runbook state (fx.at, `opts` passed on). After the handover rows both new adapters are the test
+ *  Safe's (owner() and the endpoint delegate) and the Safe holds code with a threshold of 1 on both chains; before them,
+ *  the new adapters' owner() answers "0x" (a check row makes no probe and no P5). No nonce read is served. */
+function atCheck(fx, id, opts) {
+  const { at, handedOver } = CHECK_ROW[id];
+  const s = fx.at(at, opts);
+  for (const c of [SEPOLIA, ARBITRUM]) {
+    const a = s.news[c][NEW_ADAPTER_OF[c]];
+    if (!a) continue;
+    if (handedOver) {
+      handOver(fx, s, c, NEW_ADAPTER_OF[c]);
+      fx.setCode(c, SAFE, SOME_CODE);
+      fx.answer(c, SAFE, 'getThreshold()', [], uintWord(1));
+    } else fx.answer(c, a, 'owner()', [], '0x');
+  }
+  noNonceReads(fx, true);
+  return s;
+}
+
+/** `run-step <args>` as an operator without a key runs a check row: ENV_FILE unset (the caller's key-like decoys still
+ *  set), TMPDIR holding keyWitness's dead helper folder. Returns the run and the witness. */
+async function runCheck(fx, args, { env = {}, unset = [] } = {}) {
+  const w = keyWitness(fx);
+  const r = await runStep(fx, args, { env: { TMPDIR: w.dir, ...env }, unset: ['ENV_FILE', ...unset] });
+  return { ...r, w };
+}
+
+/** An accepted check row: exit forge's code `exit`, scripts/with-key.mjs never run, forge run once with WireLZ check()
+ *  and the row's environment (`golden`, by default plan section 6's) beside FORGE_BASE and nothing else; one new log,
+ *  <UTC>-<id>-<chain>-check.log of mode 600, opening with the check header and holding forge's output and a RUN-STEP
+ *  line of the run carrying forge's exit code. Returns the run, its log and the header's fields. */
+async function acceptedCheck(fx, id, label = id, { env = {}, exit = 0, golden } = {}) {
+  const { chain } = CHECK_ROW[id];
+  const before = listing(fx.logDir);
+  const calls = fx.scripts().length;
+  const r = await runCheck(fx, [id], { env });
+  const out = r.out + r.err;
+  assert.equal(r.status, exit, `${label}: exit ${r.status}; the check row must run forge and exit with its code ${exit}\n${tail(out)}`);
+  noSecretIn(out, label);
+  assert.ok(!r.err.includes(`signer ${KEY_NAME}`), `${label}: scripts/with-key.mjs ran (its signer line is in the output): a check row reads no key`);
+  assert.ok(r.w.untouched(), `${label}: scripts/with-key.mjs ran (it removed the dead helper's folder from TMPDIR): a check row reads no key`);
+  const scripts = fx.scripts();
+  assert.equal(scripts.length, calls + 1, `${label}: forge script did not run once`);
+  const call = scripts.at(-1);
+  const { argv } = call;
+  assert.deepEqual(argv.slice(0, 4), ['script', SCRIPT_OF.WL, '--sig', 'check()'], `${label}: forge does not run WireLZ check(): ${JSON.stringify(argv)}`);
+  assert.ok(argv.includes('--force'), `${label}: forge runs without --force (an artifact of out-lz/ or cache-lz/ would be reused)`);
+  assert.equal(flagValue(argv, '--use'), realpathSync.native(fx.solc), `${label}: forge is not handed --use <the checked solc>`);
+  assert.ok(argv.includes('--offline'), `${label}: forge runs without --offline`);
+  for (const flag of ['--sender', '--broadcast', '--slow', '--rpc-url', '--fork-url', f('--priv', 'ate-key'), f('--priv', 'ate-keys'), '--keystore', '--account', '--unlocked', f('--mne', 'monics'), '--ledger', '--trezor']) {
+    assert.ok(!argv.some((a) => a === flag || a.startsWith(`${flag}=`)), `${label}: forge is handed ${flag} on a check row`);
+  }
+  for (const a of argv) {
+    for (const k of FRAGMENTS) assert.ok(!lower(a).includes(k), `${label}: a key fragment in argv`);
+    assert.ok(!lower(a).includes(lower(SECRET)) && !a.includes('127.0.0.1') && !/^https?:/i.test(a), `${label}: an RPC URL in argv`);
+  }
+  checkForgeEnv(call, env[`PC_RPC_${chain}`] ?? fx.env[`PC_RPC_${chain}`], label);
+  assert.equal(call.keyInEnv, false, `${label}: a key fragment in forge's environment`);
+  assert.deepEqual(keyLikeNames(call), [], `${label}: a key-like variable reached forge`);
+  const expected = golden ?? goldenCheckEnvOf(id, fx.state.news);
+  assert.deepEqual(call.names.filter((n) => !FORGE_BASE.has(n)).sort(), Object.keys(expected).sort(),
+    `${label}: forge is handed other variables than the row's (no SIGNER, no keystore, nothing of the caller's)`);
+  for (const [n, v] of Object.entries(expected)) assert.equal(call.values[n], v, `${label}: ${n} is not the row's value`);
+  const log = newLog(fx.logDir, before, label);
+  assert.match(log.name, new RegExp(`^\\d{4}-\\d{2}-\\d{2}T\\d{6}\\.\\d{3}Z-${id}-${chain}-check\\.log$`), `${label}: the log ${log.name} is not named <UTC>-${id}-${chain}-check.log`);
+  assert.ok(log.stat.isFile(), `${label}: the log is not a regular file`);
+  assert.equal(log.stat.mode & 0o777, 0o600, `${label}: the log has mode ${(log.stat.mode & 0o777).toString(8)}, not 600`);
+  const h = runStepFields(log.lines[0]);
+  assert.ok(h, `${label}: the log does not open with a RUN-STEP header: ${log.lines[0]}`);
+  assert.equal(h.step, id, `${label}: header step=`);
+  assert.equal(h.chain, String(chain), `${label}: header chain=`);
+  assert.equal(h.mode, 'check', `${label}: header mode= is ${h.mode}, not check`);
+  assert.equal(h.signer, 'none', `${label}: header signer= is ${h.signer}, not none`);
+  assert.match(h.token ?? '', /^[0-9a-f]{32}$/, `${label}: the header carries no run token`);
+  assert.ok(log.lines.some((l) => l.includes(`FAKE-FORGE-OUTPUT ${fx.marker}`)), `${label}: forge's output is not in the log`);
+  const exits = log.lines.slice(1).map(runStepFields).filter((x) => x && x.token === h.token && 'exit' in x);
+  assert.ok(exits.length > 0 && exits.every((x) => x.exit === String(exit)), `${label}: no RUN-STEP line of the run carries forge's exit code ${exit}`);
+  return { r, log, header: h };
+}
+
+/** A refused check row run (refusedAs before any key): ENV_FILE unset, its component one of `components`, its line
+ *  matching `pattern`. */
+function refusedCheck(fx, args, label, components, pattern, { env, unset = [] } = {}) {
+  return refusedAs(fx, args, label, components, { beforeKey: true, pattern, env, unset: ['ENV_FILE', ...unset] });
+}
+
+// ------------------------------------------------------------------------------------------------ R2b-12e item 1: the check rows
+
+test('R2b-12e item 1: each of the six check rows runs keyless in its runbook state (ENV_FILE unset, no nonce read, no probe, no P5): forge gets WireLZ check() and the row\'s environment of plan section 6 and nothing else, the log <UTC>-<id>-<chain>-check.log of mode 600 opens with mode=check signer=none, and run-step exits with forge\'s code; the old pair\'s receive count follows the public tracker', async (t) => {
+  await withTableFixture({}, async (fx) => {
+    for (const id of Object.keys(CHECK_ROW)) {
+      await t.test(id, async () => {
+        atCheck(fx, id);
+        await acceptedCheck(fx, id);
+      });
+    }
+    await t.test('check-wire-src, forge exiting 1 (a discrepancy): run-step exits 1 and the log carries exit=1', async () => {
+      atCheck(fx, 'check-wire-src');
+      fx.setForge({ exit: 1 });
+      try { await acceptedCheck(fx, 'check-wire-src', 'forge exiting 1', { exit: 1 }); } finally { fx.setForge({}); }
+    });
+    await t.test('check-wire-old-src with wiring.source.receiveOptionalDVNCount 0: RECEIVE_OPTIONAL_DVN_COUNT 0', async () => {
+      const s = atCheck(fx, 'check-wire-old-src', { edit: (x) => { x.publicTracker.wiring.source.receiveOptionalDVNCount = 0; } });
+      await acceptedCheck(fx, 'check-wire-old-src', 'the source count at 0',
+        { golden: { ...goldenCheckEnvOf('check-wire-old-src', s.news), RECEIVE_OPTIONAL_DVN_COUNT: '0' } });
+    });
+    await t.test('check-wire-old-dest without wiring.destination.receiveOptionalDVNCount: RECEIVE_OPTIONAL_DVN_COUNT 255', async () => {
+      const s = atCheck(fx, 'check-wire-old-dest', { edit: (x) => { delete x.publicTracker.wiring.destination.receiveOptionalDVNCount; } });
+      await acceptedCheck(fx, 'check-wire-old-dest', 'the destination count absent',
+        { golden: { ...goldenCheckEnvOf('check-wire-old-dest', s.news), RECEIVE_OPTIONAL_DVN_COUNT: '255' } });
+    });
+  });
+});
+
+test('R2b-12e item 1: a check row refuses --key and --broadcast, naming the option, before anything is read (a key file at hand, its key never read), forge never run, nothing written', async (t) => {
+  await withTableFixture({}, async (fx) => {
+    for (const id of ['check-wire-old-src', 'check-handover-dest']) {
+      for (const [what, args, pattern] of [
+        ['--key NAME', [id, '--key', KEY_NAME], /--key/],
+        ['--broadcast', [id, '--broadcast'], /--broadcast/],
+        ['--key NAME --broadcast', [id, '--key', KEY_NAME, '--broadcast'], /--key|--broadcast/],
+      ]) {
+        await t.test(`${id} ${what}`, async () => {
+          atCheck(fx, id);
+          const r = await refusedAs(fx, args, `${id} ${what}`, null, { beforeKey: true, pattern });
+          assert.doesNotMatch(lastLine(r.err), /not wired/, `${id} ${what}: the check row is refused as not wired, not for the option: ${lastLine(r.err)}`);
+        });
+      }
+    }
+  });
+});
+
+test('R2b-12e item 1: check-wire-src is refused before forge when P1 to P4 fail for a successor it uses (SRC_ADAPTER_FX on 11155111, RECV_ADAPTER_EUR on 421614), when the generations entries of those successors carry two signers, when PC_RPC_421614 is unset or answers another chain, or when the tree holds an untracked file; accepted otherwise', async (t) => {
+  await withTableFixture({}, async (fx) => {
+    const id = 'check-wire-src';
+    // RECV_ADAPTER_EUR recorded as another account's CREATE at nonce 12, every record of it consistent with that account
+    const another = getCreateAddress({ from: OTHER.address, nonce: 12 });
+    const cases = [
+      ['P1: the pin records no SRC_ADAPTER_FX on 11155111', /SRC_ADAPTER_FX/, { edit: (s) => { s.pin.successor[SEPOLIA].SRC_ADAPTER_FX = null; } }],
+      ['P2: no generations entry of src-adapter records SRC_ADAPTER_FX', /src-adapter|SRC_ADAPTER_FX/,
+        { edit: (s) => { s.privateTracker.generations = s.privateTracker.generations.filter((g) => g.step !== 'src-adapter'); } }],
+      ['P2: the private tracker\'s contracts hold another RECV_ADAPTER_EUR than the pin', /RECV_ADAPTER_EUR/,
+        { edit: (s) => { s.privateTracker.destination.contracts.RECV_ADAPTER_EUR = randomAddress(); } }],
+      ['P3: no nonce of dest-adapter\'s entry gives RECV_ADAPTER_EUR', /RECV_ADAPTER_EUR|dest-adapter/,
+        { edit: (s) => { entryOf(s, 'dest-adapter').txs[0].nonce = 99; } }],
+      ['P3: two signers, RECV_ADAPTER_EUR recorded as another account\'s CREATE and SRC_ADAPTER_FX as the signer\'s', /signer/, {
+        edit: (s) => {
+          const e = entryOf(s, 'dest-adapter');
+          e.signer = OTHER.address;
+          e.successor = { 'destination.RECV_ADAPTER_EUR': another };
+          s.pin.successor[ARBITRUM].RECV_ADAPTER_EUR = another;
+          s.privateTracker.destination.contracts.RECV_ADAPTER_EUR = another;
+        },
+        after: () => fx.setCode(ARBITRUM, another, SOME_CODE),
+      }],
+      ['P4: SRC_ADAPTER_FX holds no code on 11155111', /code|P4/, { after: () => fx.setCode(SEPOLIA, fx.state.news[SEPOLIA].SRC_ADAPTER_FX, null) }],
+      ['P4: RECV_ADAPTER_EUR holds no code on 421614', /code|P4/, { after: () => fx.setCode(ARBITRUM, fx.state.news[ARBITRUM].RECV_ADAPTER_EUR, null) }],
+    ];
+    for (const [what, pattern, { edit, after }] of cases) {
+      await t.test(what, async () => {
+        atCheck(fx, id, { edit });
+        after?.();
+        await refusedCheck(fx, [id], `${id}: ${what}`, ['successor'], pattern);
+      });
+    }
+    await t.test('PC_RPC_421614 unset', async () => {
+      atCheck(fx, id);
+      await refusedCheck(fx, [id], `${id}: PC_RPC_421614 unset`, ['PC_RPC_421614'], /PC_RPC_421614/, { unset: ['PC_RPC_421614'] });
+    });
+    await t.test('PC_RPC_421614 answering chain 11155111', async () => {
+      atCheck(fx, id);
+      await refusedCheck(fx, [id], `${id}: PC_RPC_421614 answering 11155111`, ['PC_RPC_421614'], /11155111|chain/, { env: { PC_RPC_421614: fx.sepolia.url } });
+    });
+    await t.test('an untracked file in test-layerzero/', async () => {
+      atCheck(fx, id);
+      const p = join(fx.repo, 'test-layerzero', 'an-untracked-note.txt');
+      writeFileSync(p, 'an untracked file\n');
+      try { await refusedCheck(fx, [id], `${id}: an untracked file`, ['tree'], /an-untracked-note/); } finally { rmSync(p, { force: true }); }
+    });
+    await t.test('control: accepted', async () => {
+      atCheck(fx, id);
+      await acceptedCheck(fx, id, `${id}: control`);
+    });
+  });
+});
+
+test('R2b-12e item 1: a check log is never taken for a run of a keyed row: update-tracker-set refuses it as a check log, `run-step <check id> --close` is refused and leaves it as it is, and a copy of it named as a simulation of src-wrap opens no src-wrap broadcast (simulation)', async (t) => {
+  await withTableFixture({}, async (fx) => {
+    const id = 'check-wire-old-src';
+    atCheck(fx, id);
+    const { log } = await acceptedCheck(fx, id, 'the check run');
+    const bytes = readFileSync(log.path);
+    await t.test('update-tracker-set src-wrap <the check log>: refused as a check log, the log unchanged', async () => {
+      // forge's broadcast file is read (as JSON) before the log: one with no transaction
+      const broadcastFile = join(fx.base, 'src-wrap-broadcast-none.json');
+      writeFileSync(broadcastFile, JSON.stringify({ chain: SEPOLIA, transactions: [] }));
+      const u = await updateTrackerSet(fx, log.path, broadcastFile);
+      assert.equal(u.status, 2, `update-tracker-set accepted a check log\n${tail(u.out + u.err)}`);
+      assert.match(lastLine(u.err), /check log/, `update-tracker-set refused the check log for another reason: ${lastLine(u.err)}`);
+      assert.ok(readFileSync(log.path).equals(bytes), 'update-tracker-set changed the check log');
+    });
+    await t.test(`run-step ${id} --close: refused, the check log unchanged, forge not run`, async () => {
+      const calls = fx.calls().length;
+      const names = listing(fx.logDir);
+      const r = await runCheck(fx, [id, '--close']);
+      noSecretIn(r.out + r.err, `${id} --close`);
+      assert.equal(r.status, 2, `${id} --close exited ${r.status}, a refusal exits 2\n${tail(r.out + r.err)}`);
+      assert.match(lastLine(r.err), /^run-step: refused: \S[^\n]*?: \S/, `${id} --close: the last stderr line is not a refusal: ${lastLine(r.err)}`);
+      assert.equal(fx.calls().length, calls, `${id} --close: forge ran`);
+      assert.deepEqual(listing(fx.logDir), names, `${id} --close: a file was added to or removed from the log folder`);
+      assert.ok(readFileSync(log.path).equals(bytes), `${id} --close: the check log changed`);
+    });
+    await t.test('a copy of the check log named as a simulation of src-wrap: the src-wrap broadcast is refused (simulation)', async () => {
+      noNonceReads(fx, false);
+      const copy = join(fx.logDir, log.name.replace(`-${id}-${SEPOLIA}-check.log`, `-src-wrap-${SEPOLIA}-sim.log`));
+      assert.notEqual(copy, log.path, 'fixture: the copy has a name of its own');
+      copyFileSync(log.path, copy);
+      chmodSync(copy, 0o600);
+      try {
+        await rowBroadcast(fx, 'src-wrap', 'the src-wrap broadcast over a copy of a check log', { refusedBy: ['simulation'] });
+      } finally { rmSync(copy, { force: true }); }
+    });
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ R2b-12e item 3: the test Safe
+
+test('R2b-12e item 3 (T221): after the handover, check-handover-src and check-handover-dest read before forge the new local adapter\'s owner() on the step chain and the test Safe\'s getThreshold() there: refused (owner or precondition) unless the owner is RECORDED_TEST_SAFE and the threshold one word of at least 1; thresholds 1 and 2 accepted', async (t) => {
+  await withTableFixture({}, async (fx) => {
+    for (const id of ['check-handover-src', 'check-handover-dest']) {
+      const { chain } = CHECK_ROW[id];
+      const ownerIs = (answer) => fx.answer(chain, fx.state.news[chain][NEW_ADAPTER_OF[chain]], 'owner()', [], answer);
+      const thresholdIs = (answer) => fx.answer(chain, SAFE, 'getThreshold()', [], answer);
+      const notTheSafe = /owner|RECORDED_TEST_SAFE/;
+      const cases = [
+        ['the new adapter still the signer\'s (the handover not made)', notTheSafe, () => ownerIs(word(SIGNER.address))],
+        ['the new adapter owned by another contract', notTheSafe, () => {
+          const x = randomAddress();
+          fx.setCode(chain, x, SOME_CODE);
+          ownerIs(word(x));
+        }],
+        ['the new adapter owned by the zero address', notTheSafe, () => ownerIs(word(ZERO_ADDRESS))],
+        ['the new adapter\'s owner() answering "0x"', /owner/, () => ownerIs('0x')],
+        ['the new adapter\'s owner() answering a word with high bytes set', /owner/, () => ownerIs(highWord(SAFE))],
+        ['the test Safe\'s threshold 0', /threshold/i, () => thresholdIs(uintWord(0))],
+        ['the test Safe\'s getThreshold() answering "0x"', /threshold/i, () => thresholdIs('0x')],
+        ['the test Safe\'s getThreshold() answering 31 bytes', /threshold/i, () => thresholdIs(uintWord(1).slice(0, -2))],
+      ];
+      for (const [what, pattern, change] of cases) {
+        await t.test(`${id}: ${what}`, async () => {
+          atCheck(fx, id);
+          change();
+          await refusedCheck(fx, [id], `${id}: ${what}`, ['owner', 'precondition'], pattern);
+        });
+      }
+      for (const n of [1, 2]) {
+        await t.test(`${id}: control, the owner the test Safe, its threshold ${n}`, async () => {
+          atCheck(fx, id);
+          thresholdIs(uintWord(n));
+          await acceptedCheck(fx, id, `${id}: threshold ${n}`);
+        });
+      }
+    }
+  });
+});
+
+// The lead's ruling Q2 (2026-12-13): item 3 reads the step chain's new adapter only. check-handover-src runs between
+// rows 28 and 29, when the other chain's new adapter is still the signer's (owner and endpoint delegate).
+test('R2b-12e item 3 (the lead\'s ruling Q2): the check-handover rows read the step chain\'s new adapter only: check-handover-src is accepted after row 28 alone (the new RECV_ADAPTER_EUR on 421614 still the signer\'s), check-handover-dest after both rows, and after row 29 alone (the new SRC_ADAPTER_FX on 11155111 still the signer\'s)', async (t) => {
+  await withTableFixture({}, async (fx) => {
+    /** The new adapter of chain `c` given back to the signer, as before its handover row: owner() and the delegate. */
+    const notHandedOver = (s, c) => {
+      const a = s.news[c][NEW_ADAPTER_OF[c]];
+      fx.answer(c, a, 'owner()', [], word(SIGNER.address));
+      fx.answer(c, ENDPOINT, 'delegates(address)', [a], word(SIGNER.address));
+    };
+    await t.test('check-handover-src after row 28 alone: the new RECV_ADAPTER_EUR on 421614 still the signer\'s', async () => {
+      const s = atCheck(fx, 'check-handover-src');
+      notHandedOver(s, ARBITRUM);
+      await acceptedCheck(fx, 'check-handover-src', 'check-handover-src between rows 28 and 29');
+    });
+    await t.test('check-handover-dest after both rows', async () => {
+      atCheck(fx, 'check-handover-dest');
+      await acceptedCheck(fx, 'check-handover-dest', 'check-handover-dest after both rows');
+    });
+    await t.test('check-handover-dest after row 29 alone: the new SRC_ADAPTER_FX on 11155111 still the signer\'s', async () => {
+      const s = atCheck(fx, 'check-handover-dest');
+      notHandedOver(s, SEPOLIA);
+      await acceptedCheck(fx, 'check-handover-dest', 'check-handover-dest after row 29 alone');
+    });
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ R2b-12e item 4: no footer
+
+test('R2b-12e item 4 (T248): when the chain read after forge fails, run-step writes no footer: the log keeps its header, forge\'s output and the exit line; run-step says that the chain was not read and names `run-step <step> --close`; after such a broadcast the next simulation of the CREATE row is refused (create) naming that command, --close appends the footer once the chain answers, and update-tracker-set records the closed log', async (t) => {
+  await withFixture({ sealed: true }, async (fx) => {
+    const st = fx.sepolia.st;
+    const flag = join(fx.bin, 'forge-done');
+    const made = getCreateAddress({ from: SIGNER.address, nonce: NONCE });
+    const pose = [`POSE WRAP_SRC=${made}`];
+    const clearLogs = () => { for (const n of listing(fx.logDir)) if (n.endsWith('.log')) rmSync(join(fx.logDir, n), { force: true }); };
+    /** `args` run, forge printing the POSE line of the signer's CREATE at 42, the chain read after forge failing on
+     *  `method`: the run (exit 0, forge's code) and its new log. */
+    const failingAfter = async (args, method, label) => {
+      const before = listing(fx.logDir);
+      rmSync(flag, { force: true });
+      fx.setForge({ lines: pose, markDone: true });
+      st.after = { flag, latest: NONCE, pending: NONCE, errors: { [method]: 'the node is not answering' } };
+      try {
+        const r = await runStep(fx, args);
+        noSecretIn(r.out + r.err, label);
+        assert.equal(r.status, 0, `${label}: the run did not end with forge's code 0\n${tail(r.out + r.err)}`);
+        return { r, log: newLog(fx.logDir, before, label) };
+      } finally {
+        rmSync(flag, { force: true });
+        st.after = null;
+        fx.setForge({});
+      }
+    };
+    /** The log of `run` holds the exit line of its run and no footer, and run-step said that the chain was not read and
+     *  named `run-step src-wrap --close`. Returns the header's fields. */
+    const leftWithoutFooter = ({ r, log }, label) => {
+      const h = runStepFields(log.lines[0]);
+      assert.ok(/^[0-9a-f]{32}$/.test(h?.token ?? ''), `fixture: ${label}: the log opens with no header carrying a run token: ${log.lines[0]}`);
+      assert.ok(log.lines.includes(`RUN-STEP exit=0 token=${h.token}`), `${label}: the log holds no exit line of its run`);
+      assert.ok(log.lines.some((l) => l.includes(`FAKE-FORGE-OUTPUT ${fx.marker}`)), `${label}: forge's output is not in the log`);
+      assert.deepEqual(log.lines.filter((l) => /^RUN-STEP .*nonce_after=/.test(l)), [], `${label}: run-step wrote a footer although it did not read the chain after forge: ${log.lines.at(-1)}`);
+      assert.match(r.err, /not read/, `${label}: run-step does not say that the chain was not read after forge:\n${tail(r.err)}`);
+      assert.ok(r.err.includes('src-wrap --close'), `${label}: the message does not name run-step src-wrap --close:\n${tail(r.err)}`);
+      return h;
+    };
+    for (const method of ['eth_getTransactionCount', 'eth_blockNumber']) {
+      await t.test(`a simulation, ${method} failing after forge: no footer`, async () => {
+        clearLogs();
+        const label = `the simulation, ${method} failing after forge`;
+        leftWithoutFooter(await failingAfter(SIM('src-wrap'), method, label), label);
+      });
+    }
+    await t.test('a broadcast, eth_getTransactionCount failing after forge: no footer; the next simulation is refused (create) naming src-wrap --close; --close with "latest" and "pending" at 43 appends nonce_after=43; update-tracker-set records WRAP_SRC', async () => {
+      clearLogs();
+      fx.setForge({ lines: pose });
+      await simulated(fx, 'src-wrap', 'the simulation before the broadcast');
+      fx.setForge({});
+      const run = await failingAfter(BROADCAST('src-wrap'), 'eth_getTransactionCount', 'the broadcast');
+      assert.ok(fx.scripts().at(-1)?.argv.includes('--broadcast'), 'fixture: forge did not run the broadcast');
+      const header = leftWithoutFooter(run, 'the broadcast');
+      const bytes = readFileSync(run.log.path);
+      await refusedAs(fx, SIM('src-wrap'), 'the next simulation of src-wrap', ['create'], { pattern: /src-wrap --close/ });
+      Object.assign(st, { latest: NONCE + 1, pending: NONCE + 1 });
+      try {
+        await closeAccepted(fx, 'the close once the chain answers', { log: run.log, header, bytes }, { nonce: NONCE + 1 });
+      } finally { Object.assign(st, { latest: NONCE, pending: NONCE }); }
+      // update-tracker-set's view of the chain for that broadcast: one CREATE by the signer at 42, mined, status 1, its
+      // contract answering the signer on owner() and the pinned EURX_SEPOLIA on underlying()
+      const hash = `0x${randomBytes(32).toString('hex')}`;
+      const broadcastFile = join(fx.base, 'src-wrap-broadcast-r2b12e.json');
+      writeFileSync(broadcastFile, JSON.stringify({ chain: SEPOLIA, transactions: [{ hash, transactionType: 'CREATE', contractAddress: made }] }));
+      const eurx = JSON.parse(readFileSync(join(fx.repo, PIN), 'utf8')).predecessor[SEPOLIA].EURX_SEPOLIA;
+      Object.assign(st, {
+        strict: true,
+        fallback: (to, data) => (data === selectorOf('owner()') ? { result: word(SIGNER.address) } : data === selectorOf('underlying()') ? { result: word(eurx) } : null),
+        txs: new Map([[hash, { tx: { hash, from: SIGNER.address, nonce: hex(NONCE), blockNumber: hex(BLOCK + 1), to: null }, receipt: { transactionHash: hash, status: '0x1', contractAddress: made } }]]),
+      });
+      st.code.set(made.toLowerCase(), SOME_CODE);
+      try {
+        const u = await updateTrackerSet(fx, run.log.path, broadcastFile);
+        assert.equal(u.status, 0, `update-tracker-set refused the closed log: ${lastLine(u.err)}`);
+        assert.ok(u.out.includes(`pin successor ${SEPOLIA} WRAP_SRC: null -> ${made}`), `update-tracker-set does not record WRAP_SRC as the signer's CREATE at 42:\n${tail(u.out)}`);
+      } finally {
+        Object.assign(st, { strict: false, fallback: null, txs: null });
+        st.code.delete(made.toLowerCase());
+      }
+    });
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ R2b-12e item 5: forge's output
+
+test('R2b-12e item 5 (T250): a PC_RPC_ value whose scheme is not written in lower case (HTTP, Http, HTTPS) is refused before any key, naming its variable and the scheme\'s case, the value never shown: on src-wrap for either chain, on check-wire-src, and on --close; written in lower case, the run is accepted', async (t) => {
+  await withTableFixture({}, async (fx) => {
+    const upper = (url, scheme) => url.replace(/^http:/, scheme);
+    const notLower = /lower[- ]?case|scheme/i;
+    for (const [what, name, scheme] of [
+      ['src-wrap, PC_RPC_11155111 written HTTP://', 'PC_RPC_11155111', 'HTTP:'],
+      ['src-wrap, PC_RPC_11155111 written Http://', 'PC_RPC_11155111', 'Http:'],
+      ['src-wrap, PC_RPC_11155111 written HTTPS://', 'PC_RPC_11155111', 'HTTPS:'],
+      ['src-wrap, PC_RPC_421614 written HTTP:// (src-wrap reads 421614 for C4)', 'PC_RPC_421614', 'HTTP:'],
+    ]) {
+      await t.test(what, async () => {
+        atRow(fx, 'src-wrap');
+        await refusedAs(fx, SIM('src-wrap'), what, [name], { beforeKey: true, pattern: notLower, env: { [name]: upper(fx.env[name], scheme) } });
+      });
+    }
+    await t.test('check-wire-src, PC_RPC_421614 written HTTP://', async () => {
+      atCheck(fx, 'check-wire-src');
+      await refusedCheck(fx, ['check-wire-src'], 'check-wire-src, PC_RPC_421614 upper case', ['PC_RPC_421614'], notLower,
+        { env: { PC_RPC_421614: upper(fx.env.PC_RPC_421614, 'HTTP:') } });
+    });
+    await t.test('src-wrap --close, PC_RPC_11155111 written HTTP://', async () => {
+      atRow(fx, 'src-wrap');
+      const names = listing(fx.logDir);
+      const r = await runCheck(fx, ['src-wrap', '--close'], { env: { PC_RPC_11155111: upper(fx.env.PC_RPC_11155111, 'HTTP:') } });
+      noSecretIn(r.out + r.err, '--close, PC_RPC_11155111 upper case');
+      assert.equal(r.status, 2, `--close with an upper-case scheme exited ${r.status}\n${tail(r.out + r.err)}`);
+      assert.deepEqual(listing(fx.logDir), names, '--close with an upper-case scheme: the log folder changed');
+      const m = /^run-step: refused: ([^:\s]+): (.+)$/.exec(lastLine(r.err));
+      assert.ok(m && m[1] === 'PC_RPC_11155111', `--close with an upper-case scheme: refused by "${m?.[1]}", expected PC_RPC_11155111: ${lastLine(r.err)}`);
+      assert.match(lastLine(r.err), notLower, `--close with an upper-case scheme: the refusal does not name the scheme's case: ${lastLine(r.err)}`);
+    });
+    await t.test('control: src-wrap with both PC_RPC_ values in lower case', async () => {
+      atRow(fx, 'src-wrap');
+      await acceptedRow(fx, 'src-wrap', 'the lower-case control');
+    });
+  });
+});
+
+test('R2b-12e item 5 (T250): forge\'s output reaches the terminal and the log only through scripts/demo/server-text.mjs, line by line: a key segment and a query value of either PC_RPC_ value, and the Sepolia URL written with an upper-case scheme, echoed by forge on stdout and stderr, never shown (the URL as its host); every control character but newline and tab as "?"; no cut; a line in two pieces filtered whole; a last line without a newline shown, filtered: on a simulation, a broadcast and a check row', async (t) => {
+  await withTableFixture({}, async (fx) => {
+    const querySecret = `qv${randomBytes(12).toString('hex')}`;
+    const arbitrumSegment = `seg${randomBytes(12).toString('hex')}`;
+    // Sepolia's endpoint carries its key in a path segment (SECRET) and in a query value, Arbitrum's in a path segment
+    const env = { PC_RPC_11155111: `${fx.sepolia.url}?apikey=${querySecret}`, PC_RPC_421614: `http://${fx.arbitrum.host}/v2/${arbitrumSegment}` };
+    const upperUrl = env.PC_RPC_11155111.replace(/^http:/, 'HTTP:');
+    const ESC = '\u001b', BEL = '\u0007';
+    const long = `long ${'x'.repeat(300)} long-end`;
+    const writes = [
+      { to: 'out', text: `  node echo: ${SECRET} ${arbitrumSegment}\n` },
+      { to: 'err', text: `  node echo: apikey=${querySecret}\n` },
+      { to: 'err', text: `Error: invalid url ${upperUrl}\n` },
+      { to: 'out', text: `  ${ESC}[31mred-text-kept${ESC}[0m ${ESC}]0;a-title${BEL} bell${BEL} cr\r nul\u0000 del\u007f csi\u009b2J ansi-end\n` },
+      { to: 'out', text: `  split ${SECRET.slice(0, 13)}` },
+      { to: 'out', text: `${SECRET.slice(13)} split-end\n`, wait: 150 },
+      { to: 'err', text: '  a\tb tab-kept\n' },
+      { to: 'out', text: `  ${long}\n` },
+      { to: 'err', text: `final-unterminated ${arbitrumSegment}`, wait: 50 },
+    ];
+    const secrets = [["Sepolia's key segment", SECRET], ["Sepolia's query value", querySecret], ["Arbitrum's key segment", arbitrumSegment]];
+    // the C0 controls but tab and newline, DEL, and the C1 controls
+    const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/;
+    const kept = ['?[31mred-text-kept?[0m', 'ansi-end', 'split-end', 'a\tb tab-kept', long, 'final-unterminated', `FAKE-FORGE-OUTPUT ${fx.marker}`, `invalid url ${fx.sepolia.host}`];
+    const judge = (text, where, label) => {
+      const low = lower(text);
+      for (const [what, s] of secrets) assert.ok(!low.includes(lower(s)), `${label}: ${what}, echoed by forge, reached ${where}`);
+      assert.ok(!low.includes('/v2/'), `${label}: an endpoint's path, echoed by forge, reached ${where}`);
+      const m = CONTROL.exec(text);
+      assert.equal(m, null, `${label}: a control character (U+${m ? m[0].codePointAt(0).toString(16).padStart(4, '0') : ''}) from forge reached ${where}`);
+      for (const k of kept) assert.ok(text.includes(k), `${label}: "${k.slice(0, 50)}" is not in ${where}: forge's text is filtered line by line, never dropped or cut`);
+    };
+    /** A run made by `run` with forge echoing `writes`: exit 0, forge run once more; the terminal and the new log judged. */
+    const echoed = async (label, run) => {
+      const before = listing(fx.logDir);
+      const calls = fx.scripts().length;
+      fx.setForge({ writes });
+      let r;
+      try { r = await run(); } finally { fx.setForge({}); }
+      assert.equal(r.status, 0, `${label}: exit ${r.status}\n${tail(r.out + r.err)}`);
+      assert.equal(fx.scripts().length, calls + 1, `${label}: forge script did not run once`);
+      judge(r.out + r.err, 'the terminal', label);
+      const added = listing(fx.logDir).filter((n) => !before.includes(n));
+      assert.equal(added.length, 1, `${label}: expected one new log, found ${JSON.stringify(added)}`);
+      judge(readFileSync(join(fx.logDir, added[0]), 'utf8'), 'the log', label);
+    };
+    await t.test('src-wrap: the simulation, then the broadcast through scripts/with-key.mjs', async () => {
+      atRow(fx, 'src-wrap');
+      await echoed('the src-wrap simulation', () => runStep(fx, SIM('src-wrap'), { env }));
+      await echoed('the src-wrap broadcast', () => runStep(fx, BROADCAST('src-wrap'), { env }));
+      assert.ok(fx.scripts().at(-1).argv.includes('--broadcast'), 'fixture: forge did not run the broadcast');
+    });
+    await t.test('check-wire-src', async () => {
+      atCheck(fx, 'check-wire-src');
+      await echoed('check-wire-src', () => runCheck(fx, ['check-wire-src'], { env }));
+    });
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ R2b-12e item 6: N1
+
+test('R2b-12e item 6 (U4 security review N1): the delegate witness\'s endpoint() read is triggered by the check itself, not by its position: in a committed copy of the table whose handover witness entries are reordered, and in one whose checks list the settings, then the witness, then the row\'s own checks, a wrong endpoint() is refused (owner) before the key when it is wrong from the start and after the key when it changes once the key is read; each copy accepted when endpoint() is the tracker\'s', async (t) => {
+  await withTableFixture({ sealed: false }, async (fx) => {
+    const rel = 'test-layerzero/run-step-table.mjs';
+    const p = join(fx.repo, rel);
+    const original = readFileSync(p, 'utf8');
+    const commit = (text, message) => {
+      writeFileSync(p, text);
+      chmodSync(p, 0o644);
+      fx.git(['commit', '-q', '--no-verify', '-m', message, '--', rel]);
+      normalize(fx.repo);
+    };
+    const witness = [
+      '    witness: [\n',
+      "      isAddress(P(remote, OTHER[chain]), 'owner()', oldOwner),\n",
+      '      hasCode(oldOwner),\n',
+      "      isAddress(ENDPOINT, 'delegates(address)', oldOwner, P(local)),\n",
+      '    ],\n',
+    ];
+    const reordered = [witness[0], witness[3], witness[1], witness[2], witness[4]];
+    const specs = 'const checkSpecs = (row) => [...(row.checks ?? []), ...(row.witness ?? []), ...(row.settings ?? [])];\n';
+    const specsMoved = 'const checkSpecs = (row) => [...(row.settings ?? []), ...(row.witness ?? []), ...(row.checks ?? [])];\n';
+    const beforeKey = '  return [...(r.witness ?? []), ...(r.settings ?? [])].map((c) => resolvedCheck(ctx, r, c));\n';
+    const beforeKeyMoved = '  return [...(r.settings ?? []), ...(r.witness ?? [])].map((c) => resolvedCheck(ctx, r, c));\n';
+    for (const [anchor, where] of [[witness.join(''), 'the handover witness list'], [specs, 'checkSpecs'], [beforeKey, "checksBeforeKey's return line"]]) {
+      assert.equal(original.split(anchor).length, 2, `fixture: ${where} of run-step-table.mjs is not where this test expects it`);
+    }
+    const copies = [
+      ['the handover witness entries reordered (the delegate witness first)', original.replace(witness.join(''), reordered.join(''))],
+      ['the checks listing the settings, then the witness, then the row\'s own checks', original.replace(specs, specsMoved).replace(beforeKey, beforeKeyMoved)],
+    ];
+    for (const [what, text] of copies) {
+      assert.notEqual(text, original, `fixture: ${what}: the copy is the table`);
+      commit(text, `a copy of the table: ${what}`);
+      for (const [id, { chain, local }] of Object.entries(HANDOVER)) {
+        const oldLocal = OLD[chain][local];
+        // an endpoint of its own, with code, where the test Safe is the old adapter's delegate too
+        const elsewhere = () => {
+          const e = randomAddress();
+          fx.setCode(chain, e, SOME_CODE);
+          fx.answer(chain, e, 'delegates(address)', [oldLocal], word(SAFE));
+          return e;
+        };
+        await t.test(`${what}: ${id}`, async (t2) => {
+          await t2.test('control: endpoint() the tracker\'s lzEndpointV2: accepted', async () => {
+            atHandover(fx, id);
+            await acceptedRow(fx, id, `${what}: ${id}: control`);
+          });
+          await t2.test('endpoint() another address from the start: refused (owner) before any key', async () => {
+            atHandover(fx, id);
+            fx.answer(chain, oldLocal, 'endpoint()', [], word(elsewhere()));
+            await refusedAs(fx, SIM(id), `${what}: ${id}: endpoint() elsewhere`, ['owner'], { beforeKey: true, pattern: /endpoint/ });
+          });
+          await t2.test('endpoint() the tracker\'s before the key, another address after it: refused (owner) after the key', async () => {
+            atHandover(fx, id);
+            const w = keyWitness(fx);
+            answerAfterKey(fx, chain, oldLocal, 'endpoint()', [], word(ENDPOINT), word(elsewhere()), w);
+            await refusedAfterKey(fx, SIM(id), `${what}: ${id}: endpoint() changed after the key`, w, ['owner'], /endpoint/);
+          });
+        });
+      }
+    }
+    commit(original, 'the table as it is');
   });
 });

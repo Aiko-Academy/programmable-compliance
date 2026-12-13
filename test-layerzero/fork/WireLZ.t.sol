@@ -108,6 +108,12 @@ interface IWiringAdapter {
 ///         fresh adapter could pass for wired. The typed zero keeps its documented meaning in EXTRA_REQUIRED_DVN, "no
 ///         second DVN" (a control test keeps that meaning).
 ///
+///         R2b-12e (the lead's ruling of 2026-12-13 on T218): check() requires a contract owner unless
+///         REQUIRE_CONTRACT_OWNER is exactly "false" (the empty value and an unset variable are on); run()'s read-back
+///         keeps today's reading. The two tests that call check() on a fresh adapter owned by S, an account, set "false"
+///         for those calls, as the check rows check-wire-src and check-wire-dest do; _setEnvironment keeps the empty
+///         value, so every run() of this file still runs with it.
+///
 ///         Why environment checks: vm.setEnv writes the process environment and forge runs tests in parallel threads,
 ///         so fork runs use --threads 1 (lead's ruling W1), and every call of the script is followed by a check that
 ///         fails loudly when a variable this file set was changed meanwhile.
@@ -366,6 +372,10 @@ contract WireLZForkTest is ForkBase {
             _expectOnly255(r, string.concat(s.name, ": run() with RECEIVE_OPTIONAL_DVN_COUNT=255"));
             _expectWiredAsRecorded(s, fresh, remote);
 
+            // R2b-12e (T218): check() requires a contract owner unless REQUIRE_CONTRACT_OWNER is exactly "false", and the
+            // fresh adapter's owner is S, an account: "false" for check() only, as check-wire-src and check-wire-dest
+            // pass it; run() above and below keeps the empty value
+            _set(REQUIRE_CONTRACT_OWNER, "false");
             Outcome memory zero = _call(script, CHECK, s, fresh);
             assertTrue(zero.ok, string.concat(s.name, ": after run(), check() with 255 reports 0; it reverted with: ", zero.reason));
 
@@ -373,6 +383,7 @@ contract WireLZForkTest is ForkBase {
             Outcome memory diff = _call(script, CHECK, s, fresh);
             assertFalse(diff.ok, string.concat(s.name, ": after run(), check() with RECEIVE_OPTIONAL_DVN_COUNT=0 reports the receive side's 255"));
             _set(RECEIVE_OPTIONAL_DVN_COUNT, "255");
+            _set(REQUIRE_CONTRACT_OWNER, "");
 
             Outcome memory again = _call(script, RUN, s, fresh);
             assertTrue(again.ok, string.concat(s.name, ": a rerun of run() succeeds; it reverted with: ", again.reason));
@@ -955,6 +966,9 @@ contract WireLZForkTest is ForkBase {
             _setEnvironment(s, fresh, _remoteFor(s), "255");
             Outcome memory wired = _call(script, RUN, s, fresh);
             assertTrue(wired.ok, string.concat("fixture: ", s.name, ": run() wires the fresh adapter; it reverted with: ", wired.reason));
+            // R2b-12e (T218): the fresh adapter's owner is S, an account: check() is told "false" (a contract owner is
+            // required otherwise)
+            _set(REQUIRE_CONTRACT_OWNER, "false");
             Outcome memory control = _call(script, CHECK, s, fresh);
             assertTrue(control.ok, string.concat("control: ", s.name, ": check() with the remote adapter reports 0; it reverted with: ", control.reason));
 

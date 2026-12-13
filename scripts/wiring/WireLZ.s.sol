@@ -87,9 +87,9 @@ interface IOAppWiring {
 ///
 ///         Control surface: the owner of the adapter is also its delegate, and either can replace the DVN set or the
 ///         peer, which is enough to forge messages and drain the lockbox. On a testnet the deployer key holds both.
-///         `check()` reports whether the owner is a contract (multisig or timelock) and fails on an EOA when
-///         REQUIRE_CONTRACT_OWNER=true. `handover()` moves delegate and ownership to NEW_OWNER in one broadcast, and
-///         an interrupted handover is finished by running it again.
+///         `check()` requires the owner to be a contract (multisig or timelock) and fails on an EOA unless
+///         REQUIRE_CONTRACT_OWNER is exactly "false" (then an EOA is a warning). `handover()` moves delegate and ownership
+///         to NEW_OWNER in one broadcast, and an interrupted handover is finished by running it again.
 ///
 ///         Env, required on both chains with no default (an unset or empty one is refused naming it: a default would
 ///         silently read the live pair): LOCAL_ADAPTER (an address that holds code on the chain being run) and
@@ -111,14 +111,17 @@ interface IOAppWiring {
 ///         and the form it expects. Each variable is read only after vm.envExists (a value that is not valid UTF-8
 ///         reads as unset, never quoted by forge's error), as text through vm.envString, whose value forge masks in the
 ///         trace of a failed run, then parsed in plain Solidity: an address is 0x and 40 hex digits, a gas amount
-///         decimal digits, a flag exactly "true" (on) or "false", empty or unset (off), anything else refused. No other
-///         cheatcode sees a value: forge prints the argument of any other cheatcode in a failed run's trace, and its
-///         typed env reads quote a value with an escaped character (a trailing carriage return) in their parse errors.
+///         decimal digits, a flag exactly "true" (on) or "false", empty or unset (off), anything else refused. check()
+///         reads REQUIRE_CONTRACT_OWNER strict by default, as ALLOW_EOA_OWNER is read: on unless it is exactly "false"
+///         ("true", empty or unset are on), anything else refused; run()'s read-back of its own writes reads it as a
+///         plain flag. No other cheatcode sees a value: forge prints the argument of any other cheatcode in a failed
+///         run's trace, and its typed env reads quote a value with an escaped character (a trailing carriage return) in
+///         their parse errors.
 ///         check() prints the values it read once all of them are well formed.
 ///
-///         Residual: a flag that is not valid UTF-8 reads as unset, so off. REQUIRE_CONTRACT_OWNER set by hand to
-///         such a value would not hold check() to a contract owner; test-layerzero/run-step.mjs's rows set the flags
-///         themselves.
+///         A flag that is not valid UTF-8 reads as unset: ALLOW_EOA_OWNER so off, and check()'s REQUIRE_CONTRACT_OWNER
+///         so on, both the strict side. Residual: run()'s read-back reads such a REQUIRE_CONTRACT_OWNER as off, as it
+///         reads an unset one; test-layerzero/run-step.mjs's rows set the flags themselves.
 contract WireLZ is Script {
     using OptionsBuilder for bytes;
 
@@ -289,6 +292,18 @@ contract WireLZ is Script {
         revert(string.concat("WireLZ: ", name, " must be true or false, or empty or unset (its value is not printed)"));
     }
 
+    /// check()'s REQUIRE_CONTRACT_OWNER, with the polarity of ALLOW_EOA_OWNER: a contract owner is required unless the
+    /// flag is exactly "false"; "true", empty, unset, or not valid UTF-8 (read as unset) require it; any other text is
+    /// refused naming the variable, never read as "false".
+    function _contractOwnerRequired() internal view returns (bool) {
+        bytes32 v = keccak256(_envText("REQUIRE_CONTRACT_OWNER"));
+        if (v == keccak256("false")) return false;
+        if (v == keccak256("true") || v == keccak256("")) return true;
+        revert(
+            "WireLZ: REQUIRE_CONTRACT_OWNER must be true or false, or empty or unset (a contract owner required; its value is not printed)"
+        );
+    }
+
     /// `b` read as 0x and exactly `digits` hex digits (either case), in plain Solidity (copied from RedeployBase).
     function _hexDigits(bytes memory b, uint256 digits) internal pure returns (bool ok, uint256 v) {
         if (b.length != digits + 2 || b[0] != "0" || b[1] != "x") return (false, 0);
@@ -344,7 +359,7 @@ contract WireLZ is Script {
         if (!s.compose) console2.log("            (no compose option on this chain: the lzCompose amount is not applied)");
         console2.log("   expect   send optional DVN count                :", uint256(NIL_DVN_COUNT));
         console2.log("   expect   receive optional DVN count             :", uint256(recvOptional));
-        _checkAll(s, g, c, recvOptional);
+        _checkAll(s, g, c, recvOptional, true);
         console2.log(bad == 0 ? "== CONFORMING: 0 discrepancy" : "== DISCREPANCIES (see above)");
         require(bad == 0, "WireLZ: wiring discrepancies");
     }
@@ -358,14 +373,16 @@ contract WireLZ is Script {
         }
     }
 
-    function _checkAll(Spec memory s, uint128 g, uint128 c, uint8 recvOptional) internal {
+    /// @param strictOwner true for check() (_contractOwnerRequired), false for run()'s read-back of its own writes
+    ///        (_flag): see _checkControl.
+    function _checkAll(Spec memory s, uint128 g, uint128 c, uint8 recvOptional, bool strictOwner) internal {
         ILzEndpointWiring ep = ILzEndpointWiring(s.endpoint);
         IOAppWiring app = IOAppWiring(s.adapter);
 
         // target witness: the endpoint answers with the expected EID, otherwise we are reading the wrong chain
         _ok(ep.eid() == s.localEid, "endpoint.eid() == expected local EID");
         _ok(ep.delegates(s.adapter) == app.owner(), "adapter delegate == adapter owner");
-        _checkControl(app.owner());
+        _checkControl(app.owner(), strictOwner);
         if (s.dvn2 != address(0)) {
             _ok(s.dvn2.code.length > 0, "second required DVN has code on this chain");
         }
@@ -404,12 +421,14 @@ contract WireLZ is Script {
         }
     }
 
-    // The owner and the delegate can swap the DVN set or the peer, so they control the lockbox. An EOA is a demo
-    // setting: reported as a warning, and a failure once REQUIRE_CONTRACT_OWNER=true (production).
-    function _checkControl(address owner_) internal {
+    // The owner and the delegate can swap the DVN set or the peer, so they control the lockbox. check() requires a
+    // contract owner unless REQUIRE_CONTRACT_OWNER is exactly "false" (an EOA is then a demo setting, reported as a
+    // warning). run()'s read-back of its own writes, signed by SIGNER, an account, keeps the flag's plain reading: a
+    // failure on an EOA owner only when REQUIRE_CONTRACT_OWNER=true (the keyed rows wire-src and wire-dest set none).
+    function _checkControl(address owner_, bool strictOwner) internal {
         bool isContract = owner_.code.length > 0;
         console2.log("   owner/delegate :", owner_);
-        if (_flag("REQUIRE_CONTRACT_OWNER")) {
+        if (strictOwner ? _contractOwnerRequired() : _flag("REQUIRE_CONTRACT_OWNER")) {
             _ok(isContract, "owner is a contract (multisig or timelock)");
         } else if (isContract) {
             console2.log("   info    owner is a contract");
@@ -492,7 +511,9 @@ contract WireLZ is Script {
     // ── set: only what differs ───────────────────────────────────────────────────────────────────────────────────
 
     /// @notice Every variable is read, and SIGNER checked against the adapter's owner and delegate, before the first
-    ///         write. RECEIVE_OPTIONAL_DVN_COUNT is not read: the ULN config written is 255 on both sides.
+    ///         write. RECEIVE_OPTIONAL_DVN_COUNT is not read: the ULN config written is 255 on both sides. The read-back
+    ///         after the writes reads REQUIRE_CONTRACT_OWNER as a plain flag (on for exactly "true" only), not with
+    ///         check()'s polarity: its owner is SIGNER, an account, and the keyed rows wire-src and wire-dest set none.
     function run() external {
         Spec memory s = _spec();
         (uint128 g, uint128 c) = _gas();
@@ -526,7 +547,7 @@ contract WireLZ is Script {
 
         // Without --broadcast the read-back below reads the SIMULATED state. With --broadcast it does not prove
         // the chain: the proof is a `check()` run AFTER, in a separate command.
-        _checkAll(s, g, c, NIL_DVN_COUNT);
+        _checkAll(s, g, c, NIL_DVN_COUNT, false);
         console2.log(bad == 0 ? "== state after set: conforming (simulated)" : "== state after set: DISCREPANCIES");
         require(bad == 0, "WireLZ: discrepancies after set");
     }

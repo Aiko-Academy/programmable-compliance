@@ -47,6 +47,15 @@
 //    "1" as true; "yes" and "on" were refused by forge's own parse error, which names the variable and masks the value
 //    (green before, proved by a mutant that takes any non-empty value as true). A value forge cannot read (not valid
 //    UTF-8) reads as unset, so off: a residual the lead accepted, with no test here.
+// 7. R2b-12e (the lead's rulings of 2026-12-13 on T218 and T219, carried from the R2b-5e reviews): check() takes the
+//    polarity of ALLOW_EOA_OWNER. A contract owner is required unless REQUIRE_CONTRACT_OWNER is exactly "false": "true",
+//    the empty value, an unset variable and a value forge cannot read (not valid UTF-8, read as unset) are on, so the
+//    owner without code of this fixture is a discrepancy ("DIFF owner is a contract"), never a warning; a malformed
+//    value is refused naming the variable, as before, and never read as off. The controls above that read the empty
+//    value as off, and the case of the unset variable, change with that ruling. handover() reads ALLOW_EOA_OWNER even
+//    when NEW_OWNER holds code: a malformed value next to a new owner with code is refused naming it, its value printed
+//    0 times (green before the unit, proved by a mutant that reads the flag only for a new owner without code).
+//    Measured on 251c59b: the empty, unset and unreadable values printed "WARN owner is an EOA".
 // Run: node --test scripts/wiring/WireLZ.forge.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -343,7 +352,9 @@ test('R2b-5e: WireLZ reads every variable after vm.envExists and parses it in pl
       const r = await script('check()', {});
       assert.notEqual(r.status, 0, 'control: check() on the fixture fails (the stand-in endpoint answers one word to every call)');
       assert.match(r.out, /read\s+lzCompose gas \(ENFORCED_COMPOSE_GAS\)\s+:\s+4500000/, `control: check() read every variable of _spec(), _gas() and the receive count: ${r.out.slice(-1500)}`);
-      assert.match(r.out, /WARN\s+owner is an EOA/, `control: check() read REQUIRE_CONTRACT_OWNER (empty, so off): ${r.out.slice(-1500)}`);
+      // R2b-12e (T218): empty is no longer off; a contract owner is required unless REQUIRE_CONTRACT_OWNER is exactly "false"
+      assert.match(r.out, /DIFF\s+owner is a contract/, `control: check() read REQUIRE_CONTRACT_OWNER (empty, so a contract owner is required): ${r.out.slice(-1500)}`);
+      assert.doesNotMatch(r.out, /WARN\s+owner is an EOA/, `control: check() with REQUIRE_CONTRACT_OWNER empty took the owner without code as a warning: ${r.out.slice(-1500)}`);
     });
     await t.test('control: run() with every value well formed and SIGNER another account gets to the comparison of SIGNER with the owner', async () => {
       const c = await controlOf('run()', { SIGNER: ANOTHER_SIGNER });
@@ -450,10 +461,14 @@ test('R2b-5e: WireLZ reads every variable after vm.envExists and parses it in pl
       assert.notEqual(r.status, 0, 'refused');
       assert.match(errorLines(r.out), /RECEIVE_OPTIONAL_DVN_COUNT/, `the refusal names RECEIVE_OPTIONAL_DVN_COUNT: ${errorLines(r.out)}`);
     });
-    for (const [value, said] of [['true', /DIFF\s+owner is a contract/], ['false', /WARN\s+owner is an EOA/], ['', /WARN\s+owner is an EOA/]]) {
-      await t.test(`check() with REQUIRE_CONTRACT_OWNER "${value}" reads it as ${value === 'true' ? 'on' : 'off'} (the owner, an account without code, ${value === 'true' ? 'is a discrepancy' : 'is a warning'})`, async () => {
+    // R2b-12e (T218): the polarity of ALLOW_EOA_OWNER: a contract owner is required unless the flag says exactly "false";
+    // the empty value, like an unset one, is on (it was off before)
+    for (const [value, on] of [['true', true], ['false', false], ['', true]]) {
+      await t.test(`check() with REQUIRE_CONTRACT_OWNER "${value}" reads it as ${on ? 'on' : 'off'} (the owner, an account without code, ${on ? 'is a discrepancy' : 'is a warning'})`, async () => {
         const r = await script('check()', { REQUIRE_CONTRACT_OWNER: value });
+        const [said, not] = on ? [/DIFF\s+owner is a contract/, /WARN\s+owner is an EOA/] : [/WARN\s+owner is an EOA/, /DIFF\s+owner is a contract/];
         assert.match(r.out, said, `check() with REQUIRE_CONTRACT_OWNER "${value}": ${errorLines(r.out) || r.out.slice(-800)}`);
+        assert.doesNotMatch(r.out, not, `check() with REQUIRE_CONTRACT_OWNER "${value}" also printed the other reading: ${errorLines(r.out) || r.out.slice(-800)}`);
       });
     }
     for (const [value, accepted] of [['true', true], ['false', false], ['', false]]) {
@@ -471,9 +486,11 @@ test('R2b-5e: WireLZ reads every variable after vm.envExists and parses it in pl
       delete env[name];
       return run(forge, ['script', SCRIPT, '--sig', entry, '--sender', HOLDER], { cwd: ROOT, env });
     };
-    await t.test('check() with REQUIRE_CONTRACT_OWNER unset reads it as off (the owner, an account without code, is a warning)', async () => {
+    // R2b-12e (T218): unset is on (it was off before)
+    await t.test('check() with REQUIRE_CONTRACT_OWNER unset reads it as on (the owner, an account without code, is a discrepancy)', async () => {
       const r = await scriptWithout('check()', {}, 'REQUIRE_CONTRACT_OWNER');
-      assert.match(r.out, /WARN\s+owner is an EOA/, `check() with REQUIRE_CONTRACT_OWNER unset: ${errorLines(r.out) || r.out.slice(-800)}`);
+      assert.match(r.out, /DIFF\s+owner is a contract/, `check() with REQUIRE_CONTRACT_OWNER unset: ${errorLines(r.out) || r.out.slice(-800)}`);
+      assert.doesNotMatch(r.out, /WARN\s+owner is an EOA/, `check() with REQUIRE_CONTRACT_OWNER unset took the owner without code as a warning: ${errorLines(r.out) || r.out.slice(-800)}`);
     });
     await t.test('handover() to a new owner without code with ALLOW_EOA_OWNER unset is refused for the missing code', async () => {
       const r = await scriptWithout('handover()', EOA_ENV, 'ALLOW_EOA_OWNER');
@@ -495,6 +512,134 @@ test('R2b-5e: WireLZ reads every variable after vm.envExists and parses it in pl
         });
       }
     }
+
+    // -- R2b-12e (T218, T219): REQUIRE_CONTRACT_OWNER takes the polarity of ALLOW_EOA_OWNER -----------------------
+    // A contract owner is required unless the flag is exactly "false". A value forge cannot read (not valid UTF-8) reads
+    // as unset, so on: the owner without code is a discrepancy, never a warning, whatever its readable part says.
+    for (const [value, what] of [['false', '"false" and a byte 0xff'], ['true', '"true" and a byte 0xff'], ['', 'the byte 0xff alone']]) {
+      await t.test(`check() with REQUIRE_CONTRACT_OWNER set to ${what} (not valid UTF-8, read as unset) reads it as on (the owner, an account without code, is a discrepancy)`, async () => {
+        const r = await scriptFF('check()', { REQUIRE_CONTRACT_OWNER: value }, 'REQUIRE_CONTRACT_OWNER');
+        assert.doesNotMatch(r.out, /WARN\s+owner is an EOA/, `check() took the owner without code as a warning under an unreadable REQUIRE_CONTRACT_OWNER: ${errorLines(r.out) || r.out.slice(-800)}`);
+        assert.match(r.out, /DIFF\s+owner is a contract/, `check() under an unreadable REQUIRE_CONTRACT_OWNER: ${errorLines(r.out) || r.out.slice(-800)}`);
+      });
+    }
+    // A malformed value lands on the strict side: refused naming the variable, as ALLOW_EOA_OWNER is, never read as off.
+    for (const value of ['False', 'FALSE', '0', 'off', 'no']) {
+      await t.test(`check() with REQUIRE_CONTRACT_OWNER "${value}" is refused naming it, never read as off`, async () => {
+        const r = await script('check()', { REQUIRE_CONTRACT_OWNER: value });
+        const refusal = errorLines(r.out);
+        assert.notEqual(r.status, 0, `check() with REQUIRE_CONTRACT_OWNER="${value}" ends as a run without discrepancy`);
+        assert.ok(refusal.includes('REQUIRE_CONTRACT_OWNER'), `the refusal of REQUIRE_CONTRACT_OWNER="${value}" names it: ${refusal || r.out.slice(-800)}`);
+        assert.doesNotMatch(r.out, /WARN\s+owner is an EOA/, `check() read REQUIRE_CONTRACT_OWNER="${value}" as off: ${refusal || r.out.slice(-800)}`);
+      });
+    }
+    // T219: handover() reads ALLOW_EOA_OWNER even when NEW_OWNER holds code (the well-formed runs' NEW_OWNER does): a
+    // malformed value is refused naming it, never ignored, and its value printed 0 times.
+    await t.test('control: handover() to a new owner with code under ALLOW_EOA_OWNER "true" and under "false" is accepted', async () => {
+      for (const value of ['true', 'false']) {
+        const c = await controlOf('handover()', { ALLOW_EOA_OWNER: value });
+        assert.equal(c.status, 0, `handover() to a new owner with code under ALLOW_EOA_OWNER "${value}" is accepted: ${c.refusal}`);
+      }
+    });
+    for (const [value, what] of [['TRUE', '"TRUE"'], ['1', '"1"'], ['yes', '"yes"'], ['on', '"on"'], [MARKER, 'the marker']]) {
+      await t.test(`handover() to a new owner with code, ALLOW_EOA_OWNER set to ${what}, is refused naming it, the value printed 0 times`, async () => {
+        const r = await script('handover()', { ALLOW_EOA_OWNER: value });
+        const refusal = errorLines(r.out);
+        assert.notEqual(r.status, 0, `handover() to a new owner with code under ALLOW_EOA_OWNER ${what} is accepted: the flag was not read (${shownAll(r.out).slice(-600)})`);
+        assert.ok(refusal.includes('ALLOW_EOA_OWNER'), `the refusal names ALLOW_EOA_OWNER: ${shownAll(refusal || r.out.slice(-800))}`);
+        if (value === MARKER) {
+          const n = count(r.out);
+          assert.equal(n.hex + n.decimal + n.parts, 0, `forge prints the value of ALLOW_EOA_OWNER (${n.hex} in hex, ${n.decimal} in decimal, ${n.parts} runs):\n${where(r.out)}`);
+        } else {
+          const quoted = r.out.split(`"${value}"`).length - 1;
+          const after = r.out.slice(r.out.indexOf('Error:')).split('ALLOW_EOA_OWNER').join('');
+          const token = new RegExp(`(^|[^A-Za-z0-9_])${value}([^A-Za-z0-9_]|$)`, 'm');
+          assert.equal(quoted, 0, `forge prints "${value}", quoted, ${quoted} time(s)`);
+          assert.ok(!token.test(after), `forge's refusal repeats the value "${value}":\n${after.slice(0, 600)}`);
+        }
+      });
+    }
+  } finally {
+    chain.kill('SIGKILL');
+    await stopped;
+  }
+  assert.ok(await portIsFree(port), `the local chain is stopped: port ${port} on 127.0.0.1 is free again`);
+});
+
+// -- R2b-12e (T218): the polarity is check()'s, never run()'s read-back -----------------------------------------------
+// run() reads its writes back through the same reads as check() (the "state after set"), and its owner is SIGNER, an
+// account without code (run-step refuses a signer with code). The keyed rows wire-src and wire-dest hand forge no
+// REQUIRE_CONTRACT_OWNER (plan R2b-12 section 6; run-step-table.test.mjs T4c-e): with the variable unset, run()'s
+// read-back must not count the owner without code as a discrepancy, or rows 17 and 18 would end on "discrepancies after
+// set". Measured in a scratch copy (2026-12-13): the strict default put in the owner check that check() and run() share
+// fails 24 of the 36 fork tests of test-layerzero/fork/WireLZ.t.sol on run() alone. The lead's ruling (2026-12-13): the
+// strict polarity is check()'s only; run()'s read-back keeps today's reading.
+// A second throwaway chain: stand-ins that answer what run() reads, by selector, and 1024 zero bytes to any other call
+// (a zero, a false, an empty list, an empty bytes value), so that run() gets through its writes to its read-back.
+
+/** Runtime code that answers, by the call's 4-byte selector, one 32-byte word per entry of `answersBy` ([selector,
+ *  word]), and 1024 zero bytes to any other call. */
+function dispatcher(answersBy) {
+  const hex = (n, bytes) => n.toString(16).padStart(bytes * 2, '0');
+  const PROLOGUE = 5; // PUSH0 CALLDATALOAD PUSH1 0xe0 SHR
+  const COMPARE = 11; // DUP1 PUSH4 <selector> EQ PUSH2 <destination> JUMPI
+  const FALLBACK = 5; // PUSH2 0x0400 PUSH0 RETURN
+  const ANSWER = 40; // JUMPDEST PUSH32 <word> PUSH0 MSTORE PUSH1 0x20 PUSH0 RETURN
+  const first = PROLOGUE + COMPARE * answersBy.length + FALLBACK;
+  let code = '5f3560e01c';
+  answersBy.forEach(([selector], i) => { code += `8063${selector.replace(/^0x/, '')}1461${hex(first + ANSWER * i, 2)}57`; });
+  code += '6104005ff3';
+  for (const [, w] of answersBy) code += `5b7f${word(w)}5f5260205ff3`;
+  return `0x${code}`;
+}
+const SEPOLIA_SEND_LIB = '0xcc1ae8cf5d3904cef3360a9532b477529b177cce'; // the send and receive libraries the script pins
+const SEPOLIA_RECEIVE_LIB = '0xdaf00f5ee2158dd58e0d3857851c432e34a3a851';
+const RUN_ADAPTER = made('the adapter of the run() read-back');
+
+test('R2b-12e (T218): run() by SIGNER, an account without code, reads its writes back without counting that owner as a discrepancy when REQUIRE_CONTRACT_OWNER is unset (the keyed rows set none), empty or "false"; check() on the same chain, the variable unset, counts it', async (t) => {
+  const forge = tool('forge');
+  const anvil = tool('anvil');
+  assert.ok(forge, 'forge is required by this test (not on PATH nor in ~/.foundry/bin)');
+  assert.ok(anvil, 'anvil is required by this test (not on PATH nor in ~/.foundry/bin)');
+  const port = await freePort();
+  assert.ok(await portIsFree(port), `fixture: port ${port} on 127.0.0.1 is free before the local chain starts`);
+  const url = `http://127.0.0.1:${port}`;
+  const chain = spawn(anvil, ['--host', '127.0.0.1', '--port', String(port), '--chain-id', String(SEPOLIA), '--silent'], { stdio: 'ignore' });
+  const stopped = new Promise((ok) => chain.on('exit', ok));
+  try {
+    let up = false;
+    for (let i = 0; i < 100 && !up; i++) {
+      try { up = Number(BigInt(await rpc(url, 'eth_chainId'))) === SEPOLIA; } catch { await new Promise((ok) => setTimeout(ok, 100)); }
+    }
+    assert.ok(up, 'fixture: the local chain answers the chain id of Ethereum Sepolia');
+    await rpc(url, 'anvil_setCode', [ENDPOINT, dispatcher([['0x416ecebf', `0x${SEPOLIA_EID.toString(16)}`], ['0x587cde1e', HOLDER]])]);
+    await rpc(url, 'anvil_setCode', [RUN_ADAPTER, dispatcher([['0x8da5cb5b', HOLDER]])]);
+    for (const lib of [SEPOLIA_SEND_LIB, SEPOLIA_RECEIVE_LIB]) await rpc(url, 'anvil_setCode', [lib, dispatcher([])]);
+    // fixture: eid(), delegates(adapter) and owner() answer as the script needs; any other call 1024 zero bytes
+    assert.equal(Number(BigInt(await rpc(url, 'eth_call', [{ to: ENDPOINT, data: '0x416ecebf' }, 'latest']))), SEPOLIA_EID, 'fixture: eid()');
+    assert.equal(await rpc(url, 'eth_call', [{ to: ENDPOINT, data: '0x587cde1e' + word(RUN_ADAPTER) }, 'latest']), '0x' + word(HOLDER), 'fixture: delegates(adapter)');
+    assert.equal(await rpc(url, 'eth_call', [{ to: RUN_ADAPTER, data: '0x8da5cb5b' }, 'latest']), '0x' + word(HOLDER), 'fixture: owner()');
+    assert.equal(await rpc(url, 'eth_call', [{ to: RUN_ADAPTER, data: '0x12345678' }, 'latest']), `0x${'0'.repeat(2048)}`, 'fixture: any other call, 1024 zero bytes');
+    assert.equal(await rpc(url, 'eth_getCode', [HOLDER, 'latest']), '0x', 'fixture: the holder (SIGNER, the owner) holds no code');
+
+    const vars = (over) => ({ LOCAL_ADAPTER: RUN_ADAPTER, ...over });
+    const runScript = (entry, over, unset) => {
+      const env = scriptEnv(url, vars(over));
+      if (unset) delete env.REQUIRE_CONTRACT_OWNER;
+      return run(forge, ['script', SCRIPT, '--sig', entry, '--sender', HOLDER], { cwd: ROOT, env });
+    };
+    const READ_BACK = /== state after set/;
+    for (const [what, over, unset] of [['unset', {}, true], ['empty', { REQUIRE_CONTRACT_OWNER: '' }, false], ['"false"', { REQUIRE_CONTRACT_OWNER: 'false' }, false]]) {
+      await t.test(`run() with REQUIRE_CONTRACT_OWNER ${what}: the read-back counts no owner discrepancy`, async () => {
+        const r = await runScript('run()', over, unset);
+        assert.match(r.out, READ_BACK, `fixture: run() did not reach its read-back: ${errorLines(r.out) || r.out.slice(-1200)}`);
+        assert.doesNotMatch(r.out, /DIFF\s+owner is a contract/, `run()'s read-back counts SIGNER, the owner without code, as a discrepancy under REQUIRE_CONTRACT_OWNER ${what}: wire-src and wire-dest would end on "discrepancies after set"`);
+      });
+    }
+    await t.test('control: check() on the same chain, REQUIRE_CONTRACT_OWNER unset, counts the owner without code as a discrepancy', async () => {
+      const r = await runScript('check()', {}, true);
+      assert.match(r.out, /DIFF\s+owner is a contract/, `check() with REQUIRE_CONTRACT_OWNER unset: ${errorLines(r.out) || r.out.slice(-1200)}`);
+    });
   } finally {
     chain.kill('SIGKILL');
     await stopped;

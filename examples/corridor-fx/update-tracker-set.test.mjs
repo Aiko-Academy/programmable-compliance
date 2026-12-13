@@ -910,8 +910,10 @@ test('a header missing a field the reader uses (signer=, nonce=, source=) is ref
   ]);
 });
 
-test('a footer whose nonce_after is unknown (run-step could not read the chain after forge) is refused, nothing written', async () => {
-  // run-step writes `nonce_after=unknown block_after=unknown` when its read of the chain after forge fails
+test('a footer whose nonce_after is unknown (what run-step wrote before R2b-12e when it could not read the chain after forge) is refused, nothing written', async () => {
+  // before R2b-12e (T248), run-step wrote `nonce_after=unknown block_after=unknown` when its read of the chain after
+  // forge failed; it now writes no footer, and `run-step <step> --close` appends it once the chain answers. A log that
+  // carries such a footer (one written before, or edited) is still refused.
   await eachRefused([
     ['nonce_after=unknown block_after=unknown',
       { edit: (lines) => [...lines.slice(0, -1), lines.at(-1).replace(/nonce_after=\S+ block_after=\S+/, 'nonce_after=unknown block_after=unknown')] },

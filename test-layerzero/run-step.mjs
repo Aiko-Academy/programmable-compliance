@@ -5,6 +5,7 @@
 //   ENV_FILE=<key file> PC_STEP_LOG_DIR=<folder> PC_RPC_<chain id>=<url> \
 //     node test-layerzero/run-step.mjs <step-id> --key <NAME> [--broadcast]
 //   PC_STEP_LOG_DIR=<folder> PC_RPC_<chain id>=<url> node test-layerzero/run-step.mjs <step-id> --close
+//   PC_STEP_LOG_DIR=<folder> PC_RPC_<chain id>=<url> node test-layerzero/run-step.mjs check-<...>
 //
 // The step table, test-layerzero/run-step-table.mjs (loaded only once the tree check below has passed), gives each keyed
 // row of the runbook: its chain, its forge script and function, the environment that function reads (resolveEnv: from
@@ -58,9 +59,10 @@
 //      recorded package's folder), or the folder of the ethers package run-step loads, or of one of its dependencies,
 //      whose path is not safe, or a folder, file or link inside them that fails the rule (ethers is loaded only after
 //      that walk, and after the checks above of the tree against HEAD, its index and its submodules, by
-//      scripts/with-key.mjs loadEthers, ws's optional modules off); then, the table loaded: a step that is no row of it,
-//      a keyless check row, or a row carrying a field run-step does not implement; for every chain the row reads,
-//      PC_RPC_<id> unset, holding a "$", not http(s), over http on
+//      scripts/with-key.mjs loadEthers, ws's optional modules off); then, the table loaded: a step that is no row of it
+//      (an id opening with check- names a check row, any other a keyed row), or a row carrying a field run-step does
+//      not implement; for every chain the row reads, PC_RPC_<id> unset, holding a "$", not http(s), not opening with
+//      its scheme in lower case (forge takes the URL as written), over http on
 //      another host than 127.0.0.1, ::1 or localhost, or answering another chain id; one of those four recorded files
 //      absent, a link, not a regular file of this user, or writable by group or others; a pinned dependency that fails
 //      scripts/fetch-corridor-deps.mjs --check; for a row that creates a contract, its successor already recorded (C1),
@@ -75,7 +77,10 @@
 //      address word or not RECORDED_TEST_SAFE, or a witness or setting of the row that does not hold (the other chain's
 //      old adapter has another owner; that owner holds no contract's code on the step chain, whole bytes of hex not
 //      opening with 0xef; the old adapter's endpoint() is not the tracker's lzEndpointV2, or that owner is not the old
-//      adapter's delegate there; the new adapter's peer, gate or composer is not set);
+//      adapter's delegate there; the new adapter's peer, gate or composer is not set), each check the table returns
+//      paired with the row's entry by what it reads, never by its place, the endpoint() read made for the check itself
+//      (an address check of delegates(address) the witness list holds), and the table's answer holding as many checks
+//      as the row's lists;
 //   2. derives the signer's address through scripts/with-key.mjs, which prints an address only;
 //   3. refuses unless, on the chains the row reads: the pending nonce equals the latest; SIGNER holds no code; the
 //      address a creating row makes at that nonce lies in no recorded file and holds no code on the other chain (C4);
@@ -101,13 +106,25 @@
 //      amount required" (a simulation that prints none sends nothing: there is nothing to broadcast): the same command
 //      plus --broadcast --slow, run under scripts/with-key.mjs, which hands forge the key as an encrypted keystore
 //      (ETH_KEYSTORE, ETH_PASSWORD).
-// forge's output is shown and written to a new log, <UTC>-<step>-<chain id>-<sim|broadcast>.log, created with O_EXCL and
-// mode 600: a header `RUN-STEP step= chain= mode= head= source= signer= nonce= block= forge= files= env= token=`, forge's
-// output, `RUN-STEP exit= token=` as soon as forge ends (before the chain is read again), and a footer
-// `RUN-STEP exit= nonce_after= block_after= token=`, nonce_after read on "latest" and on "pending" (when they differ, no
-// footer is written: the log reads as one that may have sent a transaction). files= and env= are digests of the four
-// recorded files and of the step environment (each RPC by its host, discovery.json by its bytes); token= is drawn for
-// each run, so a line forge prints never passes for a footer.
+// A check row (`run-step check-<...>`, WireLZ check()) reads no key: --key, --broadcast and --close are refused from the
+// command line, ENV_FILE is not read and with-key never runs. It goes through 1 as a keyed row does (no X4: a check row
+// has none), then, with no nonce read, no probe and no P5: every successor it uses is the CREATE of the one signer the
+// pin generation's entries of the private tracker record (P1 to P3) and holds code (P4); on a read-back after the
+// handover (a check row whose LOCAL_ADAPTER is a successor and which requires a contract owner), that adapter's owner()
+// on the step chain is RECORDED_TEST_SAFE and the Safe's getThreshold() there one 32-byte word of at least 1 (T221; the
+// other chain's adapter is not read: check-handover-src runs between the two handover rows). forge then runs
+// `forge script <script> --sig check() --force --use <solc> --offline`, no --sender, with the row's environment and no
+// SIGNER.
+// forge's output goes, line by line, through the filter of the demo readers (scripts/demo/server-text.mjs, see FILTER
+// below), to the terminal and to a new log, <UTC>-<step>-<chain id>-<sim|broadcast|check>.log, created with O_EXCL and
+// mode 600: a header `RUN-STEP step= chain= mode= head= source= signer= nonce= block= forge= files= env= token=`
+// (signer=none nonce=none on a check row), forge's output, `RUN-STEP exit= token=` as soon as forge ends (before the
+// chain is read again), and, on a keyed row, a footer `RUN-STEP exit= nonce_after= block_after= token=`, nonce_after
+// read on "latest" and on "pending". No footer is written when they differ, or when that read fails (the run says so and
+// names `run-step <step> --close`): the log reads as one that may have sent a transaction until --close appends it. A
+// check log ends on its exit line: no footer, never taken for a simulation, closed or recorded. files= and env= are
+// digests of the four recorded files and of the step environment (each RPC by its host, discovery.json by its bytes);
+// token= is drawn for each run, so a line forge prints never passes for a footer.
 // --close writes that footer later, for the step's most recent log left without one: it reads no key (ENV_FILE is not
 // needed) and starts no forge. It walks the log folder and the tree as a run does, finds git and checks the tree, then
 // loads the table; it refuses unless that log is a regular file of this user with mode 600 whose header is this step's
@@ -159,6 +176,10 @@ const LOOPBACK = new Set(['127.0.0.1', '[::1]', 'localhost']);
 // carrying another is not wired, and is refused before any key
 const WIRED = new Set(['id', 'number', 'chain', 'script', 'sig', 'creates', 'control', 'env', 'checks',
   'reads', 'witness', 'settings']);
+// a keyless check row (WireLZ check()): its id opens with check-, as the table's resolveEnv reads it, and it carries
+// these fields only
+const CHECK_PREFIX = 'check-';
+const CHECK_WIRED = new Set(['id', 'chain', 'script', 'sig', 'env']);
 // a contract's code as eth_getCode answers it: whole bytes of hex, at least one, never opening with 0xef (EIP-3541 keeps
 // that byte from a contract's first; EIP-7702 writes 0xef0100 and an address for an account that delegated its code)
 const CONTRACT_CODE = /^0x(?!ef)(?:[0-9a-f]{2})+$/i;
@@ -207,12 +228,14 @@ const refuse = (component, reason) => { throw new Refusal(component, reason); };
 // An endpoint is named by its host only: a keyed provider carries its key in the URL path or query.
 const hostOf = (url) => { try { return new URL(url).host; } catch { return 'an unparsable URL'; } };
 // an error text may quote the configured value itself (with or without a scheme): it is replaced by its host
-const noUrl = (s) => String(s ?? '').replace(/https?:\/\/\S+/g, (u) => hostOf(u)).slice(0, 160);
-// a server's error text (an RPC's, a fetch's) goes through the one filter of the demo readers, scripts/demo/server-text.mjs,
-// told every PC_RPC_ value of the caller: each URL becomes its host, its path, query, path segments and query values of
-// 8 characters or more are withheld (a node may echo one bare), then every character outside printable ASCII is "?" and
-// the text is cut at 90 characters: no key, line, control sequence or reordering of a server's can reach a terminal or a
-// log. The filter is loaded by loadFilter once checkTree has held its bytes to the index and HEAD, before any RPC call.
+const noUrl = (s) => String(s ?? '').replace(/https?:\/\/\S+/gi, (u) => hostOf(u)).slice(0, 160);
+// The one filter of the demo readers, scripts/demo/server-text.mjs, told every PC_RPC_ value of the caller: each URL
+// becomes its host, and its path, query, path segments and query values of 8 characters or more are withheld, in any
+// letter case (a node may echo one bare; a shorter part echoed alone, or a part cut across two lines, stays readable).
+// A server's error text (an RPC's, a fetch's) goes through it, every character outside printable ASCII as "?", cut at
+// 90 characters (short). forge's output, and with-key's around it, goes through it line by line, every character outside
+// printable ASCII but tab as "?", never cut (main's forgeLines). The filter is loaded by loadFilter once checkTree has
+// held its bytes to the index and HEAD, before any RPC call and before forge.
 const TEXT_MAX = 90;
 let FILTER = null;
 const short = (s, url) => FILTER.printable(url ? String(s ?? '').split(url).join(hostOf(url)) : s, TEXT_MAX);
@@ -227,7 +250,7 @@ async function loadFilter() {
 }
 
 function parseArgs(argv) {
-  const o = { step: null, key: null, broadcast: false, close: false };
+  const o = { step: null, key: null, broadcast: false, close: false, check: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--key') {
@@ -243,19 +266,24 @@ function parseArgs(argv) {
   if (o.step === null) refuse('step', 'a step id is required');
   // the form only: the table, which says whether the step exists, is loaded after the tree check
   if (!/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(o.step)) refuse('step', 'a step id is lower-case words joined by -');
+  // a check row (its id opens with check-, as the table's are) reads no key, sends nothing and records no transaction
+  o.check = o.step.startsWith(CHECK_PREFIX);
+  if (o.check && o.key !== null) refuse('--key', `${o.step} is a keyless check row: it takes no --key (no key is read)`);
+  if (o.check && o.broadcast) refuse('--broadcast', `${o.step} is a keyless check row: it takes no --broadcast (it sends nothing)`);
+  if (o.check && o.close) refuse('--close', `${o.step} is a keyless check row: its log records no transaction and takes no footer`);
   // --close reads no key and sends nothing
   if (o.close && (o.key !== null || o.broadcast)) refuse('arguments', '--close takes neither --key nor --broadcast: it reads no key and starts no forge');
-  if (o.key === null && !o.close) refuse('--key', '--key NAME is required (no default)');
+  if (o.key === null && !o.close && !o.check) refuse('--key', '--key NAME is required (no default)');
   return o;
 }
 
-/** The table's keyed row of that id. A check row is keyless (not wired here), and a row carrying a field run-step does
- *  not implement is not wired either. The id printed is the table's, never the caller's. */
+/** The table's row of that id: a check row for an id opening with check-, a keyed row otherwise. A row carrying a field
+ *  run-step does not implement is not wired. The id printed is the table's, never the caller's. */
 function rowOf(table, id) {
-  if (table.CHECKS.some((r) => r.id === id)) refuse('step', `${id} is a keyless check row: not wired in run-step`);
-  const row = table.ROWS.find((r) => r.id === id);
+  const check = id.startsWith(CHECK_PREFIX);
+  const row = (check ? table.CHECKS : table.ROWS).find((r) => r.id === id);
   if (!row) refuse('step', 'unknown step: no row of test-layerzero/run-step-table.mjs has that id');
-  const unknown = Object.keys(row).filter((k) => !WIRED.has(k));
+  const unknown = Object.keys(row).filter((k) => !(check ? CHECK_WIRED : WIRED).has(k));
   if (unknown.length) refuse('step', `row ${id} is not wired: run-step does not implement its ${unknown.join(', ')}`);
   return row;
 }
@@ -270,6 +298,11 @@ function rpcOf(chain) {
   let endpoint = null;
   try { endpoint = new URL(url); } catch { /* refused below */ }
   if (!endpoint || (endpoint.protocol !== 'http:' && endpoint.protocol !== 'https:')) refuse(name, 'is not an http(s) URL');
+  // URL lowers the scheme, forge takes the value as written: forge refused an upper-case scheme and printed the URL
+  // whole (measured through ForkBase)
+  if (url.slice(0, endpoint.protocol.length) !== endpoint.protocol) {
+    refuse(name, 'does not open with its scheme written in lower case (forge takes the URL as written); the value is not shown');
+  }
   if (endpoint.protocol === 'http:' && !LOOPBACK.has(endpoint.hostname)) {
     refuse(name, `${endpoint.host} is reached over http; http is accepted on 127.0.0.1, ::1 and localhost only, https otherwise`);
   }
@@ -978,6 +1011,25 @@ function checkGenerations(table, pin, tracker) {
   }
 }
 
+/** A check row's signer, which no key gives: the one signer the private tracker's generations entries of the pin's
+ *  generation record (P2 and P3 are proved for it), null when there is no such entry. Refused (successor) when an entry
+ *  records no signer address, or when they record more than one. */
+function recordedSigner(pin, tracker) {
+  const entries = (Array.isArray(tracker?.generations) ? tracker.generations : [])
+    .filter((g) => g !== null && typeof g === 'object' && g.generation === pin.generation);
+  const signers = new Set(entries.map((g) => (typeof g.signer === 'string' && /^0x[0-9a-fA-F]{40}$/.test(g.signer) ? g.signer.toLowerCase() : '')));
+  if (signers.has('')) refuse('successor', `a generations entry of ${pin.generation} in the private tracker records no signer address`);
+  if (signers.size > 1) {
+    refuse('successor', `the generations entries of ${pin.generation} in the private tracker record ${signers.size} signers: a check row proves its successors for one signer`);
+  }
+  return signers.size ? getAddress([...signers][0]) : null;
+}
+
+/** A check row that reads a new adapter back after its handover: its LOCAL_ADAPTER is a successor and it requires a
+ *  contract owner (the handover rows hand each new adapter to the test Safe). */
+const readsHandover = (row) => row.env.LOCAL_ADAPTER?.from === 'N' && row.env.REQUIRE_CONTRACT_OWNER?.from === 'L'
+  && row.env.REQUIRE_CONTRACT_OWNER.value === 'true';
+
 /** Every address in the four recorded files, in lower case (C4, X1). */
 function addressesIn(recorded) {
   const found = new Set();
@@ -1159,13 +1211,13 @@ async function close(o) {
 async function main() {
   const o = parseArgs(process.argv.slice(2));
   if (o.close) return close(o);
-  const mode = o.broadcast ? 'broadcast' : 'sim';
+  const mode = o.check ? 'check' : o.broadcast ? 'broadcast' : 'sim';
 
-  // 1. rule F, before any key is read
-  const envFileGiven = need('ENV_FILE');
+  // 1. rule F, before any key is read (a check row reads none: ENV_FILE is neither needed nor read)
+  const envFileGiven = o.check ? null : need('ENV_FILE');
   const logGiven = need('PC_STEP_LOG_DIR');
   const tmp = walk('TMPDIR', tmpdir());
-  const keyFile = keyFileOf(envFileGiven);
+  const keyFile = o.check ? null : keyFileOf(envFileGiven);
   const logs = checkLogFolder(logGiven);
   walk('tree', TREE);
   checkForgeSettings();
@@ -1234,19 +1286,39 @@ async function main() {
     else refuse('step', `row ${row.id} holds a check of a kind run-step does not know`);
     if (!holds) refuse(component, `${what} is not ${c.kind === 'zero' ? 'zero' : described(spec?.expect)}`);
   };
-  // X4: a handover row's witness (an owner's, refused as owner) and settings (refused as precondition), in the order
-  // checksBeforeKey returns them, which checksOf repeats after the row's checks: [spec, true for a witness]
-  const x4 = [...(row.witness ?? []).map((spec) => [spec, true]), ...(row.settings ?? []).map((spec) => [spec, false])];
-  /** One X4 check. The delegate witness reads the old adapter's own endpoint first: its endpoint() must be the check's
-   *  target, the tracker's lzEndpointV2, else a delegate read there would witness nothing (Q3). */
-  const checkX4 = async (c, [spec, witness] = [undefined, false]) => {
-    if (witness && c.getter === 'delegates(address)') {
-      const what = `${described(spec?.arg)}.endpoint() on chain ${c.chain}`;
+  // what a check reads: its kind, its getter and its chain (the table's chain of a check: its target's, else the row's)
+  const sameRead = (spec, c) => spec.kind === c.kind && (spec.getter ?? null) === c.getter && (spec.to?.chain ?? chain) === c.chain;
+  /** The checks the table returns (checksBeforeKey's, checksOf's), each paired with the entry of the row's lists `from`
+   *  (checks, witness, settings) it resolves: the first not yet paired that reads what it reads, never by its place in
+   *  the table's answer. Refused (step) when the answer holds more or fewer checks than those lists, or one they do not
+   *  hold. Returns [check, { list, spec }]. */
+  const paired = (checks, from) => {
+    const entries = from.flatMap((list) => (row[list] ?? []).map((spec) => ({ list, spec })));
+    if (checks.length !== entries.length) {
+      refuse('step', `row ${row.id}: the table returns ${checks.length} checks for the ${entries.length} entries of its ${from.join(', ')}`);
+    }
+    return checks.map((c) => {
+      const i = entries.findIndex((e) => e !== null && sameRead(e.spec, c));
+      if (i < 0) refuse('step', `row ${row.id}: the table returns a check that none of its ${from.join(', ')} holds`);
+      const entry = entries[i];
+      entries[i] = null;
+      return [c, entry];
+    });
+  };
+  /** One check of the row, refused as `component` unless it holds (X4: a witness's as owner, a setting's as
+   *  precondition). A delegates(address) address check that the row's witness list holds is the delegate witness,
+   *  whatever its place: the old adapter's own endpoint() is read first and must be the check's target, the tracker's
+   *  lzEndpointV2, else a delegate read there would witness nothing (Q3). */
+  const checkOne = async (c, { list, spec }, component) => {
+    const witness = c.kind === 'address' && c.getter === 'delegates(address)'
+      ? (row.witness ?? []).find((w) => sameRead(w, c)) : undefined;
+    if (witness) {
+      const what = `${described(witness.arg)}.endpoint() on chain ${c.chain}`;
       if (await addressAt(c.chain, c.arg, 'endpoint()', null, 'owner', what) !== getAddress(c.to)) {
-        refuse('owner', `${what} is not ${described(spec?.to)}: the delegate witness would read another endpoint`);
+        refuse('owner', `${what} is not ${described(witness.to)}: the delegate witness would read another endpoint`);
       }
     }
-    await checkHolds(c, spec, witness ? 'owner' : 'precondition');
+    await checkHolds(c, spec, { witness: 'owner', settings: 'precondition' }[list] ?? component);
   };
   // a handover row: one carrying X4; the other chain's new adapter it names (REMOTE_ADAPTER) may be handed over already
   const remote = row.witness !== undefined && row.env.REMOTE_ADAPTER?.from === 'N' ? row.env.REMOTE_ADAPTER : null;
@@ -1292,7 +1364,9 @@ async function main() {
   // has the same owner, which holds a contract's code on the step chain and is the old adapter's delegate at the
   // tracker's endpoint, the old adapter's own), then every setting the signer can no longer make once the new adapter
   // is handed over
-  for (const [i, c] of fromTable(() => table.checksBeforeKey(row, ctx)).entries()) await checkX4(c, x4[i]);
+  for (const [c, entry] of paired(fromTable(() => table.checksBeforeKey(row, ctx)), ['witness', 'settings'])) {
+    await checkOne(c, entry, 'precondition');
+  }
 
   // forge's and with-key's environment: an allowlist; every other variable of the caller is left out, by name
   const base = { TMPDIR: tmp };
@@ -1300,88 +1374,110 @@ async function main() {
   base.PATH = GIT_ENV.PATH; // git's own folder first (findGit)
   const leftOut = Object.keys(process.env).filter((k) => !PASSED.includes(k) && k !== 'TMPDIR').sort();
 
-  // 2. the signer
-  const signer = deriveSigner(keyFile, o.key, base);
-  const signed = { ...ctx, signer };
-
-  // 3. the chains, in simulation and broadcast alike: no transaction of the signer in flight, a signer without code
-  const block = quantity(rpcName, await rpc(url, rpcName, 'eth_blockNumber', []), 'eth_blockNumber');
-  const nonce = quantity('nonce', await rpc(url, rpcName, 'eth_getTransactionCount', [signer, 'latest']), 'the latest nonce');
-  const pending = quantity('nonce', await rpc(url, rpcName, 'eth_getTransactionCount', [signer, 'pending']), 'the pending nonce');
-  if (pending !== nonce) refuse('nonce', `the pending nonce ${pending} differs from the latest ${nonce}: a transaction of the signer is in flight`);
-  if (await codeAt(chain, signer, 'precondition') !== '0x') {
-    refuse('precondition', `SIGNER holds code on chain ${chain} (a contract or a delegation): every script needs an account without code`);
-  }
-  // C4: the address this CREATE makes is new to every record and to the other chain
-  if (row.creates) {
-    const made = getCreateAddress({ from: signer, nonce });
-    const other = CHAINS[chain].other;
-    if (addressesIn(recorded).has(made.toLowerCase())) {
-      refuse('create', `the address the signer creates at nonce ${nonce} on chain ${chain} lies in a recorded file: stop and ask, never send by hand`);
-    }
-    if (!urls[other]) refuse('create', `the table reads no RPC of chain ${other} for row ${row.id}`);
-    if (await codeAt(other, made, 'create') !== '0x') {
-      refuse('create', `the address the signer creates at nonce ${nonce} on chain ${chain} holds code on chain ${other}: stop and ask, never send by hand`);
-    }
-  }
-  // E4: every successor the row uses, P1 to P3 from the records, P4 and P5 on its chain. On a handover row only, the
-  // other chain's new adapter (REMOTE_ADAPTER) passes P5 when its owner() is the signer or RECORDED_TEST_SAFE: the
-  // runbook hands one chain's adapter over before the other's, so the second handover row finds the first one done (B1)
   const safe = getAddress(table.RECORDED_TEST_SAFE);
-  for (const s of used) {
-    const value = fromTable(() => table.provenance(s, signed));
-    const what = `the successor ${s.chain} ${s.name}`;
-    if (await codeAt(s.chain, value, 'successor') === '0x') refuse('successor', `${what} holds no code (P4)`);
-    const maker = table.ROWS.find((r) => r.creates === s.name && r.chain === s.chain);
-    const handedOver = remote !== null && s.name === remote.name && s.chain === (remote.chain ?? chain);
-    for (const getter of maker.control) {
-      const answer = await addressAt(s.chain, value, getter, null, 'successor', `${getter} of ${what}`);
-      if (handedOver && getter === 'owner()') {
-        if (answer !== signer && answer !== safe) refuse('successor', `${getter} of ${what} is neither the signer's address nor RECORDED_TEST_SAFE (P5)`);
-      } else if (answer !== signer) refuse('successor', `${getter} of ${what} is not the signer's address (P5)`);
+  let signer = null, nonce = null, block, rowEnv;
+  if (o.check) {
+    // a check row reads no key: no nonce read, no probe and no P5. P1 to P4 for every successor it uses, for the signer
+    // the records name (recordedSigner); then, on a read-back after the handover, the new adapter is the test Safe's
+    // (T221)
+    const byRecords = { ...ctx, signer: recordedSigner(pin.json, ctx.privateTracker) };
+    for (const s of used) {
+      const value = fromTable(() => table.provenance(s, byRecords));
+      if (await codeAt(s.chain, value, 'successor') === '0x') refuse('successor', `the successor ${s.chain} ${s.name} holds no code (P4)`);
     }
-  }
-  // X4 again, after the key: the owner read first, unchanged since the read before the key (Q1)
-  for (const [i, r] of ctx.reads.entries()) {
-    const what = `${described(row.reads[i]?.of)}.${r.getter} on chain ${r.chain}`;
-    if (await addressAt(r.chain, r.to, r.getter, null, 'owner', what) !== r.value) refuse('owner', `${what} changed since the read before the key`);
-  }
-  // E3, X2, X3: the row's checks, each read on its chain (a getter that must answer the signer is an owner's), then X4
-  // again (checksOf returns the witness and the settings after the row's checks)
-  const own = (row.checks ?? []).length;
-  const checks = fromTable(() => table.checksOf(row, signed));
-  for (const [i, c] of checks.entries()) {
-    if (i >= own) await checkX4(c, x4[i - own]);
-    else await checkHolds(c, row.checks[i], c.kind === 'address' && c.expect === signer ? 'owner' : 'precondition');
-  }
-  // NEW_OWNER and HANDOVER_CONFIRM of a handover row: the owner read, now held not to be the signer
-  const rowEnv = fromTable(() => table.resolveEnv(row, signed));
-  // the model adapter is still the test Safe's (rows 7, 10 and 22)
-  if (rowEnv.MODEL_ADAPTER !== undefined) {
-    const what = `MODEL_ADAPTER.owner() on chain ${chain}`;
-    if (await addressAt(chain, rowEnv.MODEL_ADAPTER, 'owner()', null, 'owner', what) !== getAddress(table.RECORDED_TEST_SAFE)) {
-      refuse('owner', `${what} is not RECORDED_TEST_SAFE (scripts/wiring/README.md)`);
+    rowEnv = unsigned;
+    if (readsHandover(row)) {
+      // the step chain's new adapter only: check-handover-src runs between the two handover rows (the lead's ruling Q2)
+      const what = `${described(row.env.LOCAL_ADAPTER)}.owner() on chain ${chain}`;
+      if (await addressAt(chain, rowEnv.LOCAL_ADAPTER, 'owner()', null, 'owner', what) !== safe) {
+        refuse('owner', `${what} is not RECORDED_TEST_SAFE: the handover row of chain ${chain} has not handed it over (scripts/wiring/README.md)`);
+      }
+      const threshold = `RECORDED_TEST_SAFE.getThreshold() on chain ${chain}`;
+      if (BigInt(await wordAt(chain, safe, 'getThreshold()', null, 'precondition', threshold)) < 1n) {
+        refuse('precondition', `${threshold} is 0: the test Safe the table records has a threshold of at least 1`);
+      }
     }
-  }
-  // the model wrapper's manager is the chain's reused one (rows 24 to 27)
-  if (rowEnv.MODEL_POLICY !== undefined) {
-    const name = CHAINS[chain].manager;
-    const manager = pin.json.predecessor?.[String(chain)]?.[name];
-    if (!/^0x[0-9a-fA-F]{40}$/.test(manager ?? '')) refuse('pin', `the predecessor ${name} on chain ${chain} is not an address`);
-    const what = `MODEL_WRAP.policyManager() on chain ${chain}`;
-    if (await addressAt(chain, rowEnv.MODEL_WRAP, 'policyManager()', null, 'precondition', what) !== getAddress(manager.toLowerCase())) {
-      refuse('precondition', `${what} is not P(${name})`);
+    block = quantity(rpcName, await rpc(url, rpcName, 'eth_blockNumber', []), 'eth_blockNumber');
+  } else {
+    // 2. the signer
+    signer = deriveSigner(keyFile, o.key, base);
+    const signed = { ...ctx, signer };
+
+    // 3. the chains, in simulation and broadcast alike: no transaction of the signer in flight, a signer without code
+    block = quantity(rpcName, await rpc(url, rpcName, 'eth_blockNumber', []), 'eth_blockNumber');
+    nonce = quantity('nonce', await rpc(url, rpcName, 'eth_getTransactionCount', [signer, 'latest']), 'the latest nonce');
+    const pending = quantity('nonce', await rpc(url, rpcName, 'eth_getTransactionCount', [signer, 'pending']), 'the pending nonce');
+    if (pending !== nonce) refuse('nonce', `the pending nonce ${pending} differs from the latest ${nonce}: a transaction of the signer is in flight`);
+    if (await codeAt(chain, signer, 'precondition') !== '0x') {
+      refuse('precondition', `SIGNER holds code on chain ${chain} (a contract or a delegation): every script needs an account without code`);
     }
-  }
-  // X1: no other address of the recorded files is registered under the ccid of ACCOUNT, so no second wallet is cut
-  if (rowEnv.IDENTITY_REGISTRY !== undefined && rowEnv.ACCOUNT !== undefined) {
-    const ids = rowEnv.IDENTITY_REGISTRY;
-    const ccid = await wordAt(chain, ids, 'getIdentity(address)', rowEnv.ACCOUNT, 'identity', `IDENTITY_REGISTRY.getIdentity(ACCOUNT) on chain ${chain}`);
-    if (!/^0x0{64}$/.test(ccid)) {
-      for (const a of addressesIn(recorded)) {
-        if (a === rowEnv.ACCOUNT.toLowerCase()) continue;
-        if (await wordAt(chain, ids, 'getIdentity(address)', a, 'identity', `IDENTITY_REGISTRY.getIdentity on chain ${chain}`) === ccid) {
-          refuse('identity', `another address of the recorded files answers the ccid of ACCOUNT on chain ${chain}: a second wallet would be cut`);
+    // C4: the address this CREATE makes is new to every record and to the other chain
+    if (row.creates) {
+      const made = getCreateAddress({ from: signer, nonce });
+      const other = CHAINS[chain].other;
+      if (addressesIn(recorded).has(made.toLowerCase())) {
+        refuse('create', `the address the signer creates at nonce ${nonce} on chain ${chain} lies in a recorded file: stop and ask, never send by hand`);
+      }
+      if (!urls[other]) refuse('create', `the table reads no RPC of chain ${other} for row ${row.id}`);
+      if (await codeAt(other, made, 'create') !== '0x') {
+        refuse('create', `the address the signer creates at nonce ${nonce} on chain ${chain} holds code on chain ${other}: stop and ask, never send by hand`);
+      }
+    }
+    // E4: every successor the row uses, P1 to P3 from the records, P4 and P5 on its chain. On a handover row only, the
+    // other chain's new adapter (REMOTE_ADAPTER) passes P5 when its owner() is the signer or RECORDED_TEST_SAFE: the
+    // runbook hands one chain's adapter over before the other's, so the second handover row finds the first one done (B1)
+    for (const s of used) {
+      const value = fromTable(() => table.provenance(s, signed));
+      const what = `the successor ${s.chain} ${s.name}`;
+      if (await codeAt(s.chain, value, 'successor') === '0x') refuse('successor', `${what} holds no code (P4)`);
+      const maker = table.ROWS.find((r) => r.creates === s.name && r.chain === s.chain);
+      const handedOver = remote !== null && s.name === remote.name && s.chain === (remote.chain ?? chain);
+      for (const getter of maker.control) {
+        const answer = await addressAt(s.chain, value, getter, null, 'successor', `${getter} of ${what}`);
+        if (handedOver && getter === 'owner()') {
+          if (answer !== signer && answer !== safe) refuse('successor', `${getter} of ${what} is neither the signer's address nor RECORDED_TEST_SAFE (P5)`);
+        } else if (answer !== signer) refuse('successor', `${getter} of ${what} is not the signer's address (P5)`);
+      }
+    }
+    // X4 again, after the key: the owner read first, unchanged since the read before the key (Q1)
+    for (const [i, r] of ctx.reads.entries()) {
+      const what = `${described(row.reads[i]?.of)}.${r.getter} on chain ${r.chain}`;
+      if (await addressAt(r.chain, r.to, r.getter, null, 'owner', what) !== r.value) refuse('owner', `${what} changed since the read before the key`);
+    }
+    // E3, X2, X3: the row's checks, each read on its chain (a getter that must answer the signer is an owner's), and X4
+    // again: checksOf returns the witness and the settings with them, each paired with its entry by what it reads
+    for (const [c, entry] of paired(fromTable(() => table.checksOf(row, signed)), ['checks', 'witness', 'settings'])) {
+      await checkOne(c, entry, c.kind === 'address' && c.expect === signer ? 'owner' : 'precondition');
+    }
+    // NEW_OWNER and HANDOVER_CONFIRM of a handover row: the owner read, now held not to be the signer
+    rowEnv = fromTable(() => table.resolveEnv(row, signed));
+    // the model adapter is still the test Safe's (rows 7, 10 and 22)
+    if (rowEnv.MODEL_ADAPTER !== undefined) {
+      const what = `MODEL_ADAPTER.owner() on chain ${chain}`;
+      if (await addressAt(chain, rowEnv.MODEL_ADAPTER, 'owner()', null, 'owner', what) !== safe) {
+        refuse('owner', `${what} is not RECORDED_TEST_SAFE (scripts/wiring/README.md)`);
+      }
+    }
+    // the model wrapper's manager is the chain's reused one (rows 24 to 27)
+    if (rowEnv.MODEL_POLICY !== undefined) {
+      const name = CHAINS[chain].manager;
+      const manager = pin.json.predecessor?.[String(chain)]?.[name];
+      if (!/^0x[0-9a-fA-F]{40}$/.test(manager ?? '')) refuse('pin', `the predecessor ${name} on chain ${chain} is not an address`);
+      const what = `MODEL_WRAP.policyManager() on chain ${chain}`;
+      if (await addressAt(chain, rowEnv.MODEL_WRAP, 'policyManager()', null, 'precondition', what) !== getAddress(manager.toLowerCase())) {
+        refuse('precondition', `${what} is not P(${name})`);
+      }
+    }
+    // X1: no other address of the recorded files is registered under the ccid of ACCOUNT, so no second wallet is cut
+    if (rowEnv.IDENTITY_REGISTRY !== undefined && rowEnv.ACCOUNT !== undefined) {
+      const ids = rowEnv.IDENTITY_REGISTRY;
+      const ccid = await wordAt(chain, ids, 'getIdentity(address)', rowEnv.ACCOUNT, 'identity', `IDENTITY_REGISTRY.getIdentity(ACCOUNT) on chain ${chain}`);
+      if (!/^0x0{64}$/.test(ccid)) {
+        for (const a of addressesIn(recorded)) {
+          if (a === rowEnv.ACCOUNT.toLowerCase()) continue;
+          if (await wordAt(chain, ids, 'getIdentity(address)', a, 'identity', `IDENTITY_REGISTRY.getIdentity on chain ${chain}`) === ccid) {
+            refuse('identity', `another address of the recorded files answers the ccid of ACCOUNT on chain ${chain}: a second wallet would be cut`);
+          }
         }
       }
     }
@@ -1390,10 +1486,13 @@ async function main() {
   // what forge is handed, and the digests a broadcast is bound by
   const stepEnv = { FOUNDRY_PROFILE: 'lz', ...rowEnv };
   // --force: out-lz/ and cache-lz/ lie outside git's view, so no artifact is reused; every source is compiled again
-  // --use: the solc checkSolc checked, at its physical path; --offline: forge installs and downloads nothing
-  const forgeArgs = ['script', row.script, '--sig', row.sig, '--sender', signer, '--force', ...CHAINS[chain].flags, '--use', solc, '--offline'];
-  const header = { head, source: pin.source ?? 'null', signer, nonce: String(nonce), forge: encodeURI(forge),
-    files: filesDigest(recorded), env: envDigest(stepEnv, urls, discovery, forge, forgeArgs) };
+  // --use: the solc checkSolc checked, at its physical path; --offline: forge installs and downloads nothing. A check
+  // row sends nothing: no --sender and no flag of a transaction
+  const forgeArgs = o.check
+    ? ['script', row.script, '--sig', row.sig, '--force', '--use', solc, '--offline']
+    : ['script', row.script, '--sig', row.sig, '--sender', signer, '--force', ...CHAINS[chain].flags, '--use', solc, '--offline'];
+  const header = { head, source: pin.source ?? 'null', signer: signer ?? 'none', nonce: nonce === null ? 'none' : String(nonce),
+    forge: encodeURI(forge), files: filesDigest(recorded), env: envDigest(stepEnv, urls, discovery, forge, forgeArgs) };
   if (o.broadcast) {
     const estimate = lastSimulation(logs.path, o.step, chain, header);
     const balance = quantity('balance', await rpc(url, rpcName, 'eth_getBalance', [signer, 'latest']), 'the balance');
@@ -1415,49 +1514,73 @@ async function main() {
   const logName = `${new Date().toISOString().replace(/:/g, '')}-${o.step}-${chain}-${mode}.log`;
   const fd = openSync(join(logs.path, logName), fsc.O_WRONLY | fsc.O_CREAT | fsc.O_EXCL | fsc.O_NOFOLLOW, 0o600);
   fchmodSync(fd, 0o600);
-  // forge's output is copied as it comes; a line of run-step's own always starts a line of the log
-  let atLineStart = true;
-  const both = (stream, chunk) => {
-    if (!chunk.length) return;
-    writeSync(fd, chunk);
-    stream.write(chunk);
-    const last = typeof chunk === 'string' ? chunk.at(-1) : String.fromCharCode(chunk[chunk.length - 1]);
-    atLineStart = last === '\n';
+  // every write ends a line: run-step's own lines, and forge's, which forgeLines holds until their newline
+  const both = (stream, text) => { writeSync(fd, text); stream.write(text); };
+  const line = (stream, text) => both(stream, `${text}\n`);
+  /** forge's output on `stream`, to the terminal and to the log, line by line through the shared filter (FILTER.scrub,
+   *  told every PC_RPC_ value: each URL as its host, its path, query, segments and values withheld), then every
+   *  character outside printable ASCII but tab as "?", and no cut. A line forge writes in pieces is held until its
+   *  newline, so a URL in two pieces is scrubbed whole; a last line without one is shown, ended, once forge ends. */
+  const forgeLines = (stream) => {
+    let held = Buffer.alloc(0);
+    const show = (bytes) => line(stream, FILTER.scrub(bytes.toString('utf8')).replace(/[^\t\x20-\x7e]/g, '?'));
+    return {
+      add: (chunk) => {
+        held = Buffer.concat([held, chunk]);
+        for (let nl = held.indexOf(0x0a); nl >= 0; nl = held.indexOf(0x0a)) {
+          show(held.subarray(0, nl));
+          held = held.subarray(nl + 1);
+        }
+      },
+      end: () => {
+        if (held.length) show(held);
+        held = Buffer.alloc(0);
+      },
+    };
   };
-  const line = (stream, text) => both(stream, `${atLineStart ? '' : '\n'}${text}\n`);
   const token = randomBytes(16).toString('hex');
-  line(process.stdout, `RUN-STEP step=${o.step} chain=${chain} mode=${mode} head=${head} source=${header.source} signer=${signer} nonce=${nonce} block=${block} forge=${header.forge} files=${header.files} env=${header.env} token=${token}`);
+  line(process.stdout, `RUN-STEP step=${o.step} chain=${chain} mode=${mode} head=${head} source=${header.source} signer=${header.signer} nonce=${header.nonce} block=${block} forge=${header.forge} files=${header.files} env=${header.env} token=${token}`);
   if (leftOut.length) line(process.stderr, `run-step: left out of forge's and with-key's environment (names only; forge's settings come from foundry.toml's profile lz, its RPC from run-step, its key from scripts/with-key.mjs): ${leftOut.join(', ')}`);
 
   const child = spawn(command, args, { cwd: TREE, env, stdio: ['ignore', 'pipe', 'pipe'] });
-  child.stdout.on('data', (c) => both(process.stdout, c));
-  child.stderr.on('data', (c) => both(process.stderr, c));
+  const out = forgeLines(process.stdout), err = forgeLines(process.stderr);
+  child.stdout.on('data', (c) => out.add(c));
+  child.stderr.on('data', (c) => err.add(c));
   const code = await new Promise((resolve) => {
     let done = false;
-    const end = (c) => { if (!done) { done = true; resolve(c); } };
+    const end = (c) => {
+      if (done) return;
+      done = true;
+      out.end();
+      err.end();
+      resolve(c);
+    };
     child.on('error', (e) => { line(process.stderr, `run-step: ${o.broadcast ? 'with-key' : 'forge'} did not start: ${short(e.message, url)}`); end(127); });
     child.on('close', (c, sig) => end(c ?? (sig ? 128 + (osc.signals[sig] || 0) : 1)));
   });
   // the exit code is in the log before the chain is read again: a run stopped while it reads leaves it there
   line(process.stdout, `RUN-STEP exit=${code} token=${token}`);
+  // a check row reads no nonce and records no transaction: its log ends on the exit line, with no footer
+  if (o.check) {
+    closeSync(fd);
+    return code;
+  }
 
-  // nonce_after is read on "latest" and on "pending": when they differ (an RPC whose latest lags, a transaction still in
-  // flight) no footer is written, so that a short range never reads as the whole one; C2 and update-tracker-set then
-  // treat the log as one that may have sent a transaction
-  let nonceAfter = 'unknown', blockAfter = 'unknown', footer = true;
+  // nonce_after is read on "latest" and on "pending". No footer is written when they differ (an RPC whose latest lags, a
+  // transaction still in flight), so that a short range never reads as the whole one, nor when the chain cannot be read
+  // (T248): C2 and update-tracker-set then treat the log as one that may have sent a transaction, until
+  // `run-step <step> --close` appends the footer once the chain answers
+  let footer = null;
   try {
     const latest = quantity('nonce', await rpc(url, rpcName, 'eth_getTransactionCount', [signer, 'latest']), 'the latest nonce');
     const pendingAfter = quantity('nonce', await rpc(url, rpcName, 'eth_getTransactionCount', [signer, 'pending']), 'the pending nonce');
-    blockAfter = String(quantity(rpcName, await rpc(url, rpcName, 'eth_blockNumber', []), 'eth_blockNumber'));
-    if (pendingAfter === latest) nonceAfter = String(latest);
-    else {
-      footer = false;
-      line(process.stderr, `run-step: after forge the pending nonce ${pendingAfter} differs from the latest ${latest}: no footer is written; once they agree, run-step ${row.id} --close appends it (no key), then update-tracker-set records the log`);
-    }
+    const blockAfter = quantity(rpcName, await rpc(url, rpcName, 'eth_blockNumber', []), 'eth_blockNumber');
+    if (pendingAfter === latest) footer = `RUN-STEP exit=${code} nonce_after=${latest} block_after=${blockAfter} token=${token}`;
+    else line(process.stderr, `run-step: after forge the pending nonce ${pendingAfter} differs from the latest ${latest}: no footer is written; once they agree, run-step ${row.id} --close appends it (no key), then update-tracker-set records the log`);
   } catch (e) {
-    process.stderr.write(`run-step: the chain was not read after forge: ${e instanceof Refusal ? e.message : short(e.message, url)}\n`);
+    line(process.stderr, `run-step: the chain was not read after forge (${e instanceof Refusal ? e.message : short(e.message, url)}): no footer is written; once it answers, run-step ${row.id} --close appends it (no key), then update-tracker-set records the log`);
   }
-  if (footer) line(process.stdout, `RUN-STEP exit=${code} nonce_after=${nonceAfter} block_after=${blockAfter} token=${token}`);
+  if (footer) line(process.stdout, footer);
   closeSync(fd);
   return code;
 }
