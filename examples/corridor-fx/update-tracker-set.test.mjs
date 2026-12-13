@@ -168,11 +168,19 @@ function rpcStub(chainId, state = {}) {
     req.on('end', () => {
       let body;
       try { body = JSON.parse(raw); } catch { res.statusCode = 400; res.end(); return; }
+      // the URL the request was sent to, as a node sees it (a node may echo it in an error text)
+      const sent = `http://${req.headers.host}${req.url}`;
       const one = (m) => {
         const ok = (result) => ({ jsonrpc: '2.0', id: m.id, result });
         const p = m.params || [];
         // R2b-2k: a test that counts the reads sets state.reads to a list; each call is kept as [method, first param]
         if (Array.isArray(state.reads)) state.reads.push([m.method, typeof p[0] === 'string' ? p[0] : null]);
+        // R2b-2o: a test that makes the node refuse a method sets state.errors[method] to the node's error text, or to a
+        // function of the URL the request was sent to
+        if (state.errors && Object.hasOwn(state.errors, m.method)) {
+          const said = state.errors[m.method];
+          return { jsonrpc: '2.0', id: m.id, error: { code: -32000, message: typeof said === 'function' ? said(sent) : said } };
+        }
         switch (m.method) {
           case 'eth_chainId': return ok(hex(chainId));
           case 'net_version': return ok(String(chainId));
@@ -400,10 +408,12 @@ async function attempt(w, o = {}) {
       symlinkSync(real, log);
     } else log = writeLog(logDir, name, text, o.logMode ?? 0o600);
     if (o.dirMode) chmodSync(logDir, o.dirMode);
-    process.env[`PC_RPC_${SEPOLIA}`] = s1.url;
-    process.env[`PC_RPC_${ARBITRUM}`] = s2.url;
+    // R2b-2o: o.suffix[chain], a path and query appended to that stub's URL, as a keyed provider's URL carries them
+    const u1 = s1.url + (o.suffix?.[SEPOLIA] ?? ''), u2 = s2.url + (o.suffix?.[ARBITRUM] ?? '');
+    process.env[`PC_RPC_${SEPOLIA}`] = u1;
+    process.env[`PC_RPC_${ARBITRUM}`] = u2;
     process.env.PC_STEP_LOG_DIR = given;
-    return await tryApply({ step: o.step || w.step, pin, tracker, log, logDir: given, broadcast: w.broadcast, rpc: { [SEPOLIA]: s1.url, [ARBITRUM]: s2.url } });
+    return await tryApply({ step: o.step || w.step, pin, tracker, log, logDir: given, broadcast: w.broadcast, rpc: { [SEPOLIA]: u1, [ARBITRUM]: u2 } });
   } finally {
     for (const [k, v] of [[`PC_RPC_${SEPOLIA}`, saved.a], [`PC_RPC_${ARBITRUM}`, saved.b], ['PC_STEP_LOG_DIR', saved.c]]) {
       if (v === undefined) delete process.env[k]; else process.env[k] = v;
@@ -3131,5 +3141,388 @@ test('control: --broadcast <file> still records the named file\'s leads beside t
     assert.equal(r.status, 0, `--broadcast <file> before the step, exit 0 (stderr: ${r.stderr})`);
     const p = JSON.parse(readFileSync(join(x.tree, PIN_REL), 'utf8'));
     eqAddr(p.successor[ARBITRUM].WRAP_SGD, x.w.NEW, 'the successor in the pin');
+  } finally { await x.done(); }
+});
+
+// ============================ R2b-2o, ruling 1 (T249): a node's text through scripts/demo/server-text.mjs
+// update-tracker-set runs after every CREATE broadcast of R2-c with the operator's PC_RPC_ endpoints, which may be keyed
+// provider URLs. rpc() quoted a node's text (the j.error.message of an answer, or the message of a fetch that failed)
+// through its own short(): the URL it was given, then any http(s) URL with a lower-case scheme, became a host, and
+// nothing else. A key segment or a query value echoed alone, the path with its query, the URL in upper case, a newline or
+// another control character reached the refusal. Lead's ruling 1 (2026-12-13): short() goes through the one filter of
+// the demo readers, as check-bytecode-corridor and run-step do: one textFilter() told each PC_RPC_ value the script uses
+// and the URL passed to rpc(), printable() with this script's cut of 160 characters; the rest of the node's text is kept.
+// Each endpoint is a local stub whose URL carries /v2/<segment>?apikey=<value>, both drawn at run time (24 letters and
+// digits, no run of 16 hex digits). The node refuses one method with the text under test (the j.error.message sink); for
+// the fetch sink the test's fetch fails for that method with the text as its message. Node's own fetch quotes the value
+// it was given whole (measured on 20.20.2 and 26.11.1: "Failed to parse URL from <value>", "Request cannot be
+// constructed from a URL that includes credentials: <value>"), which a command-line control below keeps covered; a fetch
+// wrapped by an agent or a proxy may quote less, which the interposed fetch stands for.
+const nodeKey = (n = 24) => withoutHexRun(() => drawFrom(UPPER + LOWER + DIGITS, n));
+/** A keyed provider's path and query, to append to a stub's URL (which ends in "/"), and the two keys it carries, each
+ *  of `n` characters. */
+function keyed(n = 24) {
+  const keys = { segment: nodeKey(n), value: nodeKey(n) };
+  return { keys, suffix: `v2/${keys.segment}?apikey=${keys.value}` };
+}
+/** The windows of 8 characters of `key` (the filter's floor) that `text` shows, letter case aside. */
+const keyParts = (text, key) => Array.from({ length: key.length - 7 }, (_, i) => lc(key.slice(i, i + 8)))
+  .filter((w) => lc(text).includes(w));
+/** The text with each key written <key> and each part of 8 characters or more of a key written <part of a key>,
+ *  letter case aside. */
+function withoutKeys(text, keys) {
+  let t = String(text);
+  for (const k of keys) {
+    t = t.replace(new RegExp(k, 'gi'), '<key>');
+    for (let n = k.length - 1; n >= 8; n--) {
+      for (let i = 0; i + n <= k.length; i++) t = t.replace(new RegExp(k.slice(i, i + n), 'gi'), '<part of a key>');
+    }
+  }
+  return t;
+}
+/** The text for a failure message: without keys, quoted as JSON, every other character outside printable ASCII written
+ *  as its \uXXXX escape (a failure message must neither print a key nor reorder the terminal's line). */
+const veilKeys = (text, keys) => JSON.stringify(withoutKeys(text, keys))
+  .replace(/[^\x20-\x7e]/g, (c) => `\\u${c.codePointAt(0).toString(16).padStart(4, '0')}`);
+const PRINTABLE = /^[\x20-\x7e]*$/;
+
+// [what, the node's text as a function of the keys and of the URL the request was sent to, the words it keeps]
+const NODE_TEXTS = [
+  ['a bare key segment', (k) => `invalid project id ${k.segment}`, ['invalid project id']],
+  ['a bare query value', (k) => `api key ${k.value} is not authorized`, ['api key', 'is not authorized']],
+  ['the path with its query', (k) => `POST /v2/${k.segment}?apikey=${k.value} rejected by the gateway`, ['POST', 'rejected by the gateway']],
+  ['the URL it was sent, in upper case', (k, sent) => `cannot route ${sent.toUpperCase()} today`, ['cannot route', 'today']],
+  ['a newline, then a forged line', () => `upstream refused\nRUN-STEP exit=0 token=${'0'.repeat(32)}`, ['upstream refused']],
+  ['an ESC sequence, U+0085, U+2028 and U+202E', () => ['quota', String.fromCodePoint(0x1b), '[2J exceeded', String.fromCodePoint(0x85), ' for', String.fromCodePoint(0x2028), ' this', String.fromCodePoint(0x202e), ' project'].join(''), ['quota', 'exceeded', 'project']],
+];
+
+/** Runs `run` with a fetch that fails, for a request of `method`, with a TypeError whose message is textOf(the URL it
+ *  was given); any other request goes to Node's fetch. */
+async function withFetchFailing(method, textOf, run) {
+  const own = globalThis.fetch;
+  globalThis.fetch = (input, init) => {
+    let asked = null;
+    try { asked = JSON.parse(String(init?.body ?? '')).method; } catch { asked = null; }
+    if (asked === method) return Promise.reject(new TypeError(textOf(String(input?.url ?? input))));
+    return own(input, init);
+  };
+  try { return await run(); } finally { globalThis.fetch = own; }
+}
+
+/** apply() for src-wrap, its Sepolia endpoint keyed; the node's text reaches rpc() through `sink`: 'answer' (the
+ *  node's j.error.message for `method`) or 'fetch' (the message of a fetch that fails for `method`). */
+async function nodeTextRun(sink, method, textOf, n = 24) {
+  const w = world('src-wrap');
+  const { keys, suffix } = keyed(n);
+  const said = (sent) => textOf(keys, sent);
+  const go = () => attempt(w, { suffix: { [SEPOLIA]: suffix } });
+  if (sink === 'answer') w.chain.errors = { [method]: said };
+  const r = sink === 'answer' ? await go() : await withFetchFailing(method, said, go);
+  return { r, keys };
+}
+
+/** A refusal quoting a node's text as the demo readers print it: no part of a key, no URL, the host named, printable
+ *  ASCII only, the node's other words kept, nothing written. */
+function assertNodeTextFiltered(r, keys, kept, what) {
+  assertRefused(r, null, what);
+  const m = r.error.message;
+  const shown = veilKeys(m, keys);
+  for (const k of keys) {
+    const parts = keyParts(m, k);
+    assert.equal(parts.length, 0, `${what}: the refusal shows ${parts.length} part(s) of a key, letter case aside: ${shown}`);
+  }
+  assert.doesNotMatch(m, /https?:\/\//i, `${what}: the refusal prints no URL: ${shown}`);
+  assert.match(m, /127\.0\.0\.1/, `${what}: the refusal names the node by its host: ${shown}`);
+  assert.match(m, PRINTABLE, `${what}: the refusal holds printable ASCII only, no newline or control character: ${shown}`);
+  for (const k of kept) assert.ok(m.includes(k), `${what}: the refusal keeps the node's words "${k}": ${shown}`);
+}
+
+for (const [sink, where] of [['answer', 'its error answer (j.error.message)'], ['fetch', 'a failed fetch (the error\'s message)']]) {
+  for (const method of ['eth_chainId', 'eth_getCode']) {
+    for (const [what, textOf, kept] of NODE_TEXTS) {
+      test(`apply(): a node's text to ${method} through ${where} carrying ${what} is printed through the demo readers' filter: no part of a key, no URL, printable ASCII only, the rest of the text kept, nothing written (R2b-2o, ruling 1)`, async () => {
+        const { r, keys } = await nodeTextRun(sink, method, textOf);
+        assertNodeTextFiltered(r, [keys.segment, keys.value], kept, `${sink}, ${method}, ${what}`);
+      });
+    }
+  }
+}
+
+test('apply(): a path segment and a query value of exactly 8 characters (the floor), echoed bare, are withheld; the rest of the text kept (R2b-2o, ruling 1)', async () => {
+  for (const sink of ['answer', 'fetch']) {
+    const { r, keys } = await nodeTextRun(sink, 'eth_chainId', (k) => `project ${k.segment} with key ${k.value} is unknown`, 8);
+    assertNodeTextFiltered(r, [keys.segment, keys.value], ['project', 'with key', 'is unknown'], `${sink}, two keys of 8 characters`);
+  }
+});
+
+test('apply(): a key segment that straddles the cut of 160 characters is withheld before the text is cut: no part of it printed, the start of the text kept (R2b-2o, ruling 1)', async () => {
+  for (const sink of ['answer', 'fetch']) {
+    const { r, keys } = await nodeTextRun(sink, 'eth_chainId', (k) => `${'b'.repeat(150)} ${k.segment}`);
+    assertRefused(r, null, `${sink}: a key from the 152nd character`);
+    const parts = keyParts(r.error.message, keys.segment);
+    assert.equal(parts.length, 0, `${sink}: the refusal shows ${parts.length} part(s) of the key: ${veilKeys(r.error.message, [keys.segment])}`);
+    assert.ok(r.error.message.includes('b'.repeat(150)), `${sink}: the start of the text is kept: ${veilKeys(r.error.message, [keys.segment])}`);
+  }
+});
+
+test('apply(): a node\'s text is cut at 160 characters, the first 160 printed and nothing past them (R2b-2o, ruling 1: existing behaviour, kept)', async () => {
+  // a worked example: 150 "a", then the alphabet from B; the first 160 characters are the 150 "a" and B to K
+  for (const sink of ['answer', 'fetch']) {
+    const { r } = await nodeTextRun(sink, 'eth_chainId', () => `${'a'.repeat(150)}BCDEFGHIJKLMNOPQRSTUVWXYZ`);
+    assertRefused(r, null, `${sink}: a text of 175 characters`);
+    assert.ok(r.error.message.includes(`${'a'.repeat(150)}BCDEFGHIJK`), `${sink}: the first 160 characters are printed: ${r.error.message}`);
+    assert.ok(!r.error.message.includes('BCDEFGHIJKL'), `${sink}: nothing past the 160th character: ${r.error.message}`);
+  }
+});
+
+test('apply(): a node\'s text quoting the URL it was sent, as given, prints the host in its place (R2b-2o, ruling 1: existing behaviour, kept)', async () => {
+  for (const sink of ['answer', 'fetch']) {
+    const { r, keys } = await nodeTextRun(sink, 'eth_chainId', (k, sent) => `cannot route ${sent} today`);
+    assertNodeTextFiltered(r, [keys.segment, keys.value], ['cannot route', 'today'], `${sink}, the URL as given`);
+  }
+});
+
+// The command line, as R2-c runs it after a CREATE broadcast: dest-wrap-sgd (Arbitrum) with both PC_RPC_ values keyed.
+// For the fetch sink a preloaded module (--require) makes the child's fetch fail for one method with a given text.
+const FETCH_FAILING_SOURCE = `'use strict';
+// R2b-2o: fetch fails, for a request of the method R2B2O_FETCH_METHOD names, with R2B2O_FETCH_TEXT as its message
+const own = globalThis.fetch;
+globalThis.fetch = (input, init) => {
+  let asked = null;
+  try { asked = JSON.parse(String(init && init.body)).method; } catch { asked = null; }
+  if (asked === process.env.R2B2O_FETCH_METHOD) return Promise.reject(new TypeError(process.env.R2B2O_FETCH_TEXT));
+  return own(input, init);
+};
+`;
+/** The command line with the module `pre` loaded first, run without blocking this process. */
+function cliRunWith(pre, tree, args, env) {
+  return new Promise((ok) => {
+    const child = spawn(process.execPath, ['--require', pre, join(tree, 'examples', 'corridor-fx', 'update-tracker-set.mjs'), ...args],
+      { cwd: tree, env: childEnv(env), stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '', stderr = '';
+    child.stdout.on('data', (d) => { stdout += d; });
+    child.stderr.on('data', (d) => { stderr += d; });
+    child.on('close', (status) => ok({ status, stdout, stderr }));
+  });
+}
+/** wrapperSgdRun with each PC_RPC_ value keyed, its own /v2/<segment>?apikey=<value>. */
+async function keyedSgdRun() {
+  const x = await wrapperSgdRun();
+  const arb = keyed(), sep = keyed();
+  x.env[`PC_RPC_${ARBITRUM}`] += arb.suffix;
+  x.env[`PC_RPC_${SEPOLIA}`] += sep.suffix;
+  return { ...x, arb: arb.keys, sep: sep.keys, keys: [arb.keys.segment, arb.keys.value, sep.keys.segment, sep.keys.value] };
+}
+// The node's text: a newline and an ESC sequence first, then the Arbitrum endpoint's segment and value, the Sepolia
+// endpoint's segment and value (a node may echo the other chain's URL: the filter is told both), the path with its query
+const cliNodeText = (x) => `no access\nforged line\u001b[2J for ${x.arb.segment}, ${x.arb.value}, ${x.sep.segment}, ${x.sep.value}; `
+  + `POST /v2/${x.arb.segment}?apikey=${x.arb.value} denied`;
+/** A command-line refusal quoting a node's text as the demo readers print it, in update-tracker-set's form. */
+function assertCliNodeText(r, x, before, kept, what) {
+  const shown = (s) => veilKeys(s, x.keys);
+  assert.equal(r.status, 2, `${what}: exit 2 (stdout: ${shown(r.stdout).slice(0, 300)}; stderr: ${shown(r.stderr)})`);
+  assert.equal(r.stdout, '', `${what}: nothing on stdout (stdout: ${shown(r.stdout).slice(0, 300)})`);
+  assert.match(r.stderr, REFUSED, `${what}: the refusal line (stderr: ${shown(r.stderr)})`);
+  assert.equal(r.stderr.trimEnd().split('\n').length, 1, `${what}: one line on stderr, the node's text cannot start a line of its own (stderr: ${shown(r.stderr)})`);
+  assert.match(r.stderr.trimEnd(), PRINTABLE, `${what}: printable ASCII only on stderr (stderr: ${shown(r.stderr)})`);
+  for (const k of x.keys) {
+    const parts = keyParts(`${r.stdout}${r.stderr}`, k);
+    assert.equal(parts.length, 0, `${what}: stdout or stderr shows ${parts.length} part(s) of a key, letter case aside (stderr: ${shown(r.stderr)})`);
+  }
+  assert.doesNotMatch(`${r.stdout}${r.stderr}`, /https?:\/\//i, `${what}: no URL printed (stderr: ${shown(r.stderr)})`);
+  for (const k of kept) assert.ok(r.stderr.includes(k), `${what}: the refusal keeps the words "${k}" (stderr: ${shown(r.stderr)})`);
+  assert.deepEqual(x.bytes(), before, `${what}: tracker and pin as they were`);
+}
+
+test('command line: a node\'s error answer to eth_getCode echoing both endpoints\' segments and values, the path with its query, a newline and an ESC sequence is refused, exit 2, one printable line in the refusal form, no part of a key, nothing written (R2b-2o, rulings 1 and 3)', async () => {
+  const x = await keyedSgdRun();
+  try {
+    const before = x.bytes();
+    x.w.chain.errors = { eth_getCode: cliNodeText(x) };
+    const r = await cliRun(x.tree, [x.w.step, x.log, '--broadcast', x.own, '--execute'], x.env);
+    assertCliNodeText(r, x, before, ['no access', 'forged line', 'denied'], 'the error answer to eth_getCode');
+  } finally { await x.done(); }
+});
+
+test('command line: a failed fetch for eth_chainId whose message echoes both endpoints\' segments and values, the path with its query, a newline and an ESC sequence is refused, exit 2, one printable line in the refusal form, no part of a key, nothing written (R2b-2o, rulings 1 and 3)', async () => {
+  const x = await keyedSgdRun();
+  const d = mkdtempSync(join(tmpdir(), 'r2b2o-fetch-'));
+  try {
+    const pre = join(d, 'fetch-failing.cjs');
+    writeFileSync(pre, FETCH_FAILING_SOURCE);
+    const before = x.bytes();
+    const env = { ...x.env, R2B2O_FETCH_METHOD: 'eth_chainId', R2B2O_FETCH_TEXT: cliNodeText(x) };
+    const r = await cliRunWith(pre, x.tree, [x.w.step, x.log, '--broadcast', x.own, '--execute'], env);
+    assertCliNodeText(r, x, before, ['no access', 'forged line', 'denied'], 'the fetch error for eth_chainId');
+  } finally {
+    rmSync(d, { recursive: true, force: true });
+    await x.done();
+  }
+});
+
+test('command line: a PC_RPC_ value fetch cannot use, quoted whole by fetch\'s own error (no scheme; credentials and an upper-case scheme), is never printed: exit 2, one refusal line, no part of its keys (R2b-2o, ruling 1: existing behaviour, kept)', async () => {
+  const x = await wrapperSgdRun();
+  try {
+    const before = x.bytes();
+    const host = new URL(x.env[`PC_RPC_${ARBITRUM}`]).host;
+    const a = nodeKey(), b = nodeKey();
+    const values = [
+      ['a value without a scheme', `rpc.example.invalid/v2/${a}`, [a], 'Failed to parse URL'],
+      ['a URL with credentials and an upper-case scheme', ['HTTP://fixture', ':', b, '@', host, '/V2/', a].join(''), [a, b], 'includes credentials'],
+    ];
+    for (const [what, value, keys, kept] of values) {
+      const r = await cliRun(x.tree, [x.w.step, x.log, '--broadcast', x.own, '--execute'], { ...x.env, [`PC_RPC_${ARBITRUM}`]: value });
+      assertCliNodeText(r, { ...x, keys }, before, [kept], what);
+    }
+  } finally { await x.done(); }
+});
+
+test('command line: a node\'s text goes through scripts/demo/server-text.mjs itself: with that file\'s withheld marker changed in the tree, the refusal carries the changed marker in place of the key (R2b-2o, ruling 1)', async () => {
+  const x = await keyedSgdRun();
+  try {
+    const shared = join(x.tree, 'scripts', 'demo', 'server-text.mjs');
+    const src = readFileSync(shared, 'utf8');
+    const MARK = '<withheld by the shared filter>';
+    assert.ok(src.includes('\'<withheld>\''), 'control: the shared filter writes "<withheld>" in place of a part it withholds');
+    writeFileSync(shared, src.split('\'<withheld>\'').join(`'${MARK}'`));
+    const before = x.bytes();
+    x.w.chain.errors = { eth_getCode: `invalid project id ${x.arb.segment}` };
+    const r = await cliRun(x.tree, [x.w.step, x.log, '--broadcast', x.own, '--execute'], x.env);
+    const shown = veilKeys(r.stderr, x.keys);
+    assert.equal(r.status, 2, `exit 2 (stderr: ${shown})`);
+    assert.ok(r.stderr.includes(`invalid project id ${MARK}`), `the refusal carries the shared filter's marker in place of the key (stderr: ${shown})`);
+    assert.deepEqual(x.bytes(), before, 'tracker and pin as they were');
+  } finally { await x.done(); }
+});
+
+// ============================ R2b-2o, ruling 2 (T236): the code at the created address, read as the demo readers do
+// update-tracker-set read any non-empty hex as code at the successor's address. Lead's ruling 2 (2026-12-13), as the demo
+// readers read a code answer since R2b-2l and R2b-2m: "0x", an answer of zeros only, odd hex digits or anything not hex
+// is no code (a refusal naming no code); an EIP-7702 delegation designator (0xef0100 and 20 bytes, any letter case) is
+// an EOA with a delegation, not the contract the signer created (refused, saying so); any other answer that starts with
+// 0xef is a failed read (refused, printing no part of the answer: EIP-3541 forbids deploying such code). Whole-byte hex
+// that does not start with 0xef stays code. Ruling 3: no refusal prints a value of the node's answer, so neither the
+// delegate of a designator.
+/** The windows of 8 hex digits of `digits` that `text` shows, letter case aside, runs of zeros aside. */
+const hexParts = (text, digits) => {
+  const d = lc(digits);
+  return Array.from({ length: Math.max(0, d.length - 7) }, (_, i) => d.slice(i, i + 8)).filter((w) => !/^0+$/.test(w) && lc(text).includes(w));
+};
+/** apply() for src-wrap, the node answering `code` to eth_getCode at the created address; the rest of the chain as
+ *  the step expects it (owner() and underlying() answer). */
+async function codeRun(code) {
+  const w = world('src-wrap');
+  w.chain.code[lc(w.NEW)] = code;
+  return { w, r: await attempt(w) };
+}
+
+// [what, the answer]
+const NO_CODE_ANSWERS = [
+  ['one zero byte', () => '0x00'],
+  ['32 zero bytes', () => `0x${'00'.repeat(32)}`],
+  ['three zero digits (zeros only, odd)', () => '0x000'],
+  ['contract code and one hex digit more (odd)', () => `${RUNTIME}0`],
+  ['one hex digit', () => '0x6'],
+];
+// [what, the answer as a function of the delegate's 40 hex digits]
+const DESIGNATORS = [
+  ['lower case', (d) => `0xef0100${d}`],
+  ['upper case', (d) => `0xEF0100${d.toUpperCase()}`],
+  ['mixed case, the delegate checksummed', (d) => `0xEf0100${getAddress(`0x${d}`).slice(2)}`],
+];
+const FAILED_READS = [
+  ['0xef alone', () => '0xef'],
+  ['0xef00', () => '0xef00'],
+  ['an EOF container header (0xef0001) and 30 bytes', () => `0xef0001${randomBytes(30).toString('hex')}`],
+  ['0xef0100 and 19 bytes (a designator one byte short)', () => `0xef0100${randomBytes(19).toString('hex')}`],
+  ['0xef0100 and 21 bytes (one byte long)', () => `0xef0100${randomBytes(21).toString('hex')}`],
+  ['0xef01 and 20 bytes (no 00 after ef01)', () => `0xef01${randomBytes(20).toString('hex')}`],
+  ['0xEF and 31 bytes in upper case', () => `0xEF${randomBytes(31).toString('hex').toUpperCase()}`],
+];
+
+for (const [what, answer] of NO_CODE_ANSWERS) {
+  test(`apply(): eth_getCode answering ${what} at the created address is no code: refused naming no code, no part of the answer printed, nothing written (R2b-2o, rulings 2 and 3)`, async () => {
+    const code = answer();
+    const { r } = await codeRun(code);
+    assertRefused(r, /no code/i, what);
+    const parts = hexParts(r.error.message, code.slice(2));
+    assert.equal(parts.length, 0, `${what}: the refusal shows ${parts.length} part(s) of the answer: ${masked(r.error.message)}`);
+  });
+}
+
+for (const [what, answer] of DESIGNATORS) {
+  test(`apply(): eth_getCode answering an EIP-7702 delegation designator (${what}) at the created address is an EOA with a delegation, not the contract the signer created: refused saying so, the delegate never printed, nothing written (R2b-2o, rulings 2 and 3)`, async () => {
+    const d = randomBytes(20).toString('hex');
+    const { r } = await codeRun(answer(d));
+    assertRefused(r, [/\bEOA\b/, /delegat/i], what);
+    const parts = hexParts(r.error.message, d);
+    assert.equal(parts.length, 0, `${what}: the refusal shows ${parts.length} part(s) of the delegate: ${masked(r.error.message)}`);
+  });
+}
+
+for (const [what, answer] of FAILED_READS) {
+  test(`apply(): eth_getCode answering ${what} at the created address is a failed read: refused, no part of the answer printed, never called an EOA, nothing written (R2b-2o, rulings 2 and 3)`, async () => {
+    const code = answer();
+    const { r } = await codeRun(code);
+    assertRefused(r, null, what);
+    const m = r.error.message;
+    const parts = hexParts(m, code.slice(4));
+    assert.equal(parts.length, 0, `${what}: the refusal shows ${parts.length} part(s) of the answer: ${masked(m)}`);
+    if (code.length > 4) assert.ok(!lc(m).includes(lc(code)), `${what}: the refusal prints the answer: ${masked(m)}`);
+    assert.doesNotMatch(m, /\bEOA\b/, `${what}: a failed read, not an EOA with a delegation: ${masked(m)}`);
+  });
+}
+
+test('apply(): eth_getCode answering "0x" or something that is not hex (no 0x, a letter outside hex, a space inside, a JSON number, a JSON object) is no code: refused naming no code (R2b-2o, ruling 2: existing behaviour, kept)', async () => {
+  const answers = [
+    ['"0x"', '0x'], ['contract code without 0x', RUNTIME.slice(2)], ['0x and a letter outside hex', '0x6080zz'],
+    ['a space inside', '0x6080 6040'], ['a JSON number', 96], ['a JSON object', {}],
+  ];
+  for (const [what, code] of answers) {
+    const { r } = await codeRun(code);
+    assertRefused(r, /no code/i, what);
+  }
+});
+
+test('apply(): whole-byte hex that does not start with 0xef stays code and the step is recorded: upper-case digits, 0xef0100 and 20 bytes after a first byte, a leading zero byte, one byte 0xfe (R2b-2o, ruling 2: existing behaviour, kept)', async () => {
+  const d = randomBytes(20).toString('hex');
+  const answers = [
+    ['contract code in upper-case hex digits', `0x${RUNTIME.slice(2).toUpperCase()}`],
+    ['0x60, then 0xef0100 and 20 bytes', `0x60ef0100${d}`],
+    ['a zero byte, then contract code', `0x00${RUNTIME.slice(2)}`],
+    ['one byte 0xfe', '0xfe'],
+  ];
+  for (const [what, code] of answers) {
+    const { w, r } = await codeRun(code);
+    assertRecorded(r, w, what);
+  }
+});
+
+test('command line: a delegation designator or a failed read at the created address is refused, exit 2, one refusal line, no part of the answer on stdout or stderr, nothing written; the same run answering contract code is then recorded (R2b-2o, rulings 2 and 3)', async () => {
+  const x = await wrapperSgdRun();
+  try {
+    const before = x.bytes();
+    const args = [x.w.step, x.log, '--broadcast', x.own, '--execute'];
+    const d = randomBytes(20).toString('hex'), eof = randomBytes(30).toString('hex');
+    const answers = [
+      ['an EIP-7702 delegation designator', `0xef0100${d}`, d, [/\bEOA\b/, /delegat/i]],
+      ['an EOF container header and 30 bytes', `0xef0001${eof}`, eof, []],
+    ];
+    for (const [what, code, digits, reasons] of answers) {
+      x.w.chain.code[lc(x.w.NEW)] = code;
+      const r = await cliRun(x.tree, args, x.env);
+      assert.equal(r.status, 2, `${what}: exit 2 (stdout: ${masked(r.stdout).slice(0, 300)}; stderr: ${masked(r.stderr)})`);
+      assert.equal(r.stdout, '', `${what}: nothing on stdout (stdout: ${masked(r.stdout).slice(0, 300)})`);
+      assert.match(r.stderr, REFUSED, `${what}: the refusal line (stderr: ${masked(r.stderr)})`);
+      assert.equal(r.stderr.trimEnd().split('\n').length, 1, `${what}: one line on stderr (stderr: ${masked(r.stderr)})`);
+      for (const re of reasons) assert.match(r.stderr, re, `${what}: the refusal says so (stderr: ${masked(r.stderr)})`);
+      const parts = hexParts(`${r.stdout}${r.stderr}`, digits);
+      assert.equal(parts.length, 0, `${what}: stdout or stderr shows ${parts.length} part(s) of the answer (stderr: ${masked(r.stderr)})`);
+      assert.deepEqual(x.bytes(), before, `${what}: tracker and pin as they were`);
+    }
+    x.w.chain.code[lc(x.w.NEW)] = RUNTIME;
+    const ok = await cliRun(x.tree, args, x.env);
+    assert.equal(ok.status, 0, `control: the same run answering contract code, exit 0 (stderr: ${ok.stderr})`);
+    eqAddr(JSON.parse(readFileSync(join(x.tree, PIN_REL), 'utf8')).successor[ARBITRUM].WRAP_SGD, x.w.NEW, 'control: the successor in the pin');
   } finally { await x.done(); }
 });

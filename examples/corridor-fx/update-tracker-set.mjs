@@ -19,7 +19,8 @@
 //                 carries step=, chain=, mode=, head=, source=, signer=, nonce=, block= and token=, each key matching
 //                 [a-z][a-z0-9_]* and none twice; its other fields are never read.
 //                 Only the POSE names the step expects are read. Before anything is written, the address is confirmed
-//                 on chain (PC_RPC_<chainId>): created by the log's signer at a nonce of the log's range, code present,
+//                 on chain (PC_RPC_<chainId>): created by the log's signer at a nonce of the log's range, code present
+//                 as the demo readers read it (no EIP-7702 delegation designator, no other answer starting with 0xef),
 //                 the control getter (owner(), or relayer(), operator() where there is no owner) equal to the signer,
 //                 the identifying getter equal to the model's or to a successor already recorded. The transactions of
 //                 forge's broadcast file (default broadcast/<script>/<chainId>/<function>-latest.json) are leads only:
@@ -33,8 +34,8 @@
 //
 // Without --execute: prints the change, writes nothing. A refusal prints `update-tracker-set: refused: <reason>` and
 // exits 2, nothing written. apply() is the logic without the command line: it reads, never writes. A refusal names an
-// option, and apply() an unknown step, by the rule of ./shown.mjs, and the log or forge's broadcast file only by a
-// basename of their shape.
+// option, and apply() an unknown step, by the rule of ./shown.mjs, the log or forge's broadcast file only by a basename
+// of their shape, and a node's text only through scripts/demo/server-text.mjs, as the demo readers print it.
 import {
   readFileSync, writeFileSync, renameSync, lstatSync, realpathSync, openSync, fstatSync, closeSync,
   statSync, rmSync, constants as fsc,
@@ -45,6 +46,7 @@ import { fileURLToPath } from 'node:url';
 import { getAddress, getCreateAddress, isAddress, id } from 'ethers';
 import { cheminSur } from '../../scripts/with-key.mjs';
 import { shown, shownPath } from './shown.mjs';
+import { textFilter } from '../../scripts/demo/server-text.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const TRACKER = join(ROOT, 'test-layerzero', 'deployments-leg', 'fx-corridor.json');
@@ -280,25 +282,41 @@ function readRun(text, step, s, sourceCommit) {
 
 // An endpoint is named by its host only: a keyed provider carries its key in the URL path or query.
 const hostOf = (url) => { try { return new URL(url).host; } catch { return 'an unparsable URL'; } };
-const short = (s, url) => String(s ?? '').split(url).join(hostOf(url)).replace(/https?:\/\/\S+/g, (u) => hostOf(u)).slice(0, 160);
+const TEXT_MAX = 160;
 
-async function rpc(url, method, params) {
-  let r;
-  try {
-    r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(30000) });
-  } catch (e) { refuse(`RPC ${hostOf(url)} unreachable: ${short(e.message, url)}`); }
-  if (!r.ok) refuse(`RPC ${hostOf(url)} answered HTTP ${r.status} to ${method}`);
-  let j;
-  try { j = await r.json(); } catch { refuse(`RPC ${hostOf(url)} answered ${method} with something else than JSON`); }
-  if (j.error) refuse(`RPC ${hostOf(url)} ${method}: ${short(j.error.message, url)}`);
-  return j.result;
-}
+/** The chain reads of one apply(), given its endpoints (chain id to URL). A node's text (the error of its answer, or the
+ *  message of a fetch that failed) goes through the one filter of the demo readers, scripts/demo/server-text.mjs, as
+ *  check-bytecode-corridor and run-step print it: told every endpoint before any call (a node may echo the other chain's
+ *  URL) and the URL of each call, it names each URL by its host, withholds its path, query, path segments and query
+ *  values of 8 characters or more (a node may echo one bare), writes each character outside printable ASCII as "?" and
+ *  keeps the first 160 characters. fetch's own error quotes a value that is not a URL, which the filter is not told: that
+ *  value is replaced by its host first. */
+function chainReads(urls) {
+  const filter = textFilter();
+  for (const v of Object.values(urls ?? {})) filter.add(v);
+  const short = (s, url) => filter.printable(String(s ?? '').split(url).join(hostOf(url)), TEXT_MAX);
 
-async function readAddress(url, to, getter) {
-  const word = await rpc(url, 'eth_call', [{ to, data: id(getter).slice(0, 10) }, 'latest']);
-  if (typeof word !== 'string' || !/^0x0{24}[0-9a-fA-F]{40}$/.test(word)) refuse(`${getter} of ${to} answered no address`);
-  return getAddress('0x' + word.slice(26));
+  async function rpc(url, method, params) {
+    filter.add(url);
+    let r;
+    try {
+      r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(30000) });
+    } catch (e) { refuse(`RPC ${hostOf(url)} unreachable: ${short(e.message, url)}`); }
+    if (!r.ok) refuse(`RPC ${hostOf(url)} answered HTTP ${r.status} to ${method}`);
+    let j;
+    try { j = await r.json(); } catch { refuse(`RPC ${hostOf(url)} answered ${method} with something else than JSON`); }
+    if (j.error) refuse(`RPC ${hostOf(url)} ${method}: ${short(j.error.message, url)}`);
+    return j.result;
+  }
+
+  async function readAddress(url, to, getter) {
+    const word = await rpc(url, 'eth_call', [{ to, data: id(getter).slice(0, 10) }, 'latest']);
+    if (typeof word !== 'string' || !/^0x0{24}[0-9a-fA-F]{40}$/.test(word)) refuse(`${getter} of ${to} answered no address`);
+    return getAddress('0x' + word.slice(26));
+  }
+
+  return { rpc, readAddress };
 }
 
 const quantity = (v, what) => {
@@ -347,10 +365,18 @@ async function record(step, s, { pin: pin0, tracker: tracker0, log, logDir, broa
     refuse(`${run.address} is not created by the signer ${run.signer} at a nonce in [${run.nonce}, ${run.nonceAfter})`);
   const url = urls?.[chain];
   if (typeof url !== 'string' || url === '') refuse(`no RPC for chain ${chain} (PC_RPC_${chain})`);
+  const { rpc, readAddress } = chainReads(urls);
   const served = quantity(await rpc(url, 'eth_chainId', []), 'eth_chainId');
   if (served !== chain) refuse(`RPC ${hostOf(url)} serves chain ${served}, step ${step} runs on ${chain}`);
+  // the code read as the demo readers read it (record-generation, wiring-check): hex data of whole bytes, else no code;
+  // "0x" or zero bytes only is no code; an EIP-7702 delegation designator (0xef0100 and exactly 20 bytes, letter case
+  // aside) is an EOA with a delegation, not the contract the signer created; any other answer that starts with 0xef is a
+  // failed read (EIP-3541 forbids deploying such code). No refusal prints the answer.
   const code = await rpc(url, 'eth_getCode', [run.address, 'latest']);
-  if (typeof code !== 'string' || !/^0x[0-9a-fA-F]+$/.test(code) || code === '0x') refuse(`no code at ${run.address} on chain ${chain}`);
+  if (typeof code !== 'string' || !/^0x(?:[0-9a-fA-F]{2})*$/.test(code)) refuse(`no code at ${run.address} on chain ${chain}: eth_getCode answered no hex data of whole bytes (not printed)`);
+  if (/^0x(?:00)*$/.test(code)) refuse(`no code at ${run.address} on chain ${chain}`);
+  if (/^0xef0100[0-9a-f]{40}$/i.test(code)) refuse(`no code at ${run.address} on chain ${chain}: it answers an EIP-7702 delegation designator, an EOA with a delegation, not the contract the signer created (the delegate not printed)`);
+  if (/^0xef/i.test(code)) refuse(`eth_getCode at ${run.address} on chain ${chain} answered data that starts with 0xef, which no code can: a failed read (not printed)`);
   for (const g of s.control) {
     const v = await readAddress(url, run.address, g);
     if (lc(v) !== lc(run.signer)) refuse(`${g} of ${run.address} is ${v}, not the signer ${run.signer} of the log`);
