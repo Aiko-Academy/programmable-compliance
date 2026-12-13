@@ -1,0 +1,141 @@
+<title>PC Transaction Flow</title>
+<style>
+:root{--ink:#1B2233;--muted:#5B6478;--line:rgba(31,53,115,.16);--accent:#1F3573;--accent-soft:rgba(31,53,115,.08);--lit:rgba(255,241,191,.92);--lit-line:#B8790A;--ok:#2e7d32;--ko:#c62828;
+  --glass:rgba(255,255,255,.62);--glass-edge:rgba(255,255,255,.92);--glass-shadow:0 1px 2px rgba(20,30,60,.06),0 10px 30px rgba(20,30,60,.07),inset 0 1px 0 rgba(255,255,255,.95)}
+*{box-sizing:border-box}
+body{margin:0;background:#FFFFFF;background-image:radial-gradient(900px 520px at 10% -5%,rgba(31,53,115,.07),transparent 62%),radial-gradient(800px 520px at 92% 105%,rgba(140,29,44,.05),transparent 62%);background-attachment:fixed;color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;font-size:15px;line-height:1.4}
+.wrap{max-width:1680px;margin:0 auto;padding:10px 22px 20px}
+header{display:grid;grid-template-columns:auto 1fr auto;gap:18px;align-items:center;border-bottom:1px solid var(--line);padding-bottom:6px;margin-bottom:10px}
+h1{font-size:18px;margin:0;font-weight:600}
+.ref{display:flex;gap:10px;align-items:center;font-size:14px} .ref b{font-family:monospace;font-weight:500;overflow-wrap:anywhere}
+.mono{font-family:monospace;font-size:12.5px;overflow-wrap:anywhere} .muted{color:var(--muted)}
+.chip{display:inline-block;border-radius:10px;padding:1px 8px;font-size:11px;font-weight:600;background:var(--accent-soft);color:var(--accent)} .chip.ok{background:#e8f5e9;color:var(--ok)} .chip.ko{background:#ffebee;color:var(--ko)}
+.live{font-family:monospace;font-size:12.5px;padding:5px 10px;border-radius:8px;border:1px solid var(--glass-edge);background:var(--accent-soft);color:var(--accent)} .live.ok{border-color:var(--ok);color:var(--ok);background:#e8f5e9} .live.ko{border-color:var(--ko);color:var(--ko);background:#ffebee}
+.cadre{position:relative;background:var(--glass);border:1px solid var(--glass-edge);border-radius:14px;padding:10px 12px;box-shadow:var(--glass-shadow);overflow-x:auto}
+.flow{display:grid;grid-auto-rows:minmax(58px,auto);gap:6px 8px;align-items:stretch;min-width:0}
+.acteur{grid-column:1;display:flex;align-items:center;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:600;padding-right:6px;border-right:1px solid var(--line);width:138px}
+.rang{grid-column:1/-1;height:0}
+.pas{position:relative;border:1px solid var(--line);border-radius:9px;padding:5px 7px 5px 24px;background:rgba(255,255,255,.7);min-width:0;font-size:11.5px;color:var(--muted);align-self:center}
+.pas .w{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pas .n{position:absolute;left:7px;top:6px;font-family:monospace;font-size:11.5px;color:var(--muted)}
+.pas b{display:block;color:var(--ink);font-size:12px;font-weight:600;margin-bottom:2px;line-height:1.25}
+.pas.lit{background:var(--lit);border-color:var(--lit-line)} .pas.lit .n{color:var(--lit-line)}
+.pas.ko{background:#ffebee;border-color:var(--ko)} .pas.ko .n{color:var(--ko)}
+.pas a{color:var(--accent);text-decoration:underline dotted;text-underline-offset:2px}
+.liens{position:absolute;left:0;top:0;pointer-events:none}
+.liens path{fill:none;stroke:var(--accent);stroke-width:1.6;opacity:.35} .liens path.lit{stroke:var(--lit-line);opacity:1;stroke-width:2.2}
+.temoins{margin-top:12px;font-size:13px} .temoins h3{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:600;margin:0 0 6px}
+.temoins ul{list-style:none;margin:0;padding:0;columns:2;column-gap:24px} .temoins li{margin:2px 0;break-inside:avoid;overflow-wrap:anywhere}
+.k{font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--accent)}
+.legende{display:flex;gap:16px;font-size:12.5px;color:var(--muted);margin-top:8px} .legende i{display:inline-block;width:14px;height:10px;border-radius:3px;vertical-align:middle;margin-right:5px;border:1px solid var(--line)} .legende i.lit{background:var(--lit);border-color:var(--lit-line)} .legende i.ko{background:#ffebee;border-color:var(--ko)}
+@media (max-width:900px){header{grid-template-columns:1fr}}
+</style>
+<div class="wrap">
+<header>
+  <h1>PC · Transaction Flow</h1>
+  <div class="ref"><span id="kind" class="chip"></span><b id="ref">…</b><span id="statut" class="chip"></span></div>
+  <span id="lu" class="live">reading the service…</span>
+</header>
+<div class="cadre"><div class="flow" id="flow"></div><svg class="liens" id="liens"></svg>
+<div class="legende"><span><i class="lit"></i>step with its witness (record, attestation, transaction)</span><span><i class="ko"></i>refused</span><span><i></i>not reached</span></div></div>
+<section class="temoins"><h3>Witnesses</h3><ul id="temoins"></ul></section>
+</div>
+<script>
+// LE PARCOURS D'UNE TRANSACTION (methode d'Appia, reprise le 15 septembre au soir) : une bande par acteur, un pas
+// numerote, et un pas ne s'allume que par son TEMOIN, lu sur le service (un evidencing record, une Compliance
+// Attestation, une jambe reglee et son hash) ; sans temoin il reste gris, un refus est rouge. La page ne devine
+// rien : elle relit l'operation toutes les cinq secondes tant qu'elle n'est pas terminee.
+const Q=new URLSearchParams(location.search);const REF=Q.get('ref')||'';const KIND=Q.get('kind')||(REF.startsWith('GMRA')?'repo':'transfer');
+const RACINE=location.pathname.replace(/flow\/?$/,'');
+const APPIA='https://appia.shared-ledger.eu/ecms-ui/';
+const CHAINE={560048:'Hoodi',6565:'Shared Ledger'};
+const court=(x)=>x&&x.length>14?`${x.slice(0,10)}…${x.slice(-6)}`:(x||'');
+const nombre=(v,d)=>Number(v).toLocaleString('en-US',{minimumFractionDigits:d===undefined?2:d,maximumFractionDigits:d===undefined?2:d});
+const heure=(t)=>t?String(t).slice(11,19)+' UTC':'';
+const h=(tag,attrs,...enfants)=>{const e=document.createElement(tag);for(const k in attrs||{}){if(k==='class')e.className=attrs[k];else if(k==='text')e.textContent=attrs[k];else e.setAttribute(k,attrs[k]);}for(const c of enfants){if(c==null)continue;e.appendChild(typeof c==='string'?document.createTextNode(c):c);}return e;};
+const lienTx=(l)=>h('a',{class:'mono',href:l.explorer||'#',target:'_blank',rel:'noopener',title:l.tx},court(l.tx));
+const rec=(op,type,dernier)=>{const l=(op.records||[]).filter((r)=>r.actionType===type);return dernier?l[l.length-1]:l[0];};
+const jambe=(op,phase,leg)=>(op.legs||[]).find((l)=>l.phase===phase&&(!leg||l.leg===leg));
+const att=(op,leg)=>(op.attestations||[]).filter((a)=>a.leg===leg).pop();
+const tRec=(r)=>r?{ok:true,at:r.time,noeuds:[h('span',{class:'mono',text:r.id})]}:null;
+const tLeg=(l,lib)=>l?{ok:true,noeuds:[h('span',{class:'k',text:CHAINE[l.chainId]||'chain'}),' ',lienTx(l),l.block?h('span',{class:'muted',text:` #${l.block.toLocaleString('en-US')}`}):null,lib?h('span',{class:'muted',text:` · ${lib}`}):null]}:null;
+const tAtt=(a)=>a?{ok:a.attestation.outcome==='PASS',ko:a.attestation.outcome!=='PASS',noeuds:[h('span',{class:'mono',text:a.attestation.id}),' ',h('span',{class:'chip '+(a.attestation.outcome==='PASS'?'ok':'ko'),text:a.attestation.outcome}),h('span',{class:'muted',text:` · ${a.amount} ${a.symbol}`})]}:null;
+// Les pas d'un transfert et d'un repo : acteur, titre, temoin.
+const PAS={
+  transfer:(t)=>[
+    {a:'French FI',t:'Transaction Envelope',w:()=>{const r=rec(t,'envelope-construction');return r?{ok:true,at:r.time,noeuds:[h('span',{class:'mono',text:r.id}),h('span',{class:'muted',text:` · ${nombre(t.amount)} ${t.symbol}${t.instructed?` (${nombre(t.instructed.amount)} ${t.instructed.currency})`:''}`})]}:null;}},
+    {a:'Identity Manager',t:'Enrichment · CCID, KYB',w:()=>tRec(rec(t,'eligibility-decision'))},
+    {a:'Compliance Rules Engine',t:'Pre-validation · checks',w:()=>t.noeud&&t.noeud.preValidationId?{ok:!!(t.attestation||t.noeud.status),noeuds:[h('span',{class:'mono',text:t.noeud.preValidationId}),h('span',{class:'muted',text:t.noeud.complianceOutcome?` · ${t.noeud.complianceOutcome}`:''})]}:(t.attestation?{ok:true,noeuds:[h('span',{class:'muted',text:t.attestation.results.map((r)=>`${r.check} ${r.outcome}`).join(' · ')})]}:null)},
+    {a:'Policy Manager',t:'Compliance Attestation',w:()=>t.attestation?{ok:t.attestation.outcome==='PASS',ko:t.attestation.outcome!=='PASS',at:new Date(t.attestation.evaluatedAt*1000).toISOString(),noeuds:[h('span',{class:'mono',text:t.attestation.id}),' ',h('span',{class:'chip '+(t.attestation.outcome==='PASS'?'ok':'ko'),text:t.attestation.outcome})]}:null},
+    {a:'Shared Ledger',t:'wEUR locked · EUR vault',w:()=>tLeg(jambe(t,'bridge-eur'),'minted on Hoodi')},
+    {a:'Shared Ledger',t:'wSGD locked by the dealer · SGD vault',w:()=>tLeg(jambe(t,'bridge-sgd'),'minted on Hoodi')},
+    {a:'Policy Wrappers (Hoodi)',t:'Four legs under policy · one transaction',w:()=>t.status==='refused'?{ko:true,noeuds:[h('span',{class:'muted',text:t.refusal?t.refusal.reason:'refused'})]}:tLeg(jambe(t,'legs'),'wDT-EUR, wCBDC-EUR, wCBDC-SGD, wDT-SGD')},
+    {a:'Bridges',t:'wSGD released · Singapore FI',w:()=>tLeg(jambe(t,'unwrap-sgd'),'burnt on Hoodi, released on the Shared Ledger')},
+    {a:'RTGS (T2, SGD Testnet)',t:'Cash Transfers · End-to-End ID = UETR',w:()=>t.status==='settled'?{ok:true,noeuds:[h('a',{href:`${APPIA}rtgs/`,target:'_blank',rel:'noopener',text:'T2'}),' · ',h('a',{href:`${APPIA}meps/`,target:'_blank',rel:'noopener',text:'SGD Testnet'})]}:null},
+    {a:'Singapore FI',t:'Beneficiary credited',w:()=>t.status==='settled'?{ok:true,noeuds:[h('span',{class:'muted',text:`${nombre(t.amount)} ${t.symbol}`})]}:null},
+    {a:'Evidencing records',t:'Records of the transaction',w:()=>(t.records||[]).length?{ok:true,noeuds:[h('a',{href:`${RACINE}records?id=${encodeURIComponent(t.id)}`,target:'_blank',rel:'noopener',text:`${t.records.length} records`})]}:null},
+  ],
+  repo:(r)=>{const emprunteur=r.variant==='B'?'Singapore FI':'French FI',preteur=r.variant==='B'?'French FI':'Singapore FI';return [
+    {a:emprunteur,t:'Transaction Envelope · GMRA frame',w:()=>{const x=rec(r,'envelope-construction');return x?{ok:true,at:x.time,noeuds:[h('span',{class:'mono',text:x.id}),h('span',{class:'muted',text:` · ${nombre(r.cash.amount)} ${r.cash.symbol} against ${nombre(r.collateral.quantity,0)} ${r.collateral.symbol}`})]}:null;}},
+    {a:'Identity Manager',t:'Enrichment · CCID, KYB',w:()=>tRec(rec(r,'eligibility-decision'))},
+    {a:'Policy Manager',t:'Attestation · cash leg',w:()=>tAtt(att(r,'cash'))},
+    {a:'Policy Manager',t:'Attestation · collateral leg',w:()=>tAtt(att(r,'collateral'))},
+    {a:'Policy Wrappers (Hoodi)',t:'Wrap · what the legs need',w:()=>{const l=(r.legs||[]).filter((x)=>x.phase==='wrap');if(l.length)return {ok:true,noeuds:l.flatMap((x,i)=>[i?' · ':null,lienTx(x)])};return ['open','closed','liquidated'].includes(r.status)?{ok:true,noeuds:[h('span',{class:'muted',text:'nothing to wrap, balances sufficient'})]}:null;}},
+    {a:'Policy Wrappers (Hoodi)',t:`Open · cash leg → ${emprunteur}`,w:()=>r.status==='refused'&&r.refusal&&r.refusal.leg==='cash'?{ko:true,noeuds:[h('span',{class:'muted',text:r.refusal.reason})]}:tLeg(jambe(r,'open','cash'))},
+    {a:'Policy Wrappers (Hoodi)',t:`Open · collateral leg → ${preteur}`,w:()=>r.status==='refused'&&r.refusal&&r.refusal.leg==='collateral'?{ko:true,noeuds:[h('span',{class:'muted',text:r.refusal.reason})]}:tLeg(jambe(r,'open','collateral'))},
+    {a:'Repo position',t:'Position open',w:()=>['open','closed','liquidated'].includes(r.status)?{ok:true,at:r.openedAt?new Date(r.openedAt*1000).toISOString():'',noeuds:[h('span',{class:'muted',text:`LTV ${(r.initialLtvBps/100).toFixed(2)} % · threshold ${(r.lltvBps/100).toFixed(2)} % · ${(r.rateBps/100).toFixed(2)} % p.a. · maturity ${r.maturity}`})]}:null},
+    {a:'Repo position',t:'Price signed',w:()=>{const x=rec(r,'price-signed',true);return x?{ok:true,at:x.time,noeuds:[h('span',{class:'mono',text:x.id}),h('span',{class:'muted',text:` · ${r.price.value} ${r.price.currency} · LTV ${(r.health.ltvBps/100).toFixed(2)} %`})]}:null;}},
+    {a:'Repo position',t:'Liquidation trigger',w:()=>{const x=rec(r,'liquidation-trigger');return x?{ok:true,ko:true,at:x.time,noeuds:[h('span',{class:'mono',text:x.id}),h('span',{class:'muted',text:` · LTV ${r.liquidation&&r.liquidation.trigger?(r.liquidation.trigger.ltvBps/100).toFixed(2):''} %`})]}:null;}},
+    {a:'Policy Manager',t:'Re-evaluation at close',w:()=>{const a=att(r,'close-cash')||att(r,'close-collateral');return a?tAtt(a):null;}},
+    {a:'Policy Wrappers (Hoodi)',t:`Close · cash and interest → ${preteur}`,w:()=>tLeg(jambe(r,'close','close-cash'))},
+    {a:'Policy Wrappers (Hoodi)',t:`Close · collateral returned → ${emprunteur}`,w:()=>tLeg(jambe(r,'close','close-collateral'))},
+    {a:'Liquidator',t:'Liquidation refused · unidentified liquidator',w:()=>{const x=rec(r,'liquidation-not-submitted');return x?{ko:true,at:x.time,noeuds:[h('span',{class:'mono',text:x.id})]}:null;}},
+    {a:'Policy Wrappers (Hoodi)',t:`Liquidation · cash at discount → ${preteur}`,w:()=>tLeg(jambe(r,'liquidation','liquidation-cash'))},
+    {a:'Policy Wrappers (Hoodi)',t:'Liquidation · collateral → liquidator',w:()=>tLeg(jambe(r,'liquidation','liquidation-collateral'))},
+    {a:'Evidencing records',t:'Records of the operation',w:()=>(r.records||[]).length?{ok:true,noeuds:[h('a',{href:`${RACINE}records?id=${encodeURIComponent(r.id)}`,target:'_blank',rel:'noopener',text:`${r.records.length} records`})]}:null},
+  ];},
+};
+const ACTEURS={transfer:['French FI','Compliance Rules Engine','Identity Manager','Policy Manager','Policy Wrappers (Hoodi)','Bridges','Shared Ledger','RTGS (T2, SGD Testnet)','Singapore FI','Evidencing records'],
+  repo:['French FI','Singapore FI','Liquidator','Identity Manager','Policy Manager','Policy Wrappers (Hoodi)','Repo position','Evidencing records']};
+const TERMINAL={transfer:['settled','refused','rejected'],repo:['closed','liquidated','rejected']};
+let op=null;
+function rendre(){
+  const flow=document.getElementById('flow');flow.textContent='';
+  const pas=PAS[KIND](op);const acteurs=ACTEURS[KIND];
+  flow.style.gridTemplateColumns=`138px repeat(${pas.length},minmax(104px,1fr))`;
+  const cartes=[];const temoins=document.getElementById('temoins');temoins.textContent='';
+  acteurs.forEach((a,ri)=>{
+    flow.appendChild(Object.assign(h('div',{class:'acteur',text:a}),{style:`grid-row:${ri+1}`}));
+    pas.forEach((p,ci)=>{if(p.a!==a)return;const w=p.w()||null;const c=h('div',{class:'pas'+(w?(w.ko?' ko':w.ok?' lit':''):''),title:p.t},h('span',{class:'n',text:String(ci+1)}),h('b',{text:p.t}),h('span',{class:'w'},...(w?w.noeuds.filter(Boolean):[h('span',{class:'muted',text:'not reached'})])));
+      c.style.gridRow=String(ri+1);c.style.gridColumn=String(ci+2);flow.appendChild(c);cartes[ci]={el:c,ok:!!w};
+      if(w)temoins.appendChild(h('li',{},h('span',{class:'k',text:`${ci+1} · ${p.t}`}),' ',...w.noeuds.filter(Boolean).map((n)=>typeof n==='string'?n:n.cloneNode(true)),w.at?h('span',{class:'muted',text:` · ${heure(w.at)}`}):null));});
+  });
+  requestAnimationFrame(()=>lier(cartes));
+}
+// Les liaisons entre pas consecutifs, tracees apres la mise en page : du bord droit d'une carte au bord gauche de la suivante.
+function lier(cartes){
+  const svg=document.getElementById('liens');const cadre=svg.parentElement;const flow=document.getElementById('flow');
+  svg.setAttribute('width',flow.scrollWidth);svg.setAttribute('height',flow.scrollHeight);svg.style.width=flow.scrollWidth+'px';svg.style.height=flow.scrollHeight+'px';svg.textContent='';
+  const r0=flow.getBoundingClientRect();svg.style.left=(flow.offsetLeft)+'px';svg.style.top=(flow.offsetTop)+'px';
+  for(let i=0;i+1<cartes.length;i++){const a=cartes[i],b=cartes[i+1];if(!a||!b)continue;const ra=a.el.getBoundingClientRect(),rb=b.el.getBoundingClientRect();
+    const x1=ra.right-r0.left,y1=ra.top+ra.height/2-r0.top,x2=rb.left-r0.left,y2=rb.top+rb.height/2-r0.top;const xm=(x1+x2)/2;
+    const p=document.createElementNS('http://www.w3.org/2000/svg','path');p.setAttribute('d',`M${x1},${y1} L${xm},${y1} L${xm},${y2} L${x2},${y2}`);if(a.ok&&b.ok)p.setAttribute('class','lit');svg.appendChild(p);}
+}
+async function lire(){
+  const lu=document.getElementById('lu');
+  try{
+    const r=await fetch(`${RACINE}api/${KIND==='repo'?'repo':'transfer'}/${encodeURIComponent(REF)}`,{cache:'no-store'});
+    if(!r.ok){lu.textContent=`${KIND} ${REF}: not found on the service`;lu.className='live ko';return;}
+    op=await r.json();
+    document.getElementById('kind').textContent=KIND==='repo'?`repo ${op.variant}`:'fund transfer';document.getElementById('ref').textContent=KIND==='repo'?`${op.id} · UETR ${op.uetr}`:`UETR ${op.id}`;
+    const st=document.getElementById('statut');st.textContent=op.status.toUpperCase();st.className='chip '+(['settled','open','closed','liquidated','evaluated'].includes(op.status)?'ok':['refused','rejected'].includes(op.status)?'ko':'');
+    rendre();
+    const fini=TERMINAL[KIND].includes(op.status);
+    lu.textContent=`${fini?'final':'live'} · read ${new Date().toISOString().slice(11,19)} UTC`;lu.className='live ok';
+    if(!fini)setTimeout(lire,5000);
+  }catch(e){lu.textContent=`service unreachable · ${e.message}`;lu.className='live ko';setTimeout(lire,8000);}
+}
+if(!REF){document.getElementById('lu').textContent='no reference: open this page with ?ref=<UETR or GMRA frame>&kind=transfer|repo';document.getElementById('lu').className='live ko';}
+else lire();
+window.addEventListener('resize',()=>{if(op)rendre();});
+</script>

@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "noEmit": true },
+  "exclude": [],
+  "//": "the tests type-checked too: a type guard pinned by a @ts-expect-error in a test (E-PC-5) is read here"
+}

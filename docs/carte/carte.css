@@ -1,0 +1,182 @@
+/* The project maps of the settlement network: the flat level of each booth film (motion-design/settlement-ii-uc*/compositions/frames/
+   02-niveau.html) as an image map. White ground, one accent blue, red only for a refusal, names in Instrument Sans, labels in
+   Space Mono upper case. The level is drawn on its 1920 x 1080 stage and shown scaled; the zones and their transaction links
+   sit over it in page pixels. Light ground only: the supervisors' marks are used as published (assets/marks/SOURCES.md). */
+@font-face{font-family:'Instrument Sans';src:url('assets/fonts/InstrumentSans-500.woff2') format('woff2');font-weight:500;font-display:swap}
+@font-face{font-family:'Instrument Sans';src:url('assets/fonts/InstrumentSans-600.woff2') format('woff2');font-weight:600;font-display:swap}
+@font-face{font-family:'Instrument Sans';src:url('assets/fonts/InstrumentSans-700.woff2') format('woff2');font-weight:700;font-display:swap}
+@font-face{font-family:'Space Mono';src:url('assets/fonts/SpaceMono-400.woff2') format('woff2');font-weight:400;font-display:swap}
+@font-face{font-family:'Space Mono';src:url('assets/fonts/SpaceMono-700.woff2') format('woff2');font-weight:700;font-display:swap}
+:root{color-scheme:light;--ink:#0f172a;--muted:#64748b;--soft:#94a3b8;--line:#e6e8ee;--blue:#2f6bff;--blue-ink:#1d4fd6;--blue-bg:#eef3ff;
+  --red:#e5484d;--red-ink:#c2262c;--red-bg:#fff1f1;--ground:#ffffff;--card:#f8fafc}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--ground);color:var(--ink);font-family:'Instrument Sans',system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:var(--blue-ink)}
+.mono{font-family:'Space Mono',ui-monospace,monospace;letter-spacing:.08em;text-transform:uppercase}
+
+/* the bar: series, case, the four cases, the mode, the detailed page */
+.top{display:flex;align-items:center;gap:12px 18px;flex-wrap:wrap;padding:14px 24px;border-bottom:1px solid #eef0f4}
+.top .series{font-size:13px;color:var(--muted)}
+.top h1{margin:0;font-size:22px;font-weight:700;letter-spacing:-.01em}
+.top h1 span{font-weight:500;color:var(--muted);margin-left:8px;font-size:17px}
+.cases{display:flex;gap:6px;margin-left:auto}
+.cases a{font-size:13px;text-decoration:none;color:var(--muted);border:1.5px solid #dbe2ec;border-radius:999px;padding:4px 11px}
+.cases a[aria-current]{color:var(--blue-ink);border-color:var(--blue);background:var(--blue-bg)}
+.mode{font-size:12px;color:var(--blue-ink);border:1.5px solid var(--blue);border-radius:999px;padding:4px 11px;white-space:nowrap}
+.mode:before{content:'';display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--blue);margin-right:8px;vertical-align:1px}
+.mode.off{color:var(--muted);border-color:#cbd5e1}.mode.off:before{background:#cbd5e1}
+.mode.ko{color:var(--red-ink);border-color:var(--red)}.mode.ko:before{background:var(--red)}
+.top .detail{font-size:13px;color:var(--muted)}
+.top .detail.replay{color:var(--blue-ink);font-weight:600}
+.top [hidden]{display:none}
+
+main{display:flex;flex-direction:column;gap:16px;padding:12px 24px 24px;max-width:1640px;margin:0 auto}
+
+/* the level: a window on the stage (y 170 to 910 of 1080), scaled to the column */
+.stagescroll{width:100%}
+.stagebox{position:relative;width:100%;aspect-ratio:1920/690;overflow:hidden}
+.stage{position:absolute;left:0;top:0;width:1920px;height:1080px;transform-origin:0 0;overflow:hidden;pointer-events:none}
+.zones{position:absolute;inset:0}
+
+/* flat grammar (the films' n- classes, unprefixed) */
+.stage .abs{position:absolute}
+.stage svg.rails{position:absolute;left:0;top:0;overflow:visible}
+.stage .lbl{position:absolute;font-family:'Space Mono',monospace;font-size:18px;letter-spacing:.14em;text-transform:uppercase;white-space:nowrap;color:#64748b}
+.stage .c{transform:translateX(-50%);text-align:center}
+.stage .name{position:absolute;text-align:center;font-weight:700;font-size:28px;white-space:nowrap;color:#0f172a;transform:translateX(-50%)}
+.stage .name small{display:block;font-family:'Space Mono',monospace;font-weight:400;font-size:16px;letter-spacing:.14em;text-transform:uppercase;color:#64748b;margin-top:2px}
+.stage .bank{position:absolute;width:150px;height:136px;filter:drop-shadow(0 8px 14px rgba(15,23,42,.14))}
+.stage .bank.small{width:104px;height:95px}
+.stage .tag{position:absolute;white-space:nowrap;font-family:'Space Mono',monospace;font-weight:700;font-size:20px;letter-spacing:.08em;text-transform:uppercase;
+  padding:6px 14px;border-radius:8px;border:2px solid #2f6bff;color:#1d4fd6;background:#ffffff;transition:opacity .3s}
+.stage .tag.grey{border-color:#cbd5e1;color:#475569}
+.stage .tag.red{border-color:#e5484d;color:#c2262c}
+.stage .vault{position:absolute;width:120px;height:90px;border-radius:22px;border:3px dashed #3c80ff;background:rgba(238,243,255,.6)}
+.stage .coin{position:absolute;left:0;top:0;width:0;height:0;transition:transform 1.1s cubic-bezier(.65,0,.35,1),opacity .35s}
+.stage .disc{position:absolute;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  font-family:'Space Mono',monospace;font-weight:700;font-size:17px;letter-spacing:.04em;color:#1d4fd6;
+  background:url('assets/disc-collateral.svg') 0 0/100% 100% no-repeat;filter:drop-shadow(0 6px 12px rgba(47,107,255,.25));transition:opacity .3s}
+.stage .disc.cb{background:#dbe8ff;border:3px solid #2f6bff;color:#0d2347}
+.stage .disc.off{background:#f1f5f9;border:3px dashed #9fb4d1;color:#475569;filter:none}
+.stage .disc.lit{background:#eef3ff;border:3px solid #2f6bff;color:#1d4fd6}
+.stage .socket{position:absolute;width:110px;height:110px;border-radius:50%;border:3px dashed #9fb4d1}
+.stage .wallet{position:absolute;width:124px;height:88px;border-radius:16px;border:3px solid #3c80ff;background:linear-gradient(#f4f8ff,#dbe8ff);
+  filter:drop-shadow(0 6px 12px rgba(15,23,42,.14))}
+.stage .wallet:after{content:'';position:absolute;right:-3px;top:26px;width:44px;height:30px;border-radius:10px 0 0 10px;border:3px solid #3c80ff;background:#ffffff;box-sizing:border-box}
+.stage .sup{position:absolute;font-family:'Space Mono',monospace;font-size:15px;letter-spacing:.12em;text-transform:uppercase;color:#64748b;white-space:nowrap}
+.stage .mark{position:absolute;display:block}
+.stage .checks span{transition:opacity .3s}
+.stage svg.asleep{filter:grayscale(1);opacity:.55;transition:filter .3s,opacity .3s}
+/* the policy wrapper (wrapper.js, the films' builder) */
+.stage .n-wrap{position:absolute;left:0;top:0;width:440px;height:260px;transform-origin:0 0;pointer-events:none}
+.stage .n-wrap svg{position:absolute;overflow:visible;pointer-events:none;transition:opacity .25s}
+.stage .n-wrap .n-wl{left:-80px;top:-100px;width:600px;height:440px}
+.stage .n-wrap .n-ws{width:120px;height:120px;top:-60px;transform-origin:50% 50%}
+.stage .n-wrap .n-wk{width:100px;height:100px;left:170px;transform-origin:50% 50%}
+.stage .host{position:absolute}
+.stage .host.busy .n-wrap{animation:breathe 1.6s ease-in-out infinite}
+@keyframes breathe{50%{filter:drop-shadow(0 0 18px rgba(47,107,255,.55))}}
+
+/* the zones: one per step, numbered in the film's order */
+.zone{position:absolute;border:2px dashed transparent;border-radius:18px;background:transparent;cursor:pointer;padding:0;font:inherit;color:inherit;
+  transition:border-color .2s,background-color .2s}
+.zone:hover,.zone:focus-visible{border-color:var(--blue);background:rgba(47,107,255,.05);outline:none}
+.zone .num{position:absolute;margin:-16px 0 0 -16px;width:32px;height:32px;border-radius:50%;background:var(--blue);color:#fff;
+  font:700 15px/32px 'Space Mono',monospace;text-align:center;box-shadow:0 2px 8px rgba(47,107,255,.35)}
+.zone .hint{position:absolute;margin-top:-14px;margin-left:4px;height:28px;display:flex;align-items:center;padding:0 10px;border-radius:999px;background:#fff;
+  border:1.5px solid var(--blue);color:var(--blue-ink);font:700 11px 'Space Mono',monospace;letter-spacing:.06em;text-transform:uppercase;white-space:nowrap;
+  opacity:0;transform:translateY(4px);transition:opacity .2s,transform .2s;pointer-events:none}
+.zone:hover .hint,.zone:focus-visible .hint{opacity:1;transform:none}
+.zone.waiting .num{background:#9fb4d1;box-shadow:none}
+.zone.running .num{animation:ring 1.2s ease-in-out infinite}
+@keyframes ring{50%{box-shadow:0 0 0 8px rgba(47,107,255,.22)}}
+.zone.start .num{animation:ring 1.6s ease-in-out infinite}
+.step.start{border-color:var(--blue);box-shadow:0 0 0 3px rgba(47,107,255,.12)}
+.step.start:before{content:'start here';align-self:flex-start;margin-bottom:8px;font:700 10px 'Space Mono',monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--blue-ink);border:1.5px solid var(--blue);border-radius:999px;padding:2px 8px;white-space:nowrap}
+.zone.done .num,.zone.refused .num,.zone.failed .num{font-size:0}
+.zone.done .num:after{content:'';position:absolute;left:12px;top:7px;width:7px;height:13px;border:solid #fff;border-width:0 3px 3px 0;transform:rotate(45deg)}
+.zone.refused .num,.zone.failed .num{background:var(--red);box-shadow:0 2px 8px rgba(229,72,77,.35)}
+.zone.refused .num:after,.zone.failed .num:after{content:'\00d7';position:absolute;inset:0;font:700 22px/31px 'Instrument Sans',sans-serif;color:#fff}
+/* the transactions of a zone, on the level, in page pixels */
+.ztx{position:absolute;display:flex;flex-direction:column;gap:4px;pointer-events:auto;z-index:2}
+.ztx a{display:inline-flex;gap:6px;align-items:center;background:#fff;border:1.5px solid var(--blue);border-radius:7px;padding:2px 8px;text-decoration:none;
+  font:700 11px 'Space Mono',monospace;color:var(--blue-ink);white-space:nowrap;box-shadow:0 2px 6px rgba(15,23,42,.08)}
+.ztx a.red{border-color:var(--red);color:var(--red-ink)}
+.ztx a i{font-style:normal;font-weight:400;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.ztx span.nolink{display:inline-flex;gap:6px;background:#fff;border:1.5px dashed #cbd5e1;border-radius:7px;padding:2px 8px;font:700 11px 'Space Mono',monospace;color:var(--muted)}
+
+/* the steps: the same zones as a list, with their run, their state and their links */
+.steps{display:grid;grid-template-columns:repeat(var(--n,3),minmax(0,1fr));gap:12px;margin:0;padding:0;list-style:none;align-items:stretch}
+.step{border:1.5px solid #e2e8f0;border-radius:14px;padding:12px 14px;background:#fff;display:flex;flex-direction:column}
+.step.running{border-color:var(--blue);background:var(--blue-bg)}
+.step.done{border-color:#bcd0ff}
+.step.refused,.step.failed{border-color:#f3b4b6;background:var(--red-bg)}
+.step header{display:flex;align-items:center;gap:10px}
+.step .n{flex:none;width:26px;height:26px;border-radius:50%;background:var(--blue);color:#fff;font:700 13px/26px 'Space Mono',monospace;text-align:center}
+.step.refused .n,.step.failed .n{background:var(--red)}
+.step h2{margin:0;font-size:16px;font-weight:700;line-height:1.25}
+.step p{margin:6px 0 10px;font-size:13.5px;line-height:1.4;color:#334155}
+.step .state{margin:0 0 6px;font:700 11px 'Space Mono',monospace;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.step .state:empty{display:none}
+.step.running .state{color:var(--blue-ink)}
+.step.refused .state,.step.failed .state{color:var(--red-ink)}
+.step .txs{display:flex;flex-direction:column;gap:4px;margin:0 0 10px}
+.step .txs:empty{display:none}
+.step .txs .cap{font:700 10px 'Space Mono',monospace;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-top:4px}
+.step .txs a.bridge{color:#475569}
+.rs{font:700 10px 'Space Mono',monospace;letter-spacing:.06em;text-transform:uppercase;margin-left:6px;padding:1px 6px;border-radius:999px}
+.rs.ok{color:#1d4fd6;background:var(--blue-bg)}
+.rs.ko{color:var(--red-ink);background:var(--red-bg)}
+.txrow{display:flex;align-items:center;flex-wrap:wrap;gap:2px}
+.ztx .rs{background:#fff;border:1.5px solid currentColor}
+.step .txs a,.step .txs span{font:12px 'Space Mono',monospace;word-break:break-all}
+.step .txs a.red{color:var(--red-ink)}
+.step .txs i{font-style:normal;color:var(--muted);text-transform:uppercase;font-size:10.5px;letter-spacing:.06em;margin-right:6px}
+.step .moves{margin-top:8px;font-size:12px;width:100%;border-collapse:collapse}
+.step .moves td{padding:2px 4px 2px 0;border-top:1px solid #eef0f4}
+.step .moves td.v{text-align:right;font-family:'Space Mono',monospace;font-size:11.5px}
+.step button.go{margin-top:auto;align-self:flex-start;font:700 12px 'Space Mono',monospace;letter-spacing:.06em;text-transform:uppercase;color:#fff;background:var(--blue);
+  border:0;border-radius:8px;padding:8px 12px;cursor:pointer;min-height:36px}
+.step.refusedtwin button.go{background:var(--red)}
+.step button.go:disabled{background:#cbd5e1;cursor:default}
+.step details{margin-top:8px;order:9;font-size:12px;color:var(--muted)}
+.step details ol{margin:6px 0 0;padding-left:18px}
+.step details li{margin:2px 0;font-family:'Space Mono',monospace;font-size:11px;word-break:break-word}
+.step details li.ko{color:var(--red-ink)}
+.foot{font-size:12px;color:var(--muted);display:flex;gap:16px;flex-wrap:wrap;border-top:1px solid #eef0f4;padding-top:10px}
+
+@media (max-width:1200px){.steps{grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}}
+@media (max-width:900px){
+  .mode{white-space:normal;line-height:1.5}
+  .stagescroll{overflow-x:auto;-webkit-overflow-scrolling:touch;margin:0 -16px;padding:0 16px;width:auto}
+  .stagebox{min-width:760px}
+  .stagescroll:after{content:'swipe to see the whole level';display:block;text-align:center;font:700 10px 'Space Mono',monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-top:4px;position:sticky;left:0}
+  main{padding:12px 16px 24px;gap:14px}
+  .steps{grid-template-columns:1fr}
+  .zone .num{width:24px;height:24px;margin:-12px 0 0 -12px;font-size:12px;line-height:24px}
+  .zone.done .num:after{left:9px;top:5px;width:5px;height:10px;border-width:0 2px 2px 0}
+  .zone.refused .num:after,.zone.failed .num:after{font-size:17px;line-height:23px}
+  .top{padding:12px 16px}
+  .cases{margin-left:0}
+  .ztx a,.ztx span.nolink{font-size:10px}
+  .zone .hint{display:none}
+}
+/* the LayerZero message in flight (scene-corridor.js, stage 3) */
+.stage svg.arc .lzmsg{opacity:0;transition:opacity .3s}
+.stage svg.arc.flying .lzmsg{opacity:1}
+.stage svg.arc.flying .lzpath{animation:lzdash .9s linear infinite}
+@keyframes lzdash{to{stroke-dashoffset:-28}}
+/* the balances under the level, as the pass reads them (run.js renderBalances) */
+.balances{display:flex;flex-wrap:wrap;align-items:flex-start;gap:12px 16px}
+.balances[hidden]{display:none}
+.balances>header{flex:1 1 100%}
+.balances h2{margin:0;font-size:17px}
+.balances p{margin:2px 0 0;font-size:13px;color:var(--muted)}
+.balances table{flex:1 1 420px;border-collapse:separate;border-spacing:0;background:#fff;border:1.5px solid #e2e8f0;border-radius:12px;font-size:14px}
+.balances caption{text-align:left;padding:0 2px 6px;font:700 12px 'Space Mono',monospace;letter-spacing:.1em;text-transform:uppercase;color:#0d2347}
+.balances th,.balances td{padding:7px 12px;text-align:left;border-top:1px solid #eef2f7}
+.balances thead th{border-top:0;font:700 11px 'Space Mono',monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.balances .v{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.balances tr.moved td{background:var(--blue-bg);color:#0d2347;font-weight:600}
+.balances tr.moved td:last-child{color:var(--blue-ink)}
+@media (prefers-reduced-motion:reduce){.zone.running,.stage .host.busy .n-wrap{animation:none}.stage .coin{transition:none}.stage svg.arc.flying .lzpath{animation:none}}

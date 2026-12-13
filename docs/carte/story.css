@@ -1,0 +1,77 @@
+/* The storyboard's views on the PC maps (pc-views.js): the step toggle, the case buttons, the contracts' transaction
+   slots, the whole-flow card, the balance tables per ledger and the evidencing records. Copied from settlement-node
+   apps/bank/public/concept/carte/ledger.css (2026-11-12) for the shared parts; same palette as carte.css. */
+.viewbar{display:flex;align-items:center;gap:10px 14px;flex-wrap:wrap}
+.toggle{display:inline-flex;border:1.5px solid #dbe2ec;border-radius:999px;padding:3px;background:#f8fafc}
+.toggle button{font:600 14px 'Instrument Sans',sans-serif;color:var(--muted);background:none;border:0;border-radius:999px;padding:6px 16px;cursor:pointer;min-height:34px}
+.toggle button[aria-pressed=true]{background:var(--blue);color:#fff}
+.variants{display:inline-flex;gap:6px}
+.variants button{font:600 13px 'Instrument Sans',sans-serif;color:var(--muted);background:#fff;border:1.5px solid #dbe2ec;border-radius:999px;padding:5px 12px;cursor:pointer;min-height:32px}
+.variants button[aria-pressed=true]{color:var(--blue-ink);border-color:var(--blue);background:var(--blue-bg)}
+.viewbar .after{font-size:13px;color:var(--muted)}
+.viewbar .initiate{margin-left:auto;font:600 13px 'Instrument Sans',sans-serif;text-decoration:none;color:var(--blue-ink);border:1.5px solid var(--blue);border-radius:8px;padding:6px 12px;white-space:nowrap}
+.stage svg.pcv .strip.running .sbox{animation:pulse 1.4s ease-in-out infinite}
+.stage svg.pcv .item.running .halo{animation:pulse 1.4s ease-in-out infinite}
+.stage svg.pcv .arrow{transition:opacity .3s}
+.stage svg.pcv .arrow.flow path{stroke-dashoffset:0;animation:flow 1s linear infinite}
+@keyframes pulse{50%{opacity:.45}}
+@keyframes flow{to{stroke-dashoffset:-22}}
+/* a contract's transactions, where they land on the panel */
+.slot{position:absolute;display:flex;flex-direction:column;gap:3px;pointer-events:auto;z-index:2}
+.slot a,.slot span.nolink{display:inline-flex;gap:6px;align-items:center;background:#fff;border:1.5px solid var(--blue);border-radius:7px;padding:2px 8px;text-decoration:none;
+  font:700 11px 'Space Mono',monospace;color:var(--blue-ink);white-space:nowrap;box-shadow:0 2px 6px rgba(15,23,42,.08)}
+.slot a.red{border-color:var(--red);color:var(--red-ink)}
+.slot a i{font-style:normal;font-weight:400;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.slot .rs{background:#fff;border:1.5px solid currentColor}
+.step.card{border-style:dashed}
+.step.card .n{background:var(--ink)}
+/* under the map: the balances per ledger, and the ledger view's steps */
+.under{display:flex;flex-direction:column;gap:10px}
+.under details{border:1.5px solid #e2e8f0;border-radius:14px;padding:10px 14px;background:#fff}
+.under summary{cursor:pointer;font-weight:700;font-size:15px}
+.under summary small{font-weight:500;color:var(--muted);margin-left:8px}
+.ledgers{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:14px;margin-top:10px}
+.ledger h3{margin:0 0 6px;font:700 12px 'Space Mono',monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--blue-ink)}
+.ledger table{width:100%;border-collapse:collapse;font-size:13px}
+.ledger th{font:700 10.5px 'Space Mono',monospace;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);text-align:right;padding:4px 6px;border-bottom:1.5px solid #e2e8f0}
+.ledger th:first-child,.ledger th:nth-child(2){text-align:left}
+.ledger td{padding:5px 6px;border-bottom:1px solid #eef0f4;text-align:right;font-family:'Space Mono',monospace;font-size:12px;white-space:nowrap}
+.ledger td:first-child{text-align:left;font-family:'Instrument Sans',sans-serif;font-size:13px;white-space:normal}
+.ledger td:nth-child(2){text-align:left}
+.ledger td.up{color:#0f7a43}.ledger td.down{color:var(--red-ink)}
+.ledger tr.moved td{background:#f5f8ff}
+.ledger tr.flash td{animation:flash 1.2s ease-out}
+@keyframes flash{0%{background:#dbe8ff}100%{background:transparent}}
+.ledger .steps-of{display:block;font-size:10.5px;color:var(--muted);margin-top:2px}
+.ledger .ko{display:block;white-space:normal;color:var(--red-ink);font-family:'Instrument Sans',sans-serif;font-size:11.5px;line-height:1.25}
+@media (prefers-reduced-motion:reduce){.stage svg.pcv .strip.running .sbox,.stage svg.pcv .item.running .halo,.stage svg.pcv .arrow.flow path{animation:none}}
+.viewbar{margin:12px 24px 0}
+.stage svg.pcv .item{transition:opacity .3s}
+.records{margin:8px 0 0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:6px 22px;font-size:13px}
+.records li{padding:6px 0;border-bottom:1px solid #eef0f4;line-height:1.45}
+.records li b{font:700 11px 'Space Mono',monospace;letter-spacing:.06em;text-transform:uppercase;color:var(--blue-ink)}
+.records li .mono{font-size:11px;color:var(--muted)}
+.records li .muted{color:#475569}
+.records .hint,.ledgers .hint{color:var(--muted);font-size:13px}
+.step[hidden]{display:none}
+@media (max-width:900px){.records{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:reduce){.stage svg.pcv .item.running .halo,.stage svg.pcv .strip.running .sbox,.stage svg.pcv .arrow.flow path{animation:none}}
+.slot.end{align-items:flex-end}
+/* the ledger view's grammar on the PC maps (owner, 2026-11-13; ledger-views.js through views-bridge.js): the animations of settlement-node ledger.css */
+.stage svg.ledgerv .actor.running .halo{animation:pulse 1.4s ease-in-out infinite}
+.stage svg.ledgerv .chip.running .cbox{animation:pulse 1.4s ease-in-out infinite}
+.stage svg.ledgerv .arrow{transition:opacity .3s}
+.stage svg.ledgerv .arrow.flow path{stroke-dashoffset:0;animation:flow 1s linear infinite}
+/* render 9's credit and test labels under the title (FACTS R07, R08) */
+.credit{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 0;flex-basis:100%}
+.credit span{font:12px 'Space Mono',monospace;letter-spacing:.12em;text-transform:uppercase;padding:4px 10px;border-radius:6px}
+.credit .by{background:#0d2347;color:#fff}
+.credit .test{border:1.5px solid #c5d0e0;color:#334155}
+/* STAR's R on the records, and the card of the recorded refusals (no Run) */
+.tagpill{display:inline-block;font:700 12px 'Space Mono',monospace;background:#0d2347;color:#fff;border-radius:999px;padding:1px 8px}
+.step.static{border-style:dotted}
+.step.static .n{background:var(--muted)}
+.step.static ul.recorded{margin:8px 0 0;padding-left:18px;font-size:14px;line-height:1.5}
+.step.static .when{color:var(--muted);font-size:13px}
+.step.static a{font:700 11px 'Space Mono',monospace;color:var(--blue-ink);white-space:nowrap}
+@media (prefers-reduced-motion:reduce){.stage svg.ledgerv .chip.running .cbox,.stage svg.ledgerv .actor.running .halo,.stage svg.ledgerv .arrow.flow path{animation:none}}

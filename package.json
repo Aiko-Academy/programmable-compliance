@@ -4,7 +4,20 @@
   "license": "AGPL-3.0",
   "description": "Programmable Compliance: contracts, tests and read-only verification scripts",
   "type": "module",
-  "engines": { "node": ">=18" },
+  "version": "0.1.0",
+  "engines": {
+    "node": ">=18.19"
+  },
+  "workspaces": [
+    "sdk",
+    "server",
+    "app"
+  ],
+  "scripts": {
+    "build": "npm run build -w sdk && npm run build -w app && npm run build -w server",
+    "check": "npm run build -w sdk && npm run check -w app && npm run check -w server && node scripts/check-labels.mjs",
+    "dev": "npm run dev -w server"
+  },
   "dependencies": {
     "ethers": "6.17.0"
   }

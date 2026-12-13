@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 800">
+  <!-- An institution, modern version: the same pictogram (pediment, four columns, two steps) in Morpho's blues with frosted columns,
+       instead of navy. -->
+  <defs>
+    <linearGradient id="bp" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#86B1FF"/><stop offset="1" stop-color="#3C80FF"/></linearGradient>
+    <linearGradient id="bc" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#E3EDFF"/><stop offset="0.45" stop-color="#FFFFFF"/><stop offset="1" stop-color="#D1E2FF"/></linearGradient>
+    <linearGradient id="bs" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5792FF"/><stop offset="1" stop-color="#3C80FF"/></linearGradient>
+  </defs>
+  <path d="M440 36 L812 236 Q826 246 810 252 L70 252 Q54 246 68 236 Z" fill="url(#bp)" stroke="#ffffff" stroke-opacity="0.6" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M440 92 L700 220 L180 220 Z" fill="#ffffff" fill-opacity="0.28"/>
+  <rect x="96" y="266" width="688" height="44" rx="14" fill="url(#bs)"/>
+  <g fill="url(#bc)" stroke="#9EC0FF" stroke-width="5">
+    <rect x="142" y="322" width="96" height="318" rx="22"/><rect x="306" y="322" width="96" height="318" rx="22"/>
+    <rect x="478" y="322" width="96" height="318" rx="22"/><rect x="642" y="322" width="96" height="318" rx="22"/>
+  </g>
+  <rect x="96" y="652" width="688" height="44" rx="14" fill="url(#bs)"/>
+  <rect x="56" y="708" width="768" height="56" rx="18" fill="url(#bp)"/>
+  <path d="M120 674h640" stroke="#ffffff" stroke-opacity="0.55" stroke-width="5" stroke-linecap="round"/>
+</svg>

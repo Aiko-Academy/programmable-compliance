@@ -1,0 +1,125 @@
+/* The corridor map as a conference projection (PC-pc prompt 21, 2026-11-16): one screen inside the platform's frame, the
+   « now » line, the six stages, the drawing beside the transactions as they land, the balances that move. Loaded last; every
+   rule hangs on body.projection, so the page without the toggle is unchanged. Sizes follow the frame's width (1613 px at
+   1920 x 1080 with the platform's menu open, 1205 px at 1512 x 982). Red only for a refusal; a balance that falls is ink. */
+body.projection{display:flex;flex-direction:column;height:100vh;overflow:hidden}
+body.projection .top{flex:none;padding:8px 16px;min-height:0}
+body.projection main{flex:1 1 auto;min-height:0;max-width:none;width:100%;padding:8px 16px 10px;gap:8px;overflow:hidden}
+body.projection #steps,body.projection #under,body.projection .foot,body.projection main>.after{display:none}
+.projbtn{font:600 13px 'Instrument Sans',sans-serif;color:var(--blue-ink);background:#fff;border:1.5px solid var(--blue);border-radius:999px;padding:4px 12px;cursor:pointer}
+.projbtn[aria-pressed=true]{background:var(--blue-ink);border-color:var(--blue-ink);color:#fff}
+
+.proj{flex:1 1 auto;min-height:0;display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;gap:10px}
+/* the transactions' links live in the list beside the drawing: on the drawing they ran over the arrows' labels (S4) */
+body.projection #slots,body.projection .ztx{display:none}
+/* the now line */
+.pnow{display:flex;align-items:center;gap:14px;min-height:0}
+.pdot{flex:none;width:16px;height:16px;border-radius:50%;background:#cbd5e1}
+.proj[data-tone=run] .pdot{background:var(--blue);animation:ppulse 1.2s ease-in-out infinite}
+.proj[data-tone=ok] .pdot{background:var(--blue-ink)}
+.proj[data-tone=ko] .pdot{background:var(--red)}
+.ptext{margin:0;flex:1 1 auto;min-width:0;font:700 clamp(21px,1.86vw,34px)/1.2 'Instrument Sans',sans-serif;letter-spacing:-.01em;color:var(--ink)}
+.proj[data-tone=ko] .ptext{color:var(--red-ink)}
+.proj[data-tone=idle] .ptext{color:#475569}
+.pruns{flex:none;display:flex;gap:8px}
+.prun{font:600 clamp(13px,.99vw,17px)/1.1 'Instrument Sans',sans-serif;color:#fff;background:var(--blue-ink);border:0;border-radius:10px;padding:9px 14px;cursor:pointer;white-space:nowrap}
+.prun.twin{background:#fff;color:var(--red-ink);box-shadow:inset 0 0 0 2px var(--red)}
+.prun b{display:inline-grid;place-items:center;width:1.5em;height:1.5em;border-radius:50%;background:rgba(255,255,255,.2);margin-right:4px}
+.prun.twin b{background:var(--red-bg)}
+.prun[aria-pressed=true]{outline:3px solid #0d2347;outline-offset:2px}
+.prun:disabled{opacity:.45;cursor:default}
+/* the six stages */
+.prail{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}
+.prail li{position:relative;display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-areas:'n t' 'w w' 'a a';align-items:center;gap:2px 10px;
+  border:2px solid var(--line);border-radius:12px;padding:6px 12px;background:#fff;transition:background .4s,border-color .4s,opacity .4s}
+.prail .pn{grid-area:n;display:grid;place-items:center;width:clamp(24px,1.86vw,32px);height:clamp(24px,1.86vw,32px);border-radius:50%;background:#e2e8f0;color:#334155;
+  font:700 clamp(13px,1.05vw,18px)/1 'Instrument Sans',sans-serif}
+.prail .pt{grid-area:t;font:700 clamp(16px,1.3vw,23px)/1.15 'Instrument Sans',sans-serif;display:flex;align-items:center;gap:8px;min-width:0}
+.prail .pw{grid-area:w;font:500 clamp(13px,1.02vw,17px)/1.25 'Instrument Sans',sans-serif;color:#475569}
+.prail .pat{grid-area:a;font:400 clamp(13px,1vw,17px)/1.2 'Space Mono',monospace;color:#475569;min-height:1.2em}
+.prail .lzlogo{display:block;height:clamp(24px,1.6vw,28px);width:auto;padding:0 clamp(8px,.53vw,10px);margin-left:-8px}
+.prail li.running{border-color:var(--blue);box-shadow:0 0 0 4px rgba(47,107,255,.14)}
+.prail li.running .pn{background:var(--blue);color:#fff;animation:ppulse 1.2s ease-in-out infinite}
+.prail li.done{border-color:#bcd0ff;background:var(--blue-bg)}
+.prail li.done .pn{background:var(--blue-ink);color:#fff}
+.prail li.refused{border-color:var(--red);background:var(--red-bg)}
+.prail li.refused .pn{background:var(--red);color:#fff}
+.prail li.refused .pt{color:var(--red-ink)}
+.prail li.off{opacity:.4}
+/* the drawing beside the transactions */
+.pgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.62fr);gap:14px;min-height:0}
+.pdraw{min-height:0;min-width:0;display:flex;justify-content:center;align-items:flex-start;overflow:hidden}
+.pdraw .stagescroll{flex:none;overflow:visible}
+.pdraw .stagebox{width:100%}
+.pfeed{min-height:0;display:flex;flex-direction:column;gap:8px;background:var(--card);border:1.5px solid var(--line);border-radius:12px;padding:10px 12px;overflow:hidden}
+.pfeed h2{margin:0;font:700 clamp(15px,1.12vw,19px)/1.2 'Instrument Sans',sans-serif;color:#334155}
+.prows{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:5px;flex:1 1 auto;min-height:0;overflow:auto}
+.prow{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:'l c s' 'h m m';gap:3px 10px;align-items:center;background:#fff;
+  border:1.5px solid var(--line);border-radius:10px;padding:5px 10px;animation:pin .5s ease-out}
+.prow .pl{grid-area:l;font:700 clamp(13px,1vw,17px)/1.1 'Space Mono',monospace;color:#334155;white-space:nowrap}
+.prow .pl .lzlogo{display:block;height:24px;width:auto;padding:0 8px 0 0}
+.prow .pc{grid-area:c;font:600 clamp(14px,1.12vw,19px)/1.1 'Instrument Sans',sans-serif;min-width:0}
+.prow .ps{grid-area:s;justify-self:end;font:700 clamp(13px,1vw,17px)/1 'Instrument Sans',sans-serif;border-radius:999px;padding:4px 10px;background:#e2e8f0;color:#334155;white-space:nowrap}
+.prow.ok .ps,.prow.delivered .ps{background:var(--blue-ink);color:#fff}
+.prow.reverted{border-color:var(--red);background:var(--red-bg)}
+.prow.reverted .ps{background:var(--red);color:#fff}
+.prow.in-flight .ps,.prow.pending .ps{background:var(--blue-bg);color:var(--blue-ink);animation:ppulse 1.2s ease-in-out infinite}
+.prow .ph{grid-area:h;font:700 clamp(13px,1.05vw,18px)/1.1 'Space Mono',monospace;color:var(--blue-ink);text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
+.prow .pm{grid-area:m;display:flex;gap:8px;align-items:center;justify-content:flex-end;flex-wrap:wrap}
+.prow .pm i{font:600 clamp(13px,1vw,17px)/1 'Instrument Sans',sans-serif;font-style:normal;color:var(--blue-ink);background:var(--blue-bg);border-radius:6px;padding:3px 7px}
+.prow .pm time{font:400 clamp(13px,1vw,17px)/1 'Space Mono',monospace;color:#475569}
+.pempty{font:500 clamp(14px,1.05vw,18px)/1.35 'Instrument Sans',sans-serif;color:#475569;padding:6px 2px}
+.pbottom{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:stretch}
+.pqr{display:flex;gap:10px;align-items:center;border:1.5px solid var(--line);border-radius:12px;padding:6px 10px;max-width:clamp(250px,19vw,330px)}
+.pqr[hidden]{display:none}
+.pqrc{flex:none;width:clamp(80px,6.2vw,104px);height:clamp(80px,6.2vw,104px)}
+.pqrc svg{display:block;width:100%;height:100%}
+.pqr p{margin:0;font:500 clamp(13px,1vw,17px)/1.3 'Instrument Sans',sans-serif;color:#334155}
+/* the balances */
+.ptiles{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
+.ptile{display:flex;flex-direction:column;gap:2px;border:1.5px solid var(--line);border-radius:12px;padding:8px 12px;background:#fff;min-width:0;transition:border-color .4s}
+.ptile .pr{font:600 clamp(13px,1vw,17px)/1.2 'Instrument Sans',sans-serif;color:#334155}
+.ptile .pv{font:700 clamp(19px,1.74vw,30px)/1.15 'Instrument Sans',sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ptile .pv small{font-size:max(13px,.6em);font-weight:600;color:#475569}
+.ptile .pd{font:700 clamp(14px,1.12vw,19px)/1.2 'Instrument Sans',sans-serif;font-variant-numeric:tabular-nums;color:#475569;min-height:1.2em}
+.ptile .pd.up{color:var(--blue-ink)}
+.ptile .pd.down{color:var(--ink)}
+.ptile .pb{font:400 clamp(13px,1vw,17px)/1.25 'Space Mono',monospace;color:#475569;white-space:nowrap}
+.ptile.moved{border-color:var(--blue)}
+.ptile.flash{animation:pflash 1.6s ease-out}
+/* the token that travels on the drawing as each transaction lands */
+.stage svg.pmotion{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
+.pmotion .tok rect{fill:var(--blue-ink)}
+.pmotion .tok text{fill:#fff;font:700 26px 'Instrument Sans',sans-serif}
+.pmotion .tok.pass rect{fill:#fff;stroke:var(--blue-ink);stroke-width:3}
+.pmotion .tok.pass text{fill:var(--blue-ink)}
+@keyframes ppulse{0%,100%{opacity:1}50%{opacity:.45}}
+@keyframes pin{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+@keyframes pflash{0%{background:var(--blue-bg);box-shadow:0 0 0 6px rgba(47,107,255,.25)}100%{background:#fff;box-shadow:none}}
+@media (prefers-reduced-motion:reduce){.proj *,.pmotion *{animation:none!important;transition:none!important}}
+/* one variant only: its pill gives the view bar's row to the mode line */
+body.projection .viewbar .variants{display:none}
+/* a laptop's frame (1205 px at 1512 x 982): the stages keep their names, the rows their links */
+@media (max-width:1300px){.prail .pw{display:none}.prow{padding:3px 8px}.prows{gap:4px}.pfeed{padding:8px 10px}}
+/* the platform's menu open on a laptop (a 980 px frame): the list as wide as the drawing; hiding the menu gives the room more */
+@media (max-width:1100px){.pruns .prun{padding:7px 10px}.pgrid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+/* a short frame (the MacBook's 1352 x 878 in full screen gives the platform's frame 686 px; PC-pc prompt 21, D1 « the MacBook
+   mirrored »): one line per transaction, its marks under it only when it has some, the stages without their line */
+@media (max-height:760px){
+  body.projection .top{padding:4px 16px}
+  body.projection main{gap:6px;padding-top:6px}
+  .proj{gap:6px}
+  .ptext{font-size:clamp(18px,1.7vw,28px)}
+  .prun{padding:6px 10px}
+  .prail .pw{display:none}
+  .prail li{padding:4px 10px;gap:0 8px}
+  .prow{grid-template-columns:auto minmax(0,1fr) auto auto;grid-template-areas:'l c h s' 'm m m m';padding:3px 8px;gap:2px 8px}
+  .prow.lz{grid-template-areas:'l c c s' 'h h m m'}
+  .prow .pm time{display:none}
+  .prow .pm:not(:has(i)){display:none}
+  .prows{gap:3px}
+  .pfeed{padding:6px 8px;gap:4px}
+  .ptile{padding:5px 10px}
+  .ptile .pv{font-size:clamp(18px,1.5vw,26px)}
+  .pqrc{width:72px;height:72px}
+}

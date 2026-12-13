@@ -1,0 +1,97 @@
+/* The agentic layout (aiko-academy docs/agentic-demo, owner 2026-11-23): the map framed by the platform beside its agent
+   column (?layout=agent). The page keeps only what serves the transaction: the view toggle, the run button, the drawing with
+   its pins and the legend; the platform's bar carries the layers, the cases, the mode and the maturity. Tokens of
+   design/DIRECTION.md section 4, then the UI refresh (PC-pc docs/maps-refresh-2026-11/SPEC-maps.md, the prototype the owner
+   approved on 2026-11-27): a sky backdrop, the view toggle as a segmented control, « Run all » a quiet secondary button, the
+   pins as small signal dots, the legend one line of secondary text; no coloured edge, no monospace but the hashes. Other
+   layouts are untouched: every rule sits under body.agent or the agentic layout's own boxes. */
+body.agent{--navy:#0d2347;--ink-2:#46546b;--ink-3:#5f6c80;--ledger:#f4f6fa;--white:#fff;--signal:#2f6bff;--steel:#7a879b;--refusal:#d93a40;--signal-ink:#1d4fd6;--slate:#46546b;
+  --refusal-ink:#c2262c;--rule:#e2e7ef;--signal-bg:#eef3ff;--ice:#8fe3ff;--sans:'Instrument Sans',system-ui,sans-serif;--mono:'Space Mono',ui-monospace,monospace;
+  margin:0;background:#f4f8fe;font-family:var(--sans);color:var(--navy);font-size:16px}
+@media (min-width:1500px){body.agent{font-size:17px}}
+body.agent header.top,body.agent .viewbar,body.agent .after,body.agent .steps,body.agent .under,body.agent .foot{display:none!important}
+body.agent.ledger .stagescroll{display:none}
+body.agent main{padding:0;margin:0;max-width:none}
+.lbox{display:flex;flex-direction:column;gap:8px;height:100vh;box-sizing:border-box;padding:12px 16px;
+  background:radial-gradient(900px 520px at 8% -18%,#e4efff 0%,rgba(228,239,255,0) 62%),linear-gradient(180deg,#fbfdff,#f1f6fd)}
+.lbox[hidden]{display:none}
+.ltools{flex:none;display:flex;align-items:center;gap:12px;min-height:36px}
+/* the view toggle (and the 2D market mode) as a segmented control: a quiet track, the pressed segment a white key */
+.lviews{display:inline-flex;gap:2px;padding:2px;border-radius:9px;background:rgba(13,35,71,.06)}
+.lviews button{border:0;background:none;padding:5px 13px;border-radius:7px;font:500 .875rem var(--sans);color:var(--ink-2);cursor:pointer}
+.lviews button[aria-pressed=true]{background:var(--white);color:var(--navy);font-weight:600;box-shadow:0 1px 2px rgba(13,35,71,.12),0 0 0 .5px rgba(13,35,71,.08)}
+.lviews button:disabled{color:var(--ink-3);cursor:default}
+.lviews[hidden]{display:none}
+.lstate{font-size:.875rem;color:var(--ink-2)}
+.lstate.ko{color:var(--refusal-ink)}
+/* story.css draws `.ledger .ko` at 11.5 px for the default layout's book tables, and this layout puts `ledger` on the body:
+   the status keeps its own type when it turns ko (D2 of the live witness of 2026-11-23 12:47 UTC) */
+body.agent .lstate.ko{display:inline;font-family:var(--sans);font-size:.875rem;line-height:normal;white-space:nowrap}
+.lreplay{font-size:.875rem;color:var(--signal-ink);font-weight:600}
+/* « Run all »: a quiet secondary button, its word in signal ink on white, a hairline of shadow */
+.lrun{margin-left:auto;border:0;background:var(--white);color:var(--signal-ink);border-radius:9px;padding:6px 14px;font:600 .875rem var(--sans);cursor:pointer;
+  box-shadow:0 0 0 1px rgba(13,35,71,.1),0 1px 2px rgba(13,35,71,.06)}
+.lrun[disabled]{color:var(--ink-3);cursor:default;box-shadow:0 0 0 1px rgba(13,35,71,.06)}
+.lstage{flex:none;position:relative}
+.lmap{position:absolute;left:0;top:0}
+.lmap svg{width:100%;height:100%;display:block;overflow:visible}
+.lmap a.ltx{cursor:pointer}
+.lmap a.ltx:hover .lhash{text-decoration:underline}
+/* the ledger view's views at the frame (the settlement maps' compact views, NEXT-maps-review step 3, 2026-11-24): the drawing and its pins
+   fill the map; the pins' layer lets the drawing's links take their clicks */
+.lcompact,.lpins{position:absolute;inset:0}
+.lpins{pointer-events:none}.lpins .lpin{pointer-events:auto}
+.lmap a.ltx:focus-visible{outline:2px solid var(--navy);outline-offset:2px}
+/* the legend: one line of secondary text, its marks drawn as the drawing draws them */
+.llegend{flex:none;display:flex;flex-wrap:wrap;gap:4px 18px;font-size:.78rem;color:var(--ink-2);align-items:center;min-height:24px}
+@media (min-width:1000px){.llegend{font-size:.8125rem;gap:4px 24px}}
+.llegend span{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.llegend svg{width:20px;height:12px}
+/* the pins: a step's number in a small dot, its word beside it; waiting, a hollow dot on a signal hairline; done, the filled
+   signal dot; running, the filled dot in an ice glow; refused, the refusal red; out of play, a grey hollow dot. The dot's
+   centre sits on the pin's point (1.4em wide, hence the 0.7em) */
+.lpin{position:absolute;transform:translate(-.7em,-50%);display:flex;align-items:center;gap:.4em;border:0;background:none;padding:0;cursor:pointer;
+  font:600 var(--pin,14px) var(--sans);color:var(--navy);white-space:nowrap}
+.lpin.l{flex-direction:row-reverse;transform:translate(calc(.7em - 100%),-50%)}
+.lpin b{width:1.75em;height:1.75em;border-radius:50%;display:grid;place-items:center;background:var(--white);font:600 max(13px,.8em) var(--sans);font-variant-numeric:tabular-nums;
+  color:var(--signal-ink);box-shadow:inset 0 0 0 1.2px rgba(47,107,255,.5),0 1px 3px rgba(20,64,122,.1)}
+.lpin b svg{width:1.1em;height:1.1em}
+.lpin.done b,.lpin.running b{background:linear-gradient(180deg,#5b8bff,#2f6bff);color:var(--white);box-shadow:0 2px 6px rgba(47,107,255,.3)}
+.lpin.running b{box-shadow:0 0 12px rgba(143,227,255,.95),0 2px 6px rgba(47,107,255,.3)}
+.lpin.refused b,.lpin.failed b{background:var(--refusal);color:var(--white);box-shadow:0 2px 6px rgba(217,58,64,.3)}
+.lpin.off{color:var(--ink-3);cursor:default}
+.lpin.off b{color:var(--ink-3);box-shadow:inset 0 0 0 1.2px rgba(13,35,71,.18)}
+.lpin.running span{color:var(--signal-ink)}
+.lpin.refused span,.lpin.failed span{color:var(--refusal-ink)}
+.lpin span{background:rgba(251,253,255,.86);padding:1px 5px;border-radius:6px}
+.lpin:focus-visible{outline:2px solid var(--navy);outline-offset:2px;border-radius:999px}
+/* the motion (NEXT-maps-review-2 step B, after the FCA AI Spotlight network): the step under the map, the node that
+   evaluates pulsing (2 s), and on the ledger view's views the arrow light() marks as flowing lit, thicker, with its pill */
+/* the step and the legend share one slot of constant height (the drawing never resizes): the step while it runs, else the legend */
+.lfoot{flex:none;display:grid;align-items:center}
+.lfoot>*{grid-area:1/1;min-width:0}
+.lfoot .lstep{visibility:hidden}
+.lfoot.run .lstep{visibility:visible}
+.lfoot.run .llegend{visibility:hidden}
+.lstep{display:flex;align-items:center;gap:10px;min-height:24px;font-size:.875rem;color:var(--ink-2);white-space:nowrap;overflow:hidden}
+.lstep b{font-weight:600;color:var(--navy)}
+.lstep span{overflow:hidden;text-overflow:ellipsis}
+.lstep .lstepn{flex:none;width:1.5rem;height:1.5rem;border-radius:50%;display:grid;place-items:center;background:linear-gradient(180deg,#5b8bff,#2f6bff);color:var(--white);
+  font:600 .8125rem var(--sans);font-variant-numeric:tabular-nums;box-shadow:0 0 10px rgba(143,227,255,.9);overflow:visible}
+.lmap .lpulse{animation:lpulse 2s ease-in-out infinite}
+.lmap .lring{animation:lring 2s ease-in-out infinite}
+@keyframes lpulse{0%,100%{opacity:.08}50%{opacity:.34}}
+@keyframes lring{50%{opacity:.3}}
+body.agent svg.ledgerv .arrow.flow .aglow{stroke-opacity:.3}
+body.agent svg.ledgerv .arrow.flow .aline{stroke-width:6.5;marker-end:url(#ledgerv-head-h)}
+body.agent svg.ledgerv .arrow.flow .apill{display:inline}
+body.agent svg.ledgerv .actor.running .halo{animation:lpulse 2s ease-in-out infinite}
+body.agent svg.ledgerv .chip.running .cbox{animation:lring 2s ease-in-out infinite}
+/* the glass look of the ledger view's compact views (the settlement maps, second pass of the refresh): the flowing line a lit hairline over
+   its ice glow, and the card a running step lands on breathes through its glow, never its edge */
+body.agent svg.ledgerv.glass .arrow.flow .aglow{stroke-opacity:.55}
+body.agent svg.ledgerv.glass .arrow.flow .aline{stroke-width:3.6}
+body.agent svg.ledgerv.glass .chip.running .cbox{animation:none}
+body.agent svg.ledgerv.glass .chip.running .cglow{animation:lring 2s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce){.lmap *{transition:none!important;animation:none!important}
+  .lmap .lpill,body.agent svg.ledgerv .arrow.flow .apill{display:none}}

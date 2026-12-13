@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 480">
+  <!-- The collateral coin (and FUND, which carries the a participating FI keys over it), modern version: a Morpho-blue ring and a frosted face. -->
+  <defs>
+    <linearGradient id="dr" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#86B1FF"/><stop offset="1" stop-color="#3C80FF"/></linearGradient>
+    <radialGradient id="df" cx="0.4" cy="0.32" r="0.75"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#E2ECFF"/></radialGradient>
+  </defs>
+  <circle cx="240" cy="240" r="234" fill="url(#dr)"/>
+  <circle cx="240" cy="240" r="190" fill="url(#df)" stroke="#ffffff" stroke-width="6"/>
+  <path d="M110 170 A150 150 0 0 1 260 92" fill="none" stroke="#ffffff" stroke-opacity="0.9" stroke-width="10" stroke-linecap="round"/>
+</svg>

@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PC map</title>
+<script>
+/* The project map of the PC repo, Les gardiennes: the flat level of the FUND booth film as an image map whose zones run
+   the real step on the service (owner, 2026-11-06; copied from settlement-node apps/bank/public/concept/carte/index.html). The assets sit beside this file whatever URL serves it, hence the base. */
+// the tags are written after the base, so the browser's preload scanner never asks for them at the wrong path
+document.write('<base href="' + location.pathname.replace(/concept(\/.*)?$/, '') + 'concept/carte/"><link rel="stylesheet" href="carte.css"><link rel="stylesheet" href="story.css"><link rel="stylesheet" href="type.css"><link rel="stylesheet" href="page.css"><link rel="stylesheet" href="projection.css"><link rel="stylesheet" href="ledger.css">');
+</script>
+</head>
+<body>
+<header class="top">
+  <span class="series mono" id="series"></span>
+  <h1 id="title"></h1>
+  <nav class="cases" id="cases" aria-label="cases"></nav>
+  <a class="detail replay" id="replay" hidden>Replay a recorded run</a>
+</header>
+<main>
+  <div class="viewbar" id="viewbar" hidden>
+    <div class="toggle" role="group" aria-label="step"></div>
+    <div class="variants" id="variants" role="group" aria-label="case"></div>
+    <div class="vbend"><span class="mode mono" id="mode"></span>
+      <a class="initiate" id="initiate" target="_blank" rel="noopener" hidden>Open the pre-filled initiation form &#8599;</a></div>
+  </div>
+  <section class="lbox" id="lbox" hidden aria-label="map">
+    <div class="ltools"><div class="lviews" role="group" aria-label="view"><button type="button" data-lview="eval" aria-pressed="false">Evaluation</button><button type="button" data-lview="chain" aria-pressed="true">On chain</button></div>
+      <div class="lviews lmode" role="group" aria-label="market"><button type="button" data-lmode="wrapped" aria-pressed="true">Wrapped market</button><button type="button" data-lmode="unwrap" aria-pressed="false">Unwrap on the fly</button></div>
+      <span class="lstate" id="lstate" role="status"></span><a class="lreplay" id="lreplay" hidden>Replay</a><button type="button" class="lrun" id="lrun">Run all</button></div>
+    <div class="lstage" id="lstage"><div class="lmap" id="lmap"></div></div>
+    <div class="lfoot" id="lfoot"><div class="lstep" id="lstep" aria-live="polite"></div><div class="llegend" id="llegend"></div></div>
+  </section>
+  <div class="stagescroll" id="stagescroll">
+  <section class="stagebox" id="stagebox" aria-label="the level of the film">
+    <div class="stage" id="stage" aria-hidden="true"></div>
+    <div class="zones" id="zones"></div>
+  </section>
+  </div>
+  <p class="after" id="after"></p>
+  <ol class="steps" id="steps" aria-label="the steps"></ol>
+  <div class="under" id="under" hidden>
+    <details id="bal"><summary>Balances, per ledger <small id="balnote">before the run, the change at each transaction, after</small></summary><div class="ledgers" id="ledgers"></div></details>
+    <details id="rep"><summary>Evidencing records <small id="recnote">the records of the run in focus</small></summary><ol class="records" id="records"></ol></details>
+  </div>
+  <footer class="foot"><span>Testnets only: demo tokens, demo amounts, no real money.</span><span>Each transaction opens on its chain's explorer.</span><span>The marks show the film's parties and supervisors; none of them runs, endorses or settles this demo.</span></footer>
+</main>
+<script>
+document.write('<script src="ledger-views.js"><\/script>');
+document.write('<script src="views-bridge.js"><\/script>');
+document.write('<script src="scene-payment.js"><\/script>');
+document.write('<script src="scene-repo.js"><\/script>');
+document.write('<script src="scene-corridor.js"><\/script>');
+document.write('<script type="module" src="run.js"><\/script>');
+</script>
+</body>
+</html>

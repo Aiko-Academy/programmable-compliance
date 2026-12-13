@@ -2,6 +2,12 @@ out/
 cache/
 node_modules/
 broadcast/
+app/dist/
+server/dist/
+sdk/dist/
+server/data/
+/COMMIT
+/config/node-referential.json
 .env
 .env.*
 .DS_Store
