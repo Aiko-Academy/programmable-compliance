@@ -25,9 +25,13 @@
 // last "/"), and only when that basename is made of letters, digits, ".", "-" and "_", ends in ".log" or ".json", holds
 // no run of 16 hex digits and is 100 characters at most; the folder is never shown. The refusal around the text names
 // the position (the log, forge's broadcast file).
-// A shape bounds what a refusal can print; it proves nothing about a secret that happens to have it. The residual that
-// remains: a lower-case letters-only word of 40 characters at most (a passphrase, a base32 token without digits, a
-// mnemonic word) is kebab and named as typed, bare or before "=".
+// A shape bounds what a refusal can print; it proves nothing about a secret that happens to have it. Two residuals
+// remain. A lower-case letters-only word of 40 characters at most (a passphrase, a base32 token without digits, a
+// mnemonic word) is kebab and named as typed, bare or before "=". An upper-case word of letters, digits and single
+// underscores (one at least) of 40 characters at most, without a run of 16 hex digits, has the environment-name shape
+// and is named as typed, bare or before "=": a passphrase like WORDS_JOINED_9 typed bare is printed whole, and a padded
+// base64url secret whose body has that shape is printed whole with one "=" and named as "BODY"=<value withheld> with
+// "==".
 
 const LONG_HEX = /[0-9a-fA-F]{16}/;
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;

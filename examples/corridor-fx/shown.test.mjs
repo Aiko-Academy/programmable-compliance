@@ -797,3 +797,70 @@ test('both scripts name an unknown option with the text shown() gives: corridor-
     }
   }
 });
+
+// ======================================================================= R2b-2m (the lead's rulings of 2026-12-12)
+
+/** The comment header a file opens with (after a "#!" line, if any), its "//" markers removed, its lines joined. */
+function headerOf(name) {
+  let src;
+  try { src = read(name); } catch (e) { assert.fail(`examples/corridor-fx/${name} cannot be read (${e.code})`); }
+  const lines = src.split('\n');
+  const from = lines[0].startsWith('#!') ? 1 : 0;
+  const to = lines.findIndex((l, i) => i >= from && !/^\/\//.test(l));
+  // the lines joined, each run of spaces one space: a phrase may be cut by a line break
+  const header = lines.slice(from, to < 0 ? lines.length : to).map((l) => l.replace(/^\/\/\s?/, '')).join(' ').replace(/\s+/g, ' ').trim();
+  assert.ok(header.length > 0, `${name} opens with a comment header`);
+  return header;
+}
+
+// ---------------------------------------- R2b-2m, ruling 1: the environment-shaped residual the header of shown.mjs states
+// M1 of the R2b-2k code review and F-a of its security review (92a67721): an upper-case word of letters, digits and
+// single underscores (40 characters at most, no run of 16 hex digits) has the environment-name shape and is named, bare
+// or before "=": a passphrase of that shape typed bare is printed whole, a padded base64url secret whose body has that
+// shape is printed whole with one "=" and named as "BODY"=<value withheld> with "==". Lead's ruling 1: the header states
+// that residual beside the kebab one, and this test reads the sentence. The values below are drawn at run time; they
+// show that the sentence tells the truth (the behaviour is today's, unchanged).
+/** Words of upper-case letters joined by single underscores, then a digit: the shape of WORDS_JOINED_9. */
+const upperPassphrase = () => withoutHexRun(() => [drawFrom(UPPER, 7), drawFrom(UPPER, 6), drawFrom(UPPER, 8), drawFrom(DIGITS, 1)].join('_'));
+
+test('shown.mjs\'s header states the environment-shaped residual beside the kebab one: an upper-case word of letters, digits and single underscores (a passphrase, a padded base64url body of that shape) is named; such words drawn at run time are named as the sentence says (R2b-2m, ruling 1)', async () => {
+  const header = headerOf('shown.mjs');
+  const sentences = header.split(/\.(?:\s+|$)/);
+  const words = [/upper-case|upper case/i, /\bletters\b/i, /\bdigits?\b/i, /underscores?/i, /passphrase/i, /base64url/i, /\bnamed\b/i];
+  const found = sentences.find((s) => words.every((w) => w.test(s)));
+  assert.ok(found, `one sentence of the header states the environment-shaped residual, naming ${words.map(String).join(', ')}\n--- header\n${header}`);
+  const kebabWords = [/lower-case/i, /letters[- ]only|only letters|of letters only/i, /\bkebab\b/i, /\bnamed\b/i];
+  assert.ok(sentences.some((s) => s !== found && kebabWords.every((w) => w.test(s))) || kebabWords.every((w) => w.test(found)),
+    `the kebab residual is still stated beside it (R2b-2k, ruling 2)\n--- header\n${header}`);
+  // what the sentence states, measured: today's behaviour, which ruling 1 leaves as it is
+  const shown = await rule();
+  const pass = upperPassphrase();
+  assert.equal(shown(pass), JSON.stringify(pass), `an upper-case passphrase of the environment shape is named whole (got ${veil(shown(pass), pass)})`);
+  const body = withoutHexRun(() => `${drawFrom(UPPER, 1)}${drawFrom(UPPER + DIGITS, 9)}_${drawFrom(UPPER + DIGITS, 10)}`);
+  assert.equal(shown(`${body}=`), JSON.stringify(`${body}=`), 'a padded base64url secret of that shape with one "=" is named whole');
+  assert.equal(shown(`${body}==`), `${JSON.stringify(body)}=<value withheld>`, 'with "==" its body is named before "=<value withheld>"');
+});
+
+// ------------------------------------------------- R2b-2m, ruling 7: corridor-env.mjs's header states shown.mjs's pair rule
+// The R2b-2k security review (92a67721): corridor-env.mjs lines 16-21 still describe the old pair rule (a pair whole
+// when NAME is name-shaped and the value empty or an address, "NAME"=<value withheld> when only NAME is), while
+// shown.mjs, since R2b-2k ruling 1, names a part before "=" of the mixed shape only before an address and withholds the
+// pair whole otherwise. Lead's ruling 7: corridor-env.mjs's header describes the pair rule as shown.mjs now applies it;
+// this test reads the two headers and finds the same rule named in each: the mixed shape by its pattern, the clause for
+// a mixed-shape-only name before an address (the pair as typed), and the clause for it before anything else (withheld
+// whole). shown.mjs's header is the control: it names the rule today.
+const MIXED_PATTERN = '/^[A-Za-z]+(?:[_-][A-Za-z]+)+$/';
+
+test('corridor-env.mjs\'s header describes the pair rule as shown.mjs\'s header states it: the mixed shape named by its pattern, a part before "=" of the mixed shape only named before an address, the pair withheld whole otherwise; the old rule\'s sentence is gone (R2b-2m, ruling 7)', () => {
+  for (const name of ['shown.mjs', 'corridor-env.mjs']) {
+    const header = headerOf(name);
+    const clauses = header.split(/[;.](?:\s+|$)/);
+    assert.ok(header.includes(MIXED_PATTERN), `${name}'s header names the mixed shape by its pattern ${MIXED_PATTERN}\n--- header\n${header}`);
+    const beforeAddress = clauses.find((c) => /mixed shape only/i.test(c) && /\ban address\b/i.test(c) && !/\bnot an address\b/i.test(c) && /as typed|\bwhole\b|\bnamed\b/i.test(c) && !/withheld/i.test(c));
+    assert.ok(beforeAddress, `${name}'s header has a clause naming a part before "=" of the mixed shape only before an address, the pair as typed\n--- header\n${header}`);
+    const otherwise = clauses.find((c) => /mixed shape only/i.test(c) && /\bnot an address\b/i.test(c) && /withheld whole/i.test(c));
+    assert.ok(otherwise, `${name}'s header has a clause naming a part before "=" of the mixed shape only before a value that is not an address, the pair withheld whole\n--- header\n${header}`);
+  }
+  assert.doesNotMatch(headerOf('corridor-env.mjs'), /whole only when NAME is name-shaped and the value empty or an address/,
+    'corridor-env.mjs\'s header no longer states the old pair rule (a pair whole whenever NAME is name-shaped and the value empty or an address)');
+});

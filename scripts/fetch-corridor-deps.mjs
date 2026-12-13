@@ -12,8 +12,9 @@
 //
 // A refusal never prints the value of --pins or --root: the pins file is named through shownPath() of
 // examples/corridor-fx/shown.mjs, and a --root that is not an existing folder is refused with one text before the pins
-// file is read, so that no folder is created under it. --pins or --root given last, or followed by another "--"
-// argument, is refused as needing a value.
+// file is read, so that no folder is created under it. --pins or --root given last, followed by another "--" argument,
+// or given an empty value, is refused as needing a value. An error under --root is named by its code only, and a tar or
+// git that fails by its exit status only: their text may name a folder under --root.
 // Then: FOUNDRY_PROFILE=lz forge build
 import {
   readFileSync, writeFileSync, existsSync, mkdirSync, rmSync, renameSync, readdirSync, lstatSync, mkdtempSync, statSync, accessSync,
@@ -37,10 +38,10 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--check') opts.check = true;
-    else if ((a === '--pins' || a === '--root') && (argv[i + 1] === undefined || argv[i + 1].startsWith('--'))) {
-      refused(`${a} needs a value: it is given last or followed by another "--" argument, never taken as its value (withheld)`);
-    } else if (a === '--pins' && argv[i + 1]) opts.pins = argv[++i];
-    else if (a === '--root' && argv[i + 1]) opts.root = argv[++i];
+    else if ((a === '--pins' || a === '--root') && (argv[i + 1] === undefined || argv[i + 1] === '' || argv[i + 1].startsWith('--'))) {
+      refused(`${a} needs a value: it is given last, empty or followed by another "--" argument, never taken as its value (withheld)`);
+    } else if (a === '--pins') opts.pins = argv[++i];
+    else if (a === '--root') opts.root = argv[++i];
     else { console.error(`unknown argument: ${shown(a)}`); process.exit(2); } // a key typed by mistake must not reach a log
   }
   opts.root = resolve(opts.root);
@@ -52,6 +53,9 @@ function parseArgs(argv) {
 }
 
 const fail = (msg) => { const e = new Error(msg); e.refusal = true; throw e; };
+// A tool that failed is named by its exit status, never by its stderr, which may name the folder it ran in.
+const howFailed = (r) => (typeof r.status === 'number' ? `exit status ${r.status}`
+  : r.signal ? `stopped by ${r.signal}` : `did not start (${r.error?.code ?? 'no code'})`);
 
 /** The pins file's dependencies; the file is named through shownPath() only, never its folder. */
 function readPins(p) {
@@ -127,7 +131,7 @@ function git(cwd, args) {
     .find((p) => { try { accessSync(p, constants.X_OK); return statSync(p).isFile(); } catch { return false; } });
   if (!gitPath) fail('no git in the absolute folders of PATH');
   const r = spawnSync(gitPath, [...GIT_OVERRIDES, ...args], { cwd, encoding: 'utf8', env: gitEnv });
-  return { ok: r.status === 0, out: (r.stdout ?? '').trim(), err: (r.stderr ?? '').trim() };
+  return { ok: r.status === 0, out: (r.stdout ?? '').trim(), how: howFailed(r) };
 }
 
 // A destination git tracks in the repository is third-party code someone committed: never vouched for.
@@ -179,7 +183,7 @@ async function fetchNpm(dep, staging) {
     writeFileSync(tgz, buf);
     mkdirSync(staging);
     const t = spawnSync('tar', ['-xzf', tgz, '-C', staging, '--strip-components', '1'], { encoding: 'utf8' });
-    if (t.status !== 0) fail(`${dep.name}: tar failed: ${(t.stderr ?? '').trim()}`);
+    if (t.status !== 0) fail(`${dep.name}: tar failed: ${howFailed(t)}`);
   } finally { rmSync(work, { recursive: true, force: true }); }
   const tree = treeDigest(staging);
   if (tree !== dep.tree) fail(`${dep.name}: unpacked tree ${tree} differs from the pinned tree ${dep.tree}`);
@@ -190,7 +194,7 @@ function fetchGit(dep, staging) {
   mkdirSync(staging);
   const run = (args, what) => {
     const r = git(staging, args);
-    if (!r.ok) fail(`${dep.name}: git ${what} failed: ${r.err.split('\n')[0]}`);
+    if (!r.ok) fail(`${dep.name}: git ${what} failed: ${r.how}`);
     return r;
   };
   run(['init', '-q'], 'init');
@@ -240,7 +244,8 @@ async function main() {
   if (problems) process.exit(1);
 }
 
+// any other error is named by its code only: its text may name a path under --root
 main().catch((e) => {
-  console.error(e.refusal ? e.message : `fetch-corridor-deps: ${e.message}`);
+  console.error(e.refusal ? e.message : `fetch-corridor-deps: failed with ${e.code ?? e.cause?.code ?? 'no code'} (its text withheld: it may name a path)`);
   process.exit(1);
 });

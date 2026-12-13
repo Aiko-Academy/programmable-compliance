@@ -107,7 +107,8 @@
 //   delegation, never a contract: without the flag a WARN line per chain names the owner an EOA and the delegation
 //   (the words "EOA" and "delegat..."), 0 difference; with --require-contract-owner a DIFF line per chain names the
 //   owner, never "ok ... is a contract", never a failed read. Code that is not exactly that designator (0xef0100 and 19
-//   or 21 bytes, another prefix) stays code.
+//   or 21 bytes, another prefix) stays code. Changed by R2b-2m, ruling 9 (below): the designator is matched letter case
+//   aside, and any other answer that starts with 0xef is a failed read, never code.
 // - S2: a composersFromBlock above the chain head (the head plus one; the Arbitrum value on the Sepolia side), or an
 //   eth_blockNumber answered below it, is a failed read ("read failed", exit 1), with or without an announced composer.
 //   A composersFromBlock equal to the head is a replay of that block.
@@ -1842,22 +1843,75 @@ for (const [what, form] of DELEGATIONS) {
   });
 }
 
-// beside CODE_PRESENT: code that is not exactly a delegation designator stays code
-const NOT_DELEGATIONS = [
-  ['0xef0100 then 21 bytes (longer than a delegation designator)', `0xef0100${'ab'.repeat(21)}`],
-  ['0xef0100 then 19 bytes (shorter than a delegation designator)', `0xef0100${'ab'.repeat(19)}`],
-  ['0xef0101 then 20 bytes (another prefix)', `0xef0101${'ab'.repeat(20)}`],
+// ── R2b-2m, ruling 9: the designator matched letter case aside; any other answer starting with 0xef is a failed read ──
+// Carried from R2b-2l round 2: wiring-check matched /^0xef0100[0-9a-fA-F]{40}$/ in lower case only, so "0xEF0100" and a
+// delegate address read as code, and the round-2 controls pinned 0xef0100 then 19 or 21 bytes, and 0xef0101 then 20
+// bytes, as code. Lead's ruling 9 (2026-12-12): the EIP-7702 designator is matched case-insensitively ("0xEF0100" and 40
+// hex digits is an EOA with a delegation), and any other eth_getCode answer starting with 0xef, letter case aside, is a
+// failed read, never code: EIP-3541 forbids deploying code that starts with 0xef, so no contract answers it. The three
+// R2b-2l controls that pinned those forms as code (R2b-2l S1 control, lines 1845-1860 at c4b2af4) are these failed reads
+// now. The tails are drawn at run time; a failed read never prints the answer.
+const tail = (n) => randomBytes(n).toString('hex');
+const DELEGATIONS_ANY_CASE = [
+  ['"0xEF0100" and a delegate address in lower-case hex digits', `0xEF0100${lc(STRAY).slice(2)}`],
+  ['"0xEF0100" and a delegate address in upper-case hex digits', `0xEF0100${STRAY.slice(2).toUpperCase()}`],
+  ['"0xeF0100" (mixed case) and a delegate address', `0xeF0100${STRAY.slice(2)}`],
 ];
-for (const [what, form] of NOT_DELEGATIONS) {
-  test(`R2b-2l S1 control: an owner whose eth_getCode answer is ${what} is a contract: with --require-contract-owner an "ok" line per chain, 0 difference (exit 0)`, async () => {
-    assert.doesNotMatch(form, /^0xef0100[0-9a-fA-F]{40}$/, 'fixture: not a delegation designator');
+for (const [what, form] of DELEGATIONS_ANY_CASE) {
+  test(`R2b-2m ruling 9: an owner whose eth_getCode answer is ${what} is an EOA with a delegation: without the flag a WARN line per chain says so, 0 difference (exit 0), never "is a contract"`, async () => {
+    assert.match(form, /^0xef0100[0-9a-f]{40}$/i, 'fixture: a delegation designator, letter case aside');
+    const asked = { n: 0 };
+    const r = await check({ chainEdit: ownerCodeIs(form, asked) });
+    assert.ok(asked.n >= 2, `fixture: the owner's code was asked on both chains (${asked.n} asks)`);
+    assert.equal(r.status, 0, `an EOA with a delegation is a warning without the flag: ${r.out}`);
+    assert.match(lastLine(r.stdout), /^wiring-check: 0 difference/, r.out);
+    const warned = linesStarting(r, 'WARN', OWNER_IS).filter((l) => /\bEOA\b/.test(l) && /delegat/i.test(l));
+    assert.equal(warned.length, 2, `a WARN line per chain names ${HOLDER} an EOA with a delegation: ${r.out}`);
+    assert.ok(!lineNaming(r, 'is a contract'), `the delegated EOA is read as a contract: ${r.out}`);
+  });
+
+  test(`R2b-2m ruling 9: an owner whose eth_getCode answer is ${what}, with --require-contract-owner, is one difference per chain on the owner line (exit 1), never "ok ... is a contract" nor a failed read`, async () => {
     const asked = { n: 0 };
     const r = await check({ chainEdit: ownerCodeIs(form, asked), args: ['--require-contract-owner'] });
     assert.ok(asked.n >= 2, `fixture: the owner's code was asked on both chains (${asked.n} asks)`);
-    assert.equal(r.status, 0, `code that is not a delegation designator is a contract: ${r.out}`);
-    assert.match(lastLine(r.stdout), /^wiring-check: 0 difference/, r.out);
-    assert.equal(linesStarting(r, 'ok', `${OWNER_IS} is a contract`).length, 2, `an "ok" line per chain: ${r.out}`);
+    assert.equal(r.status, 1, `a delegated EOA under --require-contract-owner is a difference: ${r.out}`);
+    assert.match(lastLine(r.stdout), /^wiring-check: 2 difference/, r.out);
+    const named = linesStarting(r, 'DIFF', OWNER_IS).filter((l) => /\bEOA\b/.test(l) && /delegat/i.test(l));
+    assert.equal(named.length, 2, `a DIFF line per chain names the owner an EOA with a delegation: ${r.out}`);
+    assert.equal(linesStarting(r, 'ok', 'is a contract').length, 0, `an "ok" line reads the delegated EOA as a contract: ${r.out}`);
+    assert.ok(!lineNaming(r, 'read failed'), `a delegation designator is a well-formed answer, not a failed read: ${r.out}`);
   });
+}
+
+// [what, the answer, the part of it that must not be printed]
+const STARTS_WITH_EF = [
+  ['0xef0100 then 21 bytes (longer than a delegation designator; an R2b-2l control, code before)', () => { const t = tail(21); return [`0xef0100${t}`, t]; }],
+  ['0xef0100 then 19 bytes (shorter than a delegation designator; an R2b-2l control, code before)', () => { const t = tail(19); return [`0xef0100${t}`, t]; }],
+  ['0xef0101 then 20 bytes (another prefix; an R2b-2l control, code before)', () => { const t = tail(20); return [`0xef0101${t}`, t]; }],
+  ['"0xEF0100" then 21 bytes in upper-case hex digits', () => { const t = tail(21).toUpperCase(); return [`0xEF0100${t}`, t]; }],
+  ['"0xEF0101" then 20 bytes', () => { const t = tail(20); return [`0xEF0101${t}`, t]; }],
+  ['0xef00 then an EOF container\'s bytes (EIP-3540)', () => { const t = tail(24); return [`0xef0001${t}`, t]; }],
+  ['0xef then 32 bytes', () => { const t = tail(32); return [`0xef${t}`, t]; }],
+  ['"0xef" alone', () => ['0xef', null]],
+];
+for (const [what, drawForm] of STARTS_WITH_EF) {
+  for (const flagged of [false, true]) {
+    test(`R2b-2m ruling 9: an owner whose eth_getCode answer is ${what}${flagged ? ', with --require-contract-owner,' : ''} is a failed read on each chain ("read failed", exit 1), the owner read neither as a contract nor as an EOA, the answer never printed`, async () => {
+      const [form, secret] = drawForm();
+      assert.match(form, /^0xef/i, 'fixture: an answer starting with 0xef');
+      assert.doesNotMatch(form, /^0xef0100[0-9a-f]{40}$/i, 'fixture: not a delegation designator');
+      const asked = { n: 0 };
+      const r = await check({ chainEdit: ownerCodeIs(form, asked), args: flagged ? ['--require-contract-owner'] : [] });
+      assert.ok(asked.n >= 2, `fixture: the owner's code was asked on both chains (${asked.n} asks)`);
+      assertFailedRead(r, `eth_getCode ${what}`, 2);
+      assert.ok(!lineNaming(r, 'is a contract') && !lineNaming(r, 'an EOA'), `the owner is read past an answer no contract can give: ${r.out}`);
+      if (secret) {
+        for (let i = 0; i + 16 <= secret.length; i++) {
+          assert.ok(!lc(r.out).includes(lc(secret.slice(i, i + 16))), `16 hex digits of the answer are printed: ${r.out}`);
+        }
+      }
+    });
+  }
 }
 
 // ── S2: a composersFromBlock above the chain head is a failed read, never an empty replay ───────────────────────────

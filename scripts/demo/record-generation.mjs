@@ -12,7 +12,8 @@
 // vlei/sorties/config-verificateur.json (the new root's AID). Before anything is written, each of the ten successors is
 // confirmed on chain, at one block per chain:
 //   - code is present: eth_getCode answers hex data of whole bytes, neither empty, nor zero bytes only, nor an EIP-7702
-//     delegation designator (0xef0100 and exactly 20 bytes, an EOA that delegates);
+//     delegation designator (0xef0100 and exactly 20 bytes, letter case aside, an EOA that delegates); any other answer
+//     that starts with 0xef, letter case aside, is a failed read, never code (EIP-3541 forbids deploying such code);
 //   - its control getter answers the signer S (owner(); relayer() for the mirror gate; operator() and complianceAdmin()
 //     for the composer). S is the signer the private tracker records, and it must own the reused policy manager of each
 //     chain. The two new adapters only may instead be held, owner and endpoint delegate both, by the holder of the
@@ -313,8 +314,10 @@ async function confirm(plan, pin, pub, chains) {
     const code = await rpc(chains[e.chain], 'eth_getCode', [e.succ, chains[e.chain].tag]);
     if (typeof code !== 'string' || !/^0x(?:[0-9a-fA-F]{2})*$/.test(code)) refuse(`${label(e)}: eth_getCode answered no hex data of whole bytes (not printed)`);
     if (/^0x0*$/.test(code)) refuse(`no code at ${label(e)}`);
-    // an EIP-7702 delegation designator (0xef0100 and exactly 20 bytes) is an EOA that delegates, never a contract
-    if (/^0xef0100[0-9a-fA-F]{40}$/.test(code)) refuse(`no code at ${label(e)}: it answers an EIP-7702 delegation designator (an EOA)`);
+    // an EIP-7702 delegation designator (0xef0100 and exactly 20 bytes, letter case aside) is an EOA that delegates,
+    // never a contract; any other answer that starts with 0xef is a failed read: EIP-3541 forbids deploying such code
+    if (/^0xef0100[0-9a-f]{40}$/i.test(code)) refuse(`no code at ${label(e)}: it answers an EIP-7702 delegation designator (an EOA)`);
+    if (/^0xef/i.test(code)) refuse(`${label(e)}: eth_getCode answered data that starts with 0xef, which no code can (not printed)`);
   }
 
   // control: the signer, or for the two adapters the holder of the predecessor adapter

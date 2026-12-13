@@ -462,7 +462,11 @@ function options(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--execute') o.execute = true;
-    else if (a === '--broadcast') { if (argv[i + 1] === undefined) refuse('--broadcast needs a file'); o.broadcast = argv[++i]; }
+    else if (a === '--broadcast') {
+      const v = argv[i + 1];
+      if (v === undefined || v.startsWith('--')) refuse('--broadcast needs a value: it is given last or followed by another "--" argument, never taken as its value (withheld)');
+      o.broadcast = v; i++;
+    }
     else if (a.startsWith('-')) refuse(`unknown option ${shown(a)}`);
     else { o.rest.push(a); o.at.push(i + 1); }
   }

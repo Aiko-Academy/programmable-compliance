@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, chmodSync, existsSync, copyFileSync, symlinkSync, realpathSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, chmodSync, existsSync, copyFileSync, symlinkSync, realpathSync, readdirSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -267,6 +267,9 @@ function ownTree() {
   // R2b-2h: both scripts name an unknown argument through examples/corridor-fx/shown.mjs, so the tree carries it too
   mkdirSync(join(d, 'examples', 'corridor-fx'), { recursive: true });
   copyFileSync(join(RACINE, 'examples', 'corridor-fx', 'shown.mjs'), join(d, 'examples', 'corridor-fx', 'shown.mjs'));
+  // R2b-2m, ruling 8: the script filters a node's text through scripts/demo/server-text.mjs, so the tree carries it too
+  mkdirSync(join(d, 'scripts', 'demo'));
+  copyFileSync(join(RACINE, 'scripts', 'demo', 'server-text.mjs'), join(d, 'scripts', 'demo', 'server-text.mjs'));
   // the digest follows the formula scripts/corridor-deps.json states: sha256 of the sorted lines "F <path> <sha256>"
   const content = 'a pinned dependency of the fixture\n';
   const tree = sha256(`F README.txt ${sha256(content)}`);
@@ -454,6 +457,11 @@ const hexMarker = () => randomBytes(32).toString('hex');
 const base64urlMarker = () => noHexRun(() => { for (;;) { const v = randomBytes(32).toString('base64url'); if (!v.startsWith('-')) return v; } });
 const MARKERS = [['64 hex digits', hexMarker], ['a base64url key', base64urlMarker]];
 const DEAD_RPC = 'http://127.0.0.1:9/';
+// R2b-2m, ruling 5: a --out whose basename shownPath() would withhold (a run of 16 hex digits, a character outside the
+// file-name set) is refused before any build, so where a test below builds with a marker in --out, the marker names the
+// folder above out-lz: the case keeps its point (no part of the value printed) and reaches the build. With --no-build a
+// marker stays the basename of --out (read only, never a folder made).
+const asOut = (m) => join(m, 'out-lz');
 const NEEDS_VALUE = /\b(?:needs?|requires?|needing|wants?) (?:a |its )?value\b|\bwithout (?:a |its )?value\b|\bmissing (?:a |its )?value\b|\bno value\b/i;
 const STACK_LINE = /^\s+at\s/m;
 
@@ -526,7 +534,7 @@ test('a --reference file that is absent, a folder or unreadable is refused namin
         for (const [where, args, all] of [
           ['', ['--reference', value, '--no-build'], markers],
           [', after --no-build', ['--no-build', '--reference', value], markers],
-          [', with a build and a marker as --out', ['--reference', value, '--out', out], [...markers, out]],
+          [', with a build and a marker as the folder of --out', ['--reference', value, '--out', asOut(out)], [...markers, out]],
         ]) {
           const label = `--reference ${what}, ${kind}${where}`;
           const r = t.run(args);
@@ -583,9 +591,9 @@ test('an artifact missing from --out is refused naming the artifact reference, n
     for (const [what, draw] of MARKERS) {
       for (const [where, argsOf] of [
         ['--no-build', (o) => ['--reference', 'ref.json', '--out', o, '--no-build']],
-        ['after a build', (o) => ['--reference', 'ref.json', '--out', o]],
+        ['after a build', (o) => ['--reference', 'ref.json', '--out', asOut(o)]],
         ['--no-build, an entry built with optimizer runs 200', (o) => ['--reference', 'ref-runs.json', '--out', o, '--no-build']],
-        ['after a build, an entry built with optimizer runs 200', (o) => ['--out', o, '--reference', 'ref-runs.json']],
+        ['after a build, an entry built with optimizer runs 200', (o) => ['--out', asOut(o), '--reference', 'ref-runs.json']],
         ['--out under a folder named by the marker, --no-build', (o) => ['--reference', 'ref.json', '--out', join(o, 'out-lz'), '--no-build']],
       ]) {
         const m = draw();
@@ -600,7 +608,7 @@ test('an artifact missing from --out is refused naming the artifact reference, n
   } finally { t.cleanup(); }
 });
 
-test('a build that fails names forge\'s exit status, never the command line nor the --out value: the profile\'s build (exit 37) and a build with its own optimizer runs (exit 41); the markers as --out (R2b-2k, ruling 6)', () => {
+test('a build that fails names forge\'s exit status, never the command line nor the --out value: the profile\'s build (exit 37) and a build with its own optimizer runs (exit 41); the markers as the folder of --out (R2b-2k, ruling 6; R2b-2m, ruling 5)', () => {
   const t = valueTree();
   try {
     for (const [what, draw] of MARKERS) {
@@ -610,7 +618,7 @@ test('a build that fails names forge\'s exit status, never the command line nor 
         t.forgeExit(status, runs);
         const m = draw();
         const label = `forge exits ${status} in ${where}, --out ${what}`;
-        const r = t.run(['--reference', ref, '--out', m]);
+        const r = t.run(['--reference', ref, '--out', asOut(m)]);
         assert.ok(t.forgeRan(), `fixture: ${label}: the stand-in forge ran`);
         assert.equal(r.status, 2, `${label}: exit 2 (stderr: ${veiledAll(r.stderr, [m], t)})`);
         assert.match(r.stderr, /forge/i, `${label}: the refusal says forge failed (stderr: ${veiledAll(r.stderr, [m], t)})`);
@@ -660,4 +668,222 @@ test('control: the options with their values still run: --reference <file> --out
     { [ADDR(1)]: onchainA('cd'.repeat(20)) }, {});
   assert.equal(r.status, 0, r.out + r.err);
   assert.match(r.out, /OK .*a .*0x0+1/);
+});
+
+// ======================================================================= R2b-2m (the lead's rulings of 2026-12-12)
+
+// ---------------------------------------------------------- R2b-2m, ruling 2: an artifact that cannot be read (M2)
+// M2 of the R2b-2k code review (92a67721): the artifact read's try/catch was untested; without it a folder in place of
+// an artifact (EISDIR) or an artifact that is not JSON ends in the generic catch, which prints a stack (the script's
+// own path, and for JSON the parser's window of the file's text). Lead's ruling 2: each is refused naming the artifact
+// by its reference and the reason by its code or "not JSON", the --out folder never printed. The text of the artifact
+// that is not JSON holds a base64url marker drawn at run time, which must not be printed either.
+test('an artifact that cannot be read is refused naming it by its reference, never the --out folder nor its text: a folder in place of the artifact (EISDIR) and an artifact that is not JSON, with --no-build and after a build, for an entry built with the profile and one with its own optimizer runs; the markers in --out (R2b-2m, ruling 2)', () => {
+  const t = valueTree();
+  try {
+    const kinds = [
+      ['a folder in place of the artifact', (file) => mkdirSync(file, { recursive: true }), /EISDIR/],
+      ['an artifact that is not JSON', (file, secret) => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, `not JSON ${secret}\n`); }, /not JSON/],
+    ];
+    for (const [what, draw] of MARKERS) {
+      for (const [kind, plant, reason] of kinds) {
+        for (const [where, ref, runs, build] of [
+          ['--no-build', 'ref.json', undefined, false],
+          ['after a build', 'ref.json', undefined, true],
+          ['--no-build, an entry built with optimizer runs 200', 'ref-runs.json', 200, false],
+          ['after a build, an entry built with optimizer runs 200', 'ref-runs.json', 200, true],
+        ]) {
+          const m = draw();
+          const secret = base64urlMarker();
+          const out = build ? asOut(m) : m;
+          plant(join(t.work, runs === undefined ? out : `${out}-runs${runs}`, 'A.sol', 'A.json'), secret);
+          const label = `${kind}, ${where}, --out ${what}`;
+          const r = t.run(['--reference', ref, '--out', out, ...(build ? [] : ['--no-build'])]);
+          const all = [m, secret];
+          if (build) assert.ok(t.forgeRan(), `fixture: ${label}: the stand-in forge ran (stderr: ${veiledAll(r.stderr, all, t)})`);
+          assert.equal(r.status, 2, `${label}: exit 2 (stderr: ${veiledAll(r.stderr, all, t)})`);
+          assert.ok(r.stderr.includes('A.sol:A'), `${label}: the refusal names the artifact by its reference A.sol:A (stderr: ${veiledAll(r.stderr, all, t)})`);
+          assert.match(r.stderr, reason, `${label}: the refusal gives ${reason} (stderr: ${veiledAll(r.stderr, all, t)})`);
+          assert.doesNotMatch(r.stderr, STACK_LINE, `${label}: a refusal, not a stack trace (stderr: ${veiledAll(r.stderr, all, t)})`);
+          assertNoValue(r, all, t, label);
+          assert.ok(!r.stderr.includes('-runs200'), `${label}: the refusal names no build folder (stderr: ${veiledAll(r.stderr, all, t)})`);
+        }
+      }
+    }
+  } finally { t.cleanup(); }
+});
+
+// ------------------------------------------------------ R2b-2m, ruling 4: an empty option value needs a value (M4)
+// M4 of the R2b-2k code review: --reference '' and --out '' were refused as `unknown argument: "--reference"`, calling a
+// known option unknown. Lead's ruling 4: an empty value is refused as needing a value, naming the option.
+test('--reference \'\' and --out \'\' are refused as needing a value, naming the option, never as an unknown argument, before anything is read or built, wherever the option stands (R2b-2m, ruling 4)', () => {
+  const t = valueTree();
+  try {
+    const cases = [
+      ['--reference', ['--reference', '']],
+      ['--reference', ['--reference', '', '--no-build']],
+      ['--reference', ['--no-build', '--reference', '']],
+      ['--reference', ['--reference', '', 'ref.json', '--no-build']],
+      ['--reference', ['--out', 'out-lz', '--reference', '']],
+      ['--out', ['--out', '']],
+      ['--out', ['--out', '', '--no-build']],
+      ['--out', ['--reference', 'ref.json', '--out', '']],
+      ['--out', ['--reference', 'ref.json', '--no-build', '--out', '']],
+    ];
+    for (const [option, args] of cases) {
+      const label = JSON.stringify(args);
+      const r = t.run(args);
+      assert.equal(r.status, 2, `${label}: exit 2 (stderr: ${r.stderr})`);
+      assert.ok(r.stderr.includes(option), `${label}: the refusal names ${option} (stderr: ${r.stderr})`);
+      assert.match(r.stderr, NEEDS_VALUE, `${label}: the refusal says ${option} needs a value (stderr: ${r.stderr})`);
+      assert.doesNotMatch(r.stderr, /unknown argument/, `${label}: refused as needing a value, not as an unknown argument (stderr: ${r.stderr})`);
+      assert.doesNotMatch(r.stderr, /cannot be read|not JSON|no entry|artifact/, `${label}: refused before the reference or an artifact is read (stderr: ${r.stderr})`);
+      assert.ok(!t.forgeRan(), `${label}: refused before anything is built`);
+    }
+  } finally { t.cleanup(); }
+});
+
+// ------------------------------------------- R2b-2m, ruling 5: a --out of a key's shape is refused before any build
+// Q2 of the R2b-2k security review: a --out value reaches forge, which makes it a folder of the working folder, so a key
+// typed as --out became a folder name. Lead's ruling 5: a --out whose basename shownPath() would withhold for its run of
+// 16 hex digits or a character outside the file-name set (letters, digits, ".", "-" and "_") is refused before any
+// build, the value never printed and no folder made. The values are drawn at run time. Reading open to contest: the
+// ruling bounds the build; with --no-build --out is only read, and the tests above still pin today's refusal there (the
+// artifact named by its reference). A basename of the file-name set without a run of 16 hex digits (a base64url key
+// among them) is outside the ruling and not pinned here either way; the controls are plain build folder names.
+const KEYISH = LETTERS + CAPITALS + '0123456789';
+// [what, draw returning [the --out value, the part of it that must not be printed]]
+const OUT_REFUSED = [
+  ['64 hex digits', () => { const m = hexMarker(); return [m, m]; }],
+  ['64 hex digits under a folder of plain name', () => { const m = hexMarker(); return [join('builds', m), m]; }],
+  ['0x and 64 hex digits', () => { const m = hexMarker(); return [`0x${m}`, m]; }],
+  ['a run of 16 hex digits between two words', () => { const h = randomBytes(8).toString('hex'); return [`out-${h}-lz`, h]; }],
+  ['a run of 16 hex digits drawn from a to f only', () => { const h = draw('abcdef', 16); return [`build${h}`, h]; }],
+  ['a padded base64url key (its "=")', () => { const k = base64urlMarker(); return [`${k}=`, k]; }],
+  ['a base64 key holding "+"', () => { const k = noHexRun(() => `${draw(KEYISH, 20)}+${draw(KEYISH, 20)}`); return [k, k]; }],
+  ['a key holding a space', () => { const k = noHexRun(() => `${draw(KEYISH, 20)} ${draw(KEYISH, 20)}`); return [k, k]; }],
+  ['a key after "user:" and before "@host"', () => { const k = noHexRun(() => draw(KEYISH, 32)); return [`user:${k}@host`, k]; }],
+  ['a key holding an em dash', () => { const k = noHexRun(() => `${draw(KEYISH, 20)}${String.fromCodePoint(0x2014)}${draw(KEYISH, 20)}`); return [k, k]; }],
+];
+
+test('a --out whose basename holds a run of 16 hex digits or a character outside letters, digits, ".", "-" and "_" is refused before any build, naming --out and saying its value is withheld, never printing it, no folder made (R2b-2m, ruling 5)', () => {
+  const t = valueTree();
+  try {
+    for (const [what, drawOut] of OUT_REFUSED) {
+      for (const [where, argsOf] of [
+        ['after --reference', (o) => ['--reference', 'ref.json', '--out', o]],
+        ['before --reference', (o) => ['--out', o, '--reference', 'ref.json']],
+        ['for an entry built with optimizer runs 200', (o) => ['--reference', 'ref-runs.json', '--out', o]],
+      ]) {
+        const [value, secret] = drawOut();
+        const label = `--out ${what}, ${where}`;
+        const before = readdirSync(t.work).sort();
+        const r = t.run(argsOf(value));
+        assert.ok(!t.forgeRan(), `${label}: refused before any build, yet the stand-in forge ran (stderr: ${veiledAll(r.stderr, [secret], t)})`);
+        assert.equal(r.status, 2, `${label}: exit 2 (stderr: ${veiledAll(r.stderr, [secret], t)})`);
+        assert.ok(r.stderr.includes('--out'), `${label}: the refusal names --out (stderr: ${veiledAll(r.stderr, [secret], t)})`);
+        assert.match(r.stderr, /withheld/i, `${label}: the refusal says the value is withheld (stderr: ${veiledAll(r.stderr, [secret], t)})`);
+        assert.doesNotMatch(r.stderr, /unknown argument/, `${label}: not refused as an unknown argument (stderr: ${veiledAll(r.stderr, [secret], t)})`);
+        assert.doesNotMatch(r.stderr, STACK_LINE, `${label}: a refusal, not a stack trace (stderr: ${veiledAll(r.stderr, [secret], t)})`);
+        assertNoValue(r, [secret], t, label);
+        assert.deepEqual(readdirSync(t.work).sort(), before, `${label}: no folder made in the working folder`);
+      }
+    }
+  } finally { t.cleanup(); }
+});
+
+test('control: a --out of a plain build folder name still builds (out-lz, build.out_2, a folder under builds/, 15 hex digits after a letter, the default): the stand-in forge runs and the refusal is the missing artifact, never --out (R2b-2m, ruling 5)', () => {
+  const t = valueTree();
+  try {
+    const fifteen = `o${randomBytes(8).toString('hex').slice(0, 15)}`;
+    for (const [what, args] of [
+      ['out-lz', ['--reference', 'ref.json', '--out', 'out-lz']],
+      ['build.out_2', ['--reference', 'ref.json', '--out', 'build.out_2']],
+      ['builds/out-lz', ['--reference', 'ref.json', '--out', join('builds', 'out-lz')]],
+      ['15 hex digits after a letter', ['--reference', 'ref.json', '--out', fifteen]],
+      ['15 hex digits after a letter, an entry built with optimizer runs 200', ['--reference', 'ref-runs.json', '--out', fifteen]],
+      ['the default', ['--reference', 'ref.json']],
+    ]) {
+      const r = t.run(args);
+      assert.ok(t.forgeRan(), `${what}: the stand-in forge ran (stderr: ${r.stderr})`);
+      assert.equal(r.status, 2, `${what}: exit 2, the stand-in forge builds nothing (stderr: ${r.stderr})`);
+      assert.ok(r.stderr.includes('A.sol:A'), `${what}: the refusal is the missing artifact A.sol:A (stderr: ${r.stderr})`);
+      assert.doesNotMatch(r.stderr, /--out/, `${what}: --out is not refused (stderr: ${r.stderr})`);
+    }
+  } finally { t.cleanup(); }
+});
+
+// ------------------------------------- R2b-2m, ruling 8: a node's text through scripts/demo/server-text.mjs
+// Carried from R2b-2l round 2: check-bytecode-corridor.mjs quoted a node's error text through its own short(), which
+// replaces the configured URL and any http(s) URL (lower-case scheme only) by its host, and nothing else. A keyed
+// provider's key segment or query value echoed alone, the URL echoed in upper case, and a newline from the node reached
+// stderr. Lead's ruling 8: the text goes through scripts/demo/server-text.mjs, the one filter of the demo readers. The
+// node is a local stub whose URL carries a key segment and a key query value drawn at run time (24 letters and digits,
+// no run of 16 hex digits); it answers eth_chainId and eth_blockNumber, and refuses one method with the text under test.
+const nodeKey = () => noHexRun(() => draw(KEYISH, 24));
+/** No window of 12 characters of `value` in `text`, letter case aside. */
+const caselessParts = (text, value) => Array.from({ length: value.length - 11 }, (_, i) => value.slice(i, i + 12).toLowerCase())
+  .filter((w) => String(text).toLowerCase().includes(w));
+
+function talkativeNode(chainId, method, textOf) {
+  const keys = { segment: nodeKey(), value: nodeKey() };
+  let url = '';
+  const server = createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c) => { raw += c; });
+    req.on('end', () => {
+      const body = JSON.parse(raw);
+      const one = (m) => {
+        if (m.method === method) return { jsonrpc: '2.0', id: m.id, error: { code: -32000, message: textOf(keys, url) } };
+        if (m.method === 'eth_chainId') return { jsonrpc: '2.0', id: m.id, result: '0x' + chainId.toString(16) };
+        if (m.method === 'eth_blockNumber') return { jsonrpc: '2.0', id: m.id, result: '0x10' };
+        if (m.method === 'eth_getCode') return { jsonrpc: '2.0', id: m.id, result: onchainA('cd'.repeat(20)) };
+        return { jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'no' } };
+      };
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify(Array.isArray(body) ? body.map(one) : one(body)));
+    });
+  });
+  return new Promise((ok) => server.listen(0, '127.0.0.1', () => {
+    url = `http://127.0.0.1:${server.address().port}/v2/${keys.segment}?apikey=${keys.value}`;
+    ok({ server, url, keys });
+  }));
+}
+
+// [what, the node's text, the words it keeps, the keys it must not print]
+const NODE_TEXTS = [
+  ['a bare key segment', (k) => `invalid project id ${k.segment}`, 'invalid project id', (k) => [k.segment]],
+  ['a bare query value', (k) => `api key ${k.value} is not authorized`, 'is not authorized', (k) => [k.value]],
+  ['the URL in upper case', (k, url) => `cannot route ${url.toUpperCase()}`, 'cannot route', (k) => [k.segment, k.value]],
+  ['a newline, then a forged line', () => 'upstream refused\n  OK  reused          11155111  forged-line', 'upstream refused', () => []],
+];
+
+for (const method of ['eth_chainId', 'eth_getCode']) {
+  for (const [what, textOf, kept, keysOf] of NODE_TEXTS) {
+    test(`a node's error text to ${method} that carries ${what} is printed through the demo readers' filter: the host named, no key printed (letter case aside), one line, the rest of the text kept (R2b-2m, ruling 8)`, async () => {
+      const d = artifacts();
+      const node = await talkativeNode(11155111, method, textOf);
+      try {
+        const ref = join(d, 'ref.json');
+        writeFileSync(ref, JSON.stringify({ entries: [{ kind: 'reused', chain: 11155111, name: 'a', address: ADDR(1), artifact: 'A.sol:A' }] }));
+        const r = await run(['--reference', ref, '--out', join(d, 'out'), '--no-build'], { PC_RPC_11155111: node.url, PC_RPC_421614: DEAD_RPC });
+        const keys = keysOf(node.keys);
+        const veil = (s) => [node.keys.segment, node.keys.value].reduce((x, k) => x.replace(new RegExp(k, 'gi'), '<key>'), String(s));
+        assert.equal(r.status, 2, `exit 2 (stderr: ${veil(r.err)})`);
+        assert.match(r.err, /127\.0\.0\.1/, `the refusal names the node by its host (stderr: ${veil(r.err)})`);
+        for (const k of keys) {
+          const parts = caselessParts(`${r.out}${r.err}`, k);
+          assert.equal(parts.length, 0, `stdout or stderr shows ${parts.length} part(s) of a key, letter case aside: ${veil(`${r.out}${r.err}`)}`);
+        }
+        assert.ok(r.err.includes(kept), `the refusal keeps the node's words "${kept}" (stderr: ${veil(r.err)})`);
+        assert.equal(r.err.trimEnd().split('\n').length, 1, `the refusal is one line: the node's text cannot start a line of its own (stderr: ${JSON.stringify(veil(r.err))})`);
+        assert.ok(!`${r.out}${r.err}`.split('\n').some((l) => /^\s*OK\s+reused\s+11155111\s+forged-line/.test(l)), `a node's text forged an OK line: ${JSON.stringify(veil(`${r.out}${r.err}`))}`);
+      } finally { node.server.close(); rmSync(d, { recursive: true, force: true }); }
+    });
+  }
+}
+
+test('check-bytecode-corridor keeps no filter of its own for a node\'s text: it imports textFilter from ./demo/server-text.mjs, the one filter of the demo readers (R2b-2m, ruling 8)', () => {
+  const src = readFileSync(SCRIPT, 'utf8');
+  assert.match(src, /^import\s*\{[^}]*\btextFilter\b[^}]*\}\s*from\s*['"]\.\/demo\/server-text\.mjs['"]/m, 'check-bytecode-corridor.mjs imports textFilter from ./demo/server-text.mjs');
 });

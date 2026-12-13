@@ -17,13 +17,17 @@
 //   error in the reference, the build or an RPC.
 // A refusal never prints the value of --reference or --out: the reference is named through shownPath() of
 // examples/corridor-fx/shown.mjs, an artifact by its reference, a failed build by its exit status, never its command
-// line. --reference or --out given last, or followed by another "--" argument, is refused as needing a value.
+// line. --reference or --out given last, followed by another "--" argument, or given an empty value, is refused as
+// needing a value. When a build runs, a --out whose last name holds a run of 16 hex digits or a character outside
+// letters, digits, ".", "-" and "_" is refused before it, its value withheld: forge would make it a folder. A node's
+// error text is printed through the one filter of the demo readers (scripts/demo/server-text.mjs), told both endpoints.
 import { readFileSync, existsSync, lstatSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { join, dirname, resolve } from 'node:path';
+import { join, dirname, resolve, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
 import { shown, shownPath } from '../examples/corridor-fx/shown.mjs';
+import { textFilter } from './demo/server-text.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_RPC = {
@@ -31,6 +35,7 @@ const DEFAULT_RPC = {
   421614: 'https://sepolia-rollup.arbitrum.io/rpc',
 };
 const KINDS = new Set(['reused', 'target', 'control-differs']);
+const LONG_HEX = /[0-9a-fA-F]{16}/;
 
 class Refusal extends Error {}
 
@@ -39,11 +44,15 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--no-build') o.build = false;
-    else if ((a === '--reference' || a === '--out') && (argv[i + 1] === undefined || argv[i + 1].startsWith('--'))) {
-      throw new Refusal(`${a} needs a value: it is given last or followed by another "--" argument, never taken as its value (withheld)`);
-    } else if (a === '--reference' && argv[i + 1]) o.reference = resolve(argv[++i]);
-    else if (a === '--out' && argv[i + 1]) o.out = resolve(argv[++i]);
+    else if ((a === '--reference' || a === '--out') && (argv[i + 1] === undefined || argv[i + 1] === '' || argv[i + 1].startsWith('--'))) {
+      throw new Refusal(`${a} needs a value: it is given last, empty or followed by another "--" argument, never taken as its value (withheld)`);
+    } else if (a === '--reference') o.reference = resolve(argv[++i]);
+    else if (a === '--out') o.out = resolve(argv[++i]);
     else throw new Refusal(`unknown argument: ${shown(a)}`); // a key typed by mistake must not reach a log
+  }
+  // forge makes --out a folder: a key typed as --out must not become a folder name
+  if (o.build && (LONG_HEX.test(basename(o.out)) || !/^[A-Za-z0-9._-]+$/.test(basename(o.out)))) {
+    throw new Refusal('--out is refused before the build: its last name holds a run of 16 hex digits or a character outside letters, digits, ".", "-" and "_" (withheld)');
   }
   return o;
 }
@@ -128,8 +137,14 @@ function mask(buf, immutables) {
 
 // An endpoint is named by its host only: a keyed provider carries its key in the URL path or query.
 const hostOf = (url) => { try { return new URL(url).host; } catch { return 'an unparsable URL'; } };
-// an error text may quote the configured value itself (with or without a scheme): it is replaced by its host
-const short = (s, url) => String(s ?? '').split(url).join(hostOf(url)).replace(/https?:\/\/\S+/g, (u) => hostOf(u)).slice(0, 160);
+const endpointOf = (id) => process.env[`PC_RPC_${id}`] || DEFAULT_RPC[id];
+// A node's text goes through the one filter of the demo readers, told both endpoints before any call (a node may echo
+// the other chain's URL): each URL becomes its host, its path, query, segments and query values of 8 characters or more
+// are withheld, then printable ASCII only. fetch's own error quotes a value that is not a URL, which the filter is not
+// told: that value is replaced by its host first.
+const FILTER = textFilter();
+for (const id of Object.keys(DEFAULT_RPC)) FILTER.add(endpointOf(id));
+const short = (s, url) => FILTER.printable(String(s ?? '').split(url).join(hostOf(url)), 160);
 
 async function rpc(url, method, params) {
   let r;
@@ -177,7 +192,7 @@ async function main() {
   // the head.
   const chains = {};
   for (const id of [...new Set(entries.map((e) => e.chain))]) {
-    const url = process.env[`PC_RPC_${id}`] || DEFAULT_RPC[id];
+    const url = endpointOf(id);
     const said = Number.parseInt(await rpc(url, 'eth_chainId', []), 16);
     if (said !== id) throw new Refusal(`the RPC for chain ${id} (${hostOf(url)}) answers chain ${said}`);
     const block = Math.max(0, Number.parseInt(await rpc(url, 'eth_blockNumber', []), 16) - 8);

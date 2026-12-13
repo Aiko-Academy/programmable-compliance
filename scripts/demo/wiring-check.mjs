@@ -76,8 +76,9 @@
 //     executor, a DVN of a ULN config) is 12 zero bytes, then the address; isDefaultSendLibrary() is exactly the word 0
 //     or 1;
 //   - the owner's eth_getCode answer is hex data of whole bytes: "0x" or zero bytes only is no code (an EOA), and so is
-//     an EIP-7702 delegation designator, 0xef0100 and exactly 20 bytes (an EOA with a delegation: a WARN line, or a
-//     difference under --require-contract-owner); any other byte is code; "0x0" is not whole bytes;
+//     an EIP-7702 delegation designator, 0xef0100 and exactly 20 bytes, letter case aside (an EOA with a delegation: a
+//     WARN line, or a difference under --require-contract-owner); any other answer that starts with 0xef, letter case
+//     aside, is a failed read (EIP-3541 forbids deploying such code); any other byte is code; "0x0" is not whole bytes;
 //   - eth_blockNumber, and each log's blockNumber and logIndex, are quantities (0x and hex digits), and the head is not
 //     below composersFromBlock (a replay of nothing is a failed read); an eth_getLogs answer is a list; each ComposerSet
 //     log has ComposerSet's topic0, the adapter's address (letter case aside), a topics[1] of 12 zero bytes then an
@@ -368,10 +369,12 @@ for (const c of CHAINS) {
     const delegate = addrOf(words(await ethCall(c.rpc, ENDPOINT, SEL.delegates + word(adapter)))[0]);
     say(lc(owner) === lc(delegate), 'adapter delegate equals adapter owner');
     // whole bytes, else a failed read ("0x0" included); "0x" or zero bytes only is no code, and an EIP-7702 delegation
-    // designator (0xef0100 and exactly 20 bytes) is an EOA that delegates its execution, never a contract
+    // designator (0xef0100 and exactly 20 bytes, letter case aside) is an EOA that delegates its execution, never a
+    // contract; any other answer that starts with 0xef is a failed read: EIP-3541 forbids deploying such code
     const code = await rpcCall(c.rpc, 'eth_getCode', [owner, 'latest']);
     if (typeof code !== 'string' || !HEX_DATA.test(code)) throw new Error('the eth_getCode answer for the owner is not hex data of whole bytes (not printed)');
-    const delegated = /^0xef0100[0-9a-fA-F]{40}$/.test(code);
+    const delegated = /^0xef0100[0-9a-f]{40}$/i.test(code);
+    if (!delegated && /^0xef/i.test(code)) throw new Error('the eth_getCode answer for the owner starts with 0xef, which no code can (not printed)');
     const ownerIsContract = !delegated && !/^0x(?:00)*$/.test(code);
     const eoa = delegated ? 'an EOA with an EIP-7702 delegation' : 'an EOA';
     if (flag('--require-contract-owner')) say(ownerIsContract, `owner ${owner} is a contract (multisig or timelock)${ownerIsContract ? '' : `: it is ${eoa}`}`);

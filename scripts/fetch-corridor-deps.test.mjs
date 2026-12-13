@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync, execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, realpathSync, readdirSync, lstatSync, chmodSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, realpathSync, readdirSync, lstatSync, chmodSync, symlinkSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join, dirname, relative, sep } from 'node:path';
@@ -708,4 +708,162 @@ test('R2b-3d item 4 (S2): fetching, every git call runs without the caller\'s va
     assert.equal(git(join(f.proj, 'lib', 'repo'), 'rev-parse', 'HEAD'), f.commit, 'the checkout is not the pinned commit');
     eachCall(calls(), 'fetching', { strict: false });
   } finally { f.cleanup(); }
+});
+
+// ======================================================================= R2b-2m (the lead's rulings of 2026-12-12)
+
+// ------------------------------------------------------ R2b-2m, ruling 4: an empty option value needs a value (M4)
+// M4 of the R2b-2k code review: --pins '' and --root '' were refused as `unknown argument: "--pins"`, calling a known
+// option unknown. Lead's ruling 4: an empty value is refused as needing a value, naming the option.
+test('--pins \'\' and --root \'\' are refused as needing a value, naming the option, never as an unknown argument, nothing read, created or fetched (R2b-2m, ruling 4)', () => {
+  const f = valueFixture();
+  try {
+    const cases = [
+      ['--pins', ['--pins', '']],
+      ['--pins', ['--pins', '', '--check']],
+      ['--pins', ['--check', '--pins', '']],
+      ['--pins', ['--pins', '', '--root', f.proj]],
+      ['--pins', ['--root', f.proj, '--pins', '', '--check']],
+      ['--root', ['--root', '']],
+      ['--root', ['--root', '', '--check']],
+      ['--root', ['--pins', f.pinsFile, '--root', '']],
+      ['--root', ['--check', '--pins', f.pinsFile, '--root', '']],
+    ];
+    for (const [option, args] of cases) {
+      const label = JSON.stringify(args.map((a) => a.split(f.d).join('<the fixture>')));
+      const before = readdirSync(f.work).sort();
+      const r = f.run(args);
+      assert.equal(r.status, 2, `${label}: exit 2 (stderr: ${r.stderr})`);
+      assert.ok(r.stderr.includes(option), `${label}: the refusal names ${option} (stderr: ${r.stderr})`);
+      assert.match(r.stderr, NEEDS_VALUE, `${label}: the refusal says ${option} needs a value (stderr: ${r.stderr})`);
+      assert.doesNotMatch(r.stderr, /unknown argument/, `${label}: refused as needing a value, not as an unknown argument (stderr: ${r.stderr})`);
+      assert.doesNotMatch(r.stderr, /pins file|not an existing folder/, `${label}: refused before the pins file or the root is read (stderr: ${r.stderr})`);
+      assert.deepEqual(readdirSync(f.work).sort(), before, `${label}: nothing created in the working folder`);
+      assert.ok(!existsSync(join(f.proj, 'lib')), `${label}: nothing fetched`);
+    }
+  } finally { f.cleanup(); }
+});
+
+// ------------------------------------- R2b-2m, ruling 3: an error under an existing --root prints a code, never a path
+// M3 of the R2b-2k code review and Q1 of its security review: the generic catch printed e.message, so a filesystem
+// error under an existing --root named the root's path ("EACCES: permission denied, mkdir '<root>/lib/.fetch-...'",
+// "ENOTDIR: not a directory, rename '<root>/lib/.fetch-...' -> '<root>/lib/thing'", measured 2026-12-13 on c4b2af4), and
+// a failing tar or git was named with its stderr, which may carry the folder it ran in. Lead's ruling 3: the generic
+// catch prints a code only (e.code), and a failing tar or git its exit status, never e.message nor the tool's stderr. The
+// root is an existing folder named by a 64-hex or a base64url marker drawn at run time; no part of it, and no path under
+// the fixture, may be printed. The tar and git that fail are stand-ins first on PATH (local, no network), whose stderr
+// names the folder they ran in and a marker of their own.
+
+/** valueFixture() with an existing --root named by `m` under the working folder, and pins of one dependency (`which`:
+ *  0 the npm tarball, 1 the git repository). */
+function rootFixture(m, which) {
+  const f = valueFixture();
+  const root = join(f.work, m);
+  mkdirSync(root);
+  const pins = join(f.work, 'pins-one.json');
+  writeFileSync(pins, JSON.stringify({ dependencies: [f.pins.dependencies[which]] }));
+  return { ...f, root, pinsOne: pins };
+}
+/** A stand-in `name` in `dir` that writes to stderr the folder it ran in, its -C argument and `marker`, and exits `status`. */
+function failingTool(dir, name, marker, status) {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, name), [
+    '#!/bin/sh',
+    'c=""; p=""; for a in "$@"; do if [ "$p" = "-C" ]; then c="$a"; fi; p="$a"; done',
+    `echo "${name}: cannot work in '$PWD' (-C '$c'): ${marker}" >&2`,
+    `exit ${status}`,
+    '',
+  ].join('\n'), { mode: 0o755 });
+}
+/** No part of any marker, no path under the fixture, no stack: the refusal carries a code or a status, nothing else of the error. */
+function assertNoPath(r, markers, f, label) {
+  assertNoValue(r, markers, f, label);
+  assert.doesNotMatch(r.stderr, STACK_LINE, `${label}: a refusal, not a stack trace (stderr: ${veiledAll(r.stderr, markers, f)})`);
+  assert.doesNotMatch(r.stderr, /'\//, `${label}: a quoted absolute path is printed (stderr: ${veiledAll(r.stderr, markers, f)})`);
+}
+const STATUS = (n) => new RegExp(`\\b(?:status|exit(?:ed)?|code)\\b\\D{0,24}\\b${n}\\b`, 'i');
+
+test('a filesystem error under an existing --root prints its code, never the path: a read-only lib/ (EACCES) and a rename onto a dangling link in place of the destination (ENOTDIR), the root named by a 64-hex or a base64url marker (R2b-2m, ruling 3)', { skip: process.getuid?.() === 0 && 'root ignores a read-only folder' }, () => {
+  for (const [what, draw] of MARKERS) {
+    for (const [kind, plant, code] of [
+      ['a read-only lib/', (f) => { mkdirSync(join(f.root, 'lib')); chmodSync(join(f.root, 'lib'), 0o555); }, /EACCES/],
+      ['a dangling link in place of lib/thing', (f) => { mkdirSync(join(f.root, 'lib')); symlinkSync(join(f.d, 'no-such-target'), join(f.root, 'lib', 'thing')); }, /ENOTDIR/],
+    ]) {
+      const m = draw();
+      const f = rootFixture(m, 0);
+      try {
+        plant(f);
+        const label = `--root ${what}, ${kind}`;
+        const r = f.run(['--pins', f.pinsOne, '--root', m]);
+        assert.notEqual(r.status, 0, `${label}: refused, exit not 0 (stderr: ${veiledAll(r.stderr, [m], f)})`);
+        assert.match(r.stderr, code, `${label}: the refusal gives the code ${code} (stderr: ${veiledAll(r.stderr, [m], f)})`);
+        assertNoPath(r, [m], f, label);
+        assert.doesNotMatch(r.stderr, /permission denied|not a directory/i, `${label}: the refusal carries e.message, not the code only (stderr: ${veiledAll(r.stderr, [m], f)})`);
+        assert.ok(!existsSync(join(f.root, 'lib', 'thing', 'contracts')), `${label}: nothing fetched`);
+      } finally {
+        try { chmodSync(join(f.root, 'lib'), 0o755); } catch { /* absent */ }
+        f.cleanup();
+      }
+    }
+  }
+});
+
+test('a tar that fails is named by its exit status, never its stderr nor the folder it ran in: a stand-in tar exits 2, its stderr naming the staging folder under a --root named by a marker (R2b-2m, ruling 3)', () => {
+  for (const [what, draw] of MARKERS) {
+    const m = draw();
+    const f = rootFixture(m, 0);
+    try {
+      const own = base64urlMarker();
+      failingTool(join(f.d, 'tool-shim'), 'tar', own, 2);
+      const label = `--root ${what}, tar exits 2`;
+      const r = spawnSync(process.execPath, [SCRIPT, '--pins', f.pinsOne, '--root', m], {
+        cwd: f.work, encoding: 'utf8', timeout: 60000,
+        env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', PATH: `${join(f.d, 'tool-shim')}:${process.env.PATH}` },
+      });
+      assert.notEqual(r.status, 0, `${label}: refused, exit not 0 (stderr: ${veiledAll(r.stderr, [m, own], f)})`);
+      assert.match(r.stderr, /\btar\b/, `${label}: the refusal says tar failed (stderr: ${veiledAll(r.stderr, [m, own], f)})`);
+      assert.match(r.stderr, STATUS(2), `${label}: the refusal names tar's exit status 2 (stderr: ${veiledAll(r.stderr, [m, own], f)})`);
+      assert.doesNotMatch(r.stderr, /cannot work in/, `${label}: tar's stderr is printed (stderr: ${veiledAll(r.stderr, [m, own], f)})`);
+      assertNoPath(r, [m, own], f, label);
+      assert.ok(!existsSync(join(f.root, 'lib', 'thing')), `${label}: nothing fetched`);
+    } finally { f.cleanup(); }
+  }
+});
+
+test('a git that fails is named by its exit status, never its stderr nor the folder it ran in: a stand-in git exits 128, its stderr naming the staging folder under a --root named by a marker (R2b-2m, ruling 3)', () => {
+  for (const [what, draw] of MARKERS) {
+    const m = draw();
+    const f = rootFixture(m, 1);
+    try {
+      const own = base64urlMarker();
+      failingTool(join(f.d, 'tool-shim'), 'git', own, 128);
+      const label = `--root ${what}, git exits 128`;
+      const r = spawnSync(process.execPath, [SCRIPT, '--pins', f.pinsOne, '--root', m], {
+        cwd: f.work, encoding: 'utf8', timeout: 60000,
+        env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', PATH: `${join(f.d, 'tool-shim')}:${process.env.PATH}` },
+      });
+      assert.notEqual(r.status, 0, `${label}: refused, exit not 0 (stderr: ${veiledAll(r.stderr, [m, own], f)})`);
+      assert.match(r.stderr, /\bgit\b/, `${label}: the refusal says git failed (stderr: ${veiledAll(r.stderr, [m, own], f)})`);
+      assert.match(r.stderr, STATUS(128), `${label}: the refusal names git's exit status 128 (stderr: ${veiledAll(r.stderr, [m, own], f)})`);
+      assert.doesNotMatch(r.stderr, /cannot work in/, `${label}: git's stderr is printed (stderr: ${veiledAll(r.stderr, [m, own], f)})`);
+      assertNoPath(r, [m, own], f, label);
+      assert.ok(!existsSync(join(f.root, 'lib', 'repo')), `${label}: nothing fetched`);
+    } finally { f.cleanup(); }
+  }
+});
+
+test('control: the same fixtures fetch under a --root named by a marker when nothing fails (the npm tarball and the git repository), and print no part of it (R2b-2m, ruling 3)', () => {
+  for (const [what, draw] of MARKERS) {
+    for (const which of [0, 1]) {
+      const m = draw();
+      const f = rootFixture(m, which);
+      try {
+        const r = f.run(['--pins', f.pinsOne, '--root', m]);
+        const label = `--root ${what}, ${f.pins.dependencies[which].name}`;
+        assert.equal(r.status, 0, `${label}: fetched (stderr: ${veiledAll(r.stderr, [m], f)})`);
+        assert.ok(existsSync(join(f.root, f.pins.dependencies[which].dest)), `${label}: the destination is there`);
+        assertNoValue(r, [m], f, label);
+      } finally { f.cleanup(); }
+    }
+  }
 });

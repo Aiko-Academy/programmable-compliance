@@ -3081,3 +3081,55 @@ test('corridor-env refuses a lower-case key with digits or a short padded base64
     assert.ok(r.stderr.includes('--bogus'), `control: --bogus is named whole (stderr: ${r.stderr})`);
   } finally { rmSync(tree, { recursive: true, force: true }); }
 });
+
+// ============================ R2b-2m, ruling 6: --broadcast given last, or followed by a "--" argument, needs a value
+// Q3 of the R2b-2k security review: --broadcast took the next word as its file even when that word was another option
+// ("--broadcast --execute" read --execute as forge's file, and swallowed it), and given last it was refused as "needs a
+// file". Lead's ruling 6: --broadcast followed by a "--" argument, or given last, needs a value (exit 2), as the other
+// options of these scripts do (check-bytecode-corridor's --reference and --out, fetch-corridor-deps' --pins and --root):
+// the refusal names --broadcast and says it needs a value, never "unknown option", the word after it never shown,
+// nothing read on chain, nothing printed on stdout, nothing written.
+const NEEDS_VALUE = /\b(?:needs?|requires?|needing|wants?) (?:a |its )?value\b|\bwithout (?:a |its )?value\b|\bmissing (?:a |its )?value\b|\bno value\b/i;
+
+test('command line: --broadcast given last, or followed by a "--" argument (--execute, --broadcast, a 64-hex or a base64url key after --), needs a value: exit 2, --broadcast named, never an unknown option, the word after it never shown, nothing read or written (R2b-2m, ruling 6)', async () => {
+  const x = await wrapperSgdRun();
+  try {
+    const before = x.bytes();
+    const hex = randomBytes(32).toString('hex');
+    const key = withoutHexRun(() => { for (;;) { const v = randomBytes(32).toString('base64url'); if (!v.startsWith('-')) return v; } });
+    const cases = [
+      ['given last, after --execute', [x.w.step, x.log, '--execute', '--broadcast']],
+      ['given last, without --execute', [x.w.step, x.log, '--broadcast']],
+      ['followed by --execute', [x.w.step, x.log, '--broadcast', '--execute']],
+      ['followed by --execute, before the step', ['--broadcast', '--execute', x.w.step, x.log]],
+      ['followed by --broadcast <file>', [x.w.step, x.log, '--broadcast', '--broadcast', x.own, '--execute']],
+      ['followed by -- and 64 hex digits', [x.w.step, x.log, '--broadcast', `--${hex}`, '--execute']],
+      ['followed by -- and a base64url key', [x.w.step, x.log, '--broadcast', `--${key}`]],
+      ['on pin, followed by --execute', ['pin', '--broadcast', '--execute']],
+    ];
+    for (const [what, args] of cases) {
+      x.w.chain.reads = [];
+      const r = await cliRun(x.tree, args, x.env);
+      const shown = (s) => veil(veil(s, hex), key);
+      assert.equal(r.status, 2, `${what}: exit 2 (stdout: ${shown(r.stdout).slice(0, 200)}; stderr: ${shown(r.stderr)})`);
+      assert.match(r.stderr, REFUSED, `${what}: a refusal line (stderr: ${shown(r.stderr)})`);
+      assert.ok(r.stderr.includes('--broadcast'), `${what}: the refusal names --broadcast (stderr: ${shown(r.stderr)})`);
+      assert.match(r.stderr, NEEDS_VALUE, `${what}: the refusal says --broadcast needs a value (stderr: ${shown(r.stderr)})`);
+      assert.doesNotMatch(r.stderr, /unknown option/, `${what}: refused as needing a value, not as an unknown option (stderr: ${shown(r.stderr)})`);
+      for (const v of [hex, key]) assert.equal(partsShown(`${r.stdout}${r.stderr}`, v).length, 0, `${what}: stdout or stderr shows part of the word after --broadcast: ${shown(`${r.stdout}${r.stderr}`)}`);
+      assert.equal(r.stdout, '', `${what}: nothing on stdout (stdout: ${shown(r.stdout).slice(0, 200)})`);
+      assert.equal(x.w.chain.reads.length, 0, `${what}: refused before anything is read on chain (${x.w.chain.reads.length} read(s))`);
+      assert.deepEqual(x.bytes(), before, `${what}: tracker and pin as they were`);
+    }
+  } finally { await x.done(); }
+});
+
+test('control: --broadcast <file> still records the named file\'s leads beside the refusals of ruling 6, wherever it stands (R2b-2m, ruling 6)', async () => {
+  const x = await wrapperSgdRun();
+  try {
+    const r = await cliRun(x.tree, ['--broadcast', x.own, x.w.step, x.log, '--execute'], x.env);
+    assert.equal(r.status, 0, `--broadcast <file> before the step, exit 0 (stderr: ${r.stderr})`);
+    const p = JSON.parse(readFileSync(join(x.tree, PIN_REL), 'utf8'));
+    eqAddr(p.successor[ARBITRUM].WRAP_SGD, x.w.NEW, 'the successor in the pin');
+  } finally { await x.done(); }
+});

@@ -83,7 +83,8 @@
 // Readings of unit R2b-2l round 2 (the security review of 239cb9e9 and the folded R2b-2n items; the lead's rulings of
 // 2026-12-12), open to contest:
 // - S1: a successor's eth_getCode answer /^0xef0100[0-9a-fA-F]{40}$/ (an EIP-7702 delegation designator) is no code:
-//   refused (exit 2), the successor named, nothing written.
+//   refused (exit 2), the successor named, nothing written. R2b-2m, ruling 9 (at the end of this file): the designator
+//   is matched letter case aside, and any other answer starting with 0xef is a failed read, never code.
 // - R2b-2n 4: a successor's eth_getCode answer is hex data of whole bytes: "0x600" (an odd number of digits) is a failed
 //   read, refused (exit 2), the successor named, nothing written; never read as code.
 // - S3: said() is the one filter of the three readers: each PC_RPC value keeps its host; its whole URL, its path, each
@@ -2476,5 +2477,77 @@ for (const [what, pathsOf, textOf, secretsOf, kept] of ECHOED_PARTS) {
         assertNothingWritten(before, tree, what);
       } finally { await hub.close(); }
     });
+  });
+}
+
+// ══ R2b-2m, ruling 9: the EIP-7702 designator matched letter case aside; any other 0xef answer a failed read ════════
+// Carried from R2b-2l round 2: record-generation matched /^0xef0100[0-9a-fA-F]{40}$/ in lower case only, so "0xEF0100"
+// and a delegate address read as code, and so did any other answer starting with 0xef. Lead's ruling 9 (2026-12-12):
+// the designator is matched case-insensitively ("0xEF0100" and 40 hex digits is an EOA with a delegation: no code, the
+// refusal the lower-case designator gets), and any other eth_getCode answer starting with 0xef, letter case aside, is a
+// failed read, never code (EIP-3541 forbids deploying code that starts with 0xef): refused (exit 2), the successor
+// named, nothing written, the answer never printed. The node answers it for the return receiver, a successor on
+// Sepolia; the tails are drawn at run time.
+const efTail = (n) => randomBytes(n).toString('hex');
+/** The record (--execute) of a world whose node answers `code` for the return receiver; whether its files are unchanged. */
+async function recordWithCode(code) {
+  let out = null;
+  await withWorld({
+    mutateWorld: (w) => { w.chains[SEP].opts.getCode = (address, truth) => (address === lc(NEW.RETURN_RECEIVER) ? code : truth); },
+    witness: async (urls) => assert.equal(await rpcCall(urls[SEP], 'eth_getCode', [NEW.RETURN_RECEIVER, 'latest']), code, 'fixture: the node answers the code under test'),
+  }, async ({ urls, tree }) => {
+    const before = snapshot(tree);
+    const r = await record(tree, urls, ['--execute']);
+    let unchanged = true;
+    try { assertNothingWritten(before, tree, 'written?'); } catch { unchanged = false; }
+    out = { r, unchanged };
+  });
+  return out;
+}
+const refusalLine = (r) => r.out.split('\n').find((l) => REFUSED.test(l)) ?? null;
+
+const DESIGNATORS_ANY_CASE = [
+  ['"0xEF0100" and a delegate address in lower-case hex digits', `0xEF0100${lc(STRANGER).slice(2)}`],
+  ['"0xEF0100" and a delegate address in upper-case hex digits', `0xEF0100${STRANGER.slice(2).toUpperCase()}`],
+  ['"0xeF0100" (mixed case) and a delegate address', `0xeF0100${lc(STRANGER).slice(2)}`],
+];
+test('R2b-2m ruling 9: record-generation refuses a successor whose eth_getCode answer is an EIP-7702 designator in any letter case ("0xEF0100", "0xeF0100", the address in either case) with the refusal the lower-case designator gets: no code, the successor named, nothing written', async () => {
+  const control = await recordWithCode(`0xef0100${lc(STRANGER).slice(2)}`);
+  assert.equal(control.r.status, 2, `control: the lower-case designator is refused (exit 2): ${control.r.out}`);
+  const expected = refusalLine(control.r);
+  assert.ok(expected && /no code/.test(expected), `control: the lower-case designator's refusal says there is no code: ${control.r.out}`);
+  assert.ok(control.unchanged, 'control: nothing written');
+  for (const [what, code] of DESIGNATORS_ANY_CASE) {
+    assert.match(code, /^0xef0100[0-9a-f]{40}$/i, `fixture: ${what} is a designator, letter case aside`);
+    const { r, unchanged } = await recordWithCode(code);
+    assert.equal(r.status, 2, `${what}: exit 2: ${r.out}`);
+    assert.equal(refusalLine(r), expected, `${what}: the refusal the lower-case designator gets: ${r.out}`);
+    assert.ok(unchanged, `${what}: nothing written`);
+  }
+});
+
+// [what, draw returning [the answer, the part of it that must not be printed]]
+const EF_ANSWERS = [
+  ['0xef0100 then 21 bytes (longer than a delegation designator)', () => { const t = efTail(21); return [`0xef0100${t}`, t]; }],
+  ['0xef0100 then 19 bytes (shorter than a delegation designator)', () => { const t = efTail(19); return [`0xef0100${t}`, t]; }],
+  ['0xef0101 then 20 bytes (another prefix)', () => { const t = efTail(20); return [`0xef0101${t}`, t]; }],
+  ['"0xEF0100" then 21 bytes in upper-case hex digits', () => { const t = efTail(21).toUpperCase(); return [`0xEF0100${t}`, t]; }],
+  ['0xef00 then an EOF container\'s bytes (EIP-3540)', () => { const t = efTail(24); return [`0xef0001${t}`, t]; }],
+  ['0xef then 32 bytes', () => { const t = efTail(32); return [`0xef${t}`, t]; }],
+  ['"0xEF" alone', () => ['0xEF', null]],
+];
+for (const [what, drawCode] of EF_ANSWERS) {
+  test(`R2b-2m ruling 9: record-generation refuses a successor whose eth_getCode answer is ${what}: a failed read, never code; it names the successor, prints no part of the answer and writes nothing`, async () => {
+    const [code, secret] = drawCode();
+    assert.match(code, /^0xef/i, 'fixture: an answer starting with 0xef');
+    assert.doesNotMatch(code, /^0xef0100[0-9a-f]{40}$/i, 'fixture: not a delegation designator');
+    const { r, unchanged } = await recordWithCode(code);
+    assert.equal(r.status, 2, `${what}: exit 2, never read as code: ${r.out}`);
+    assert.match(r.out, REFUSED, `${what}: "${NAME}: refused: <reason>": ${r.out}`);
+    assert.ok([NEW.RETURN_RECEIVER, 'RETURN_RECEIVER'].some((n) => lc(r.out).includes(lc(n))), `${what}: the refusal names the successor: ${r.out}`);
+    if (secret) {
+      for (let i = 0; i + 16 <= secret.length; i++) assert.ok(!lc(r.out).includes(lc(secret.slice(i, i + 16))), `${what}: 16 hex digits of the answer are printed: ${r.out}`);
+    }
+    assert.ok(unchanged, `${what}: nothing written`);
   });
 }

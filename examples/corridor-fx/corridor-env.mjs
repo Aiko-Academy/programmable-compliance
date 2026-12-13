@@ -16,9 +16,12 @@
 // A refusal names an argument by the rule of ./shown.mjs (a key typed by mistake, or expanded by the shell from a
 // variable, must not reach a log): an empty argument as ""; a bare word as typed only when it is kebab without a digit,
 // an environment name holding an underscore, or one of this script's own names without an underscore (PAYER,
-// BENEFICIARY: OWN_NAMES below); a pair NAME=value whole only when NAME is name-shaped and the value empty or an
-// address, "NAME"=<value withheld> when only NAME is; anything else is withheld, saying why. A shape is no proof that a
-// word holds no secret.
+// BENEFICIARY: OWN_NAMES below); a pair NAME=value as typed when NAME has one of these shapes and the value is empty or
+// an address, "NAME"=<value withheld> when NAME has one of these shapes and the value is not; the mixed shape is
+// /^[A-Za-z]+(?:[_-][A-Za-z]+)+$/ (letters only in each segment, 40 characters at most); a part before "=" of the mixed
+// shape only and an address after it: the pair as typed; a part before "=" of the mixed shape only and a value that is
+// empty or not an address after it: the pair withheld whole; anything else is withheld, saying why. A shape is no proof
+// that a word holds no secret.
 // What is printed goes to eval: every value printed is an address (0x and 40 hex digits). A tracker value that is not
 // one is refused, naming its variable; an absent or null tracker value is not printed.
 import { readFileSync } from 'node:fs';
