@@ -121,6 +121,34 @@ function copyTree(tree) {
   symlinkSync(join(ROOT, 'node_modules'), join(tree, 'node_modules'));
 }
 
+// R2b-3d: run-step checks the solc 0.8.28 forge runs against test-layerzero/solc-pin.json before any key (the owner's
+// pin, 2026-12-12). The fixture's HOME holds a fake one where svm installs it, <home>/.svm/0.8.28/solc-0.8.28 (the fake
+// forge never runs it), and the tree's record of this platform carries that fake's sha256.
+const FAKE_SOLC = '#!/bin/sh\n# the fake solc 0.8.28 of the seam witness\necho fake solc of the seam witness\n';
+function installFakeSolc(home, tree) {
+  const svm = join(home, '.svm');
+  const dir = join(svm, '0.8.28');
+  for (const d of [svm, dir]) { if (!existsSync(d)) mkdirSync(d); chmodSync(d, 0o755); }
+  const bin = join(dir, 'solc-0.8.28');
+  writeFileSync(bin, FAKE_SOLC);
+  chmodSync(bin, 0o755);
+  const p = join(tree, 'test-layerzero', 'solc-pin.json');
+  const record = JSON.parse(readFileSync(p, 'utf8'));
+  record.solc = { ...(record.solc ?? {}), [`${process.platform}-${process.arch}`]: {
+    version: '0.8.28', sha256: sha256(FAKE_SOLC),
+    list: `https://binaries.soliditylang.org/${process.platform === 'darwin' ? 'macosx-amd64' : 'linux-amd64'}/list.json`,
+  } };
+  writeFileSync(p, json(record));
+  chmodSync(p, 0o644);
+}
+
+/** R2b-3d (the developer's flake): git 2.54's automatic maintenance, run after a commit, may pack and remove loose objects
+ *  while run-step's tree walk reads them; the fixture repository turns it off in its own config before its first commit. */
+function noAutoMaintenance(dir, home) {
+  git(dir, home, ['config', 'maintenance.auto', 'false']);
+  git(dir, home, ['config', 'gc.auto', '0']);
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // The chain: a stub JSON-RPC server. eth_sendRawTransaction mines the signer's CREATE at its current nonce.
 
@@ -324,10 +352,12 @@ async function seamRun({ broadcast = true } = {}) {
 
     // the tree, its pin written by apply('pin') from the tree's tracker, committed, then sealed at that commit
     copyTree(repo);
+    installFakeSolc(home, repo);
     const tracker = JSON.parse(readFileSync(join(repo, TRACKER_REL), 'utf8'));
     const { pin } = await apply({ step: 'pin', pin: null, tracker });
     writeFileSync(join(repo, PIN_REL), json(pin));
     git(repo, home, ['init', '-q', '--initial-branch=main']);
+    noAutoMaintenance(repo, home);
     writeFileSync(join(repo, '.git', 'info', 'exclude'), 'node_modules\n**/lib/fixture-dep/\n');
     git(repo, home, ['add', '-A']);
     git(repo, home, ['commit', '-q', '--no-verify', '-m', 'fixture']);

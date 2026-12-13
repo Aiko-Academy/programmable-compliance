@@ -34,6 +34,9 @@ function treeOf(dir) {
   return createHash('sha256').update(rows.join('\n')).digest('hex');
 }
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } }).trim();
+// R2b-3d: automatic maintenance off in each repository the fixtures commit in, before its first commit (git 2.54 may
+// repack and prune loose objects after a commit while another process reads them)
+const noAutoMaintenance = (cwd) => { git(cwd, 'config', 'maintenance.auto', 'false'); git(cwd, 'config', 'gc.auto', '0'); };
 
 // A fresh project folder, an npm-like tarball (package/...) and a git repository with one commit.
 function fixture() {
@@ -49,6 +52,7 @@ function fixture() {
   mkdirSync(join(repo, 'evm'), { recursive: true });
   writeFileSync(join(repo, 'evm', 'Lib.sol'), '// SPDX-License-Identifier: MIT\npragma solidity ^0.8.0;\nlibrary Lib {}\n');
   git(repo, 'init', '-q', '-b', 'main');
+  noAutoMaintenance(repo);
   git(repo, 'add', 'evm/Lib.sol');
   git(repo, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'one');
   const commit = git(repo, 'rev-parse', 'HEAD');
@@ -254,6 +258,7 @@ test('git variables of the caller (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE) never
     const other = join(f.d, 'other');
     mkdirSync(other);
     git(other, 'init', '-q');
+    noAutoMaintenance(other);
     writeFileSync(join(other, 'a.txt'), 'a\n');
     git(other, 'add', 'a.txt');
     git(other, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'a');
@@ -293,6 +298,7 @@ test('--check starts no git inside a nested gitlink of a git dependency, and ask
     mkdirSync(nested);
     writeFileSync(join(nested, 'README.md'), 'a git folder an account prepared elsewhere\n');
     git(nested, 'init', '-q', '-b', 'main');
+    noAutoMaintenance(nested);
     git(nested, 'add', 'README.md');
     git(nested, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'nested');
     git(nested, 'config', 'filter.record.clean', `${recorder} filter`);
@@ -600,5 +606,106 @@ test('control: --pins <file> and --root <an existing folder> still run from anot
     assert.ok(existsSync(join(f.proj, 'lib', 'thing', 'contracts', 'Thing.sol')), 'the tarball is unpacked under --root');
     const check = f.run(['--check', '--pins', f.pinsFile, '--root', f.proj]);
     assert.equal(check.status, 0, check.stdout + check.stderr);
+  } finally { f.cleanup(); }
+});
+
+// R2b-3d, item 4 (S2, S2c, QC; measured 2026-12-12 21:1x UTC, git 2.54.0): fetch-corridor-deps ran git with the caller's
+// whole environment and, but for its status, without run-step's -c overrides; git ls-files (the tracked check at the
+// top of the project) runs the core.fsmonitor the project's own config names. Contract: every git call of --check runs as
+// run-step runs git: the environment PATH, HOME, GIT_NO_LAZY_FETCH=1, GIT_CONFIG_GLOBAL=/dev/null, GIT_CONFIG_NOSYSTEM=1,
+// GIT_OPTIONAL_LOCKS=0 and nothing else of the caller's, and -c core.fsmonitor=false, -c core.excludesFile=/dev/null,
+// -c core.attributesFile=/dev/null before the subcommand. Fetching, the same, except that GIT_NO_LAZY_FETCH and
+// GIT_OPTIONAL_LOCKS are not asked (measured: with GIT_NO_LAZY_FETCH=1 the checkout after a blob:none fetch stops, "could
+// not fetch ... from promisor remote"; the lead rules whether fetching keeps its lazy fetch).
+const GIT_ALLOWED = new Set(['PATH', 'HOME', 'GIT_NO_LAZY_FETCH', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', 'GIT_OPTIONAL_LOCKS',
+  ...(process.platform === 'darwin' ? ['__CF_USER_TEXT_ENCODING'] : [])]);
+const GIT_OVERRIDES = ['core.fsmonitor=false', 'core.excludesFile=/dev/null', 'core.attributesFile=/dev/null'];
+
+/** The -c settings git takes before its subcommand in `argv`. */
+function settingsBeforeSubcommand(argv) {
+  const out = [];
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '-c') { out.push(argv[++i]); continue; }
+    if (argv[i] === '-C') { i++; continue; }
+    if (argv[i].startsWith('-')) continue;
+    break;
+  }
+  return out;
+}
+
+/** A git first on PATH in `dir` that records each call (folder, arguments, the names of its environment and four
+ *  values), then runs the real git. */
+function envRecordingGit(dir, log) {
+  const found = spawnSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8', env: { PATH: process.env.PATH } }).stdout.trim();
+  assert.ok(found.startsWith('/'), `fixture: no git on PATH (${found})`);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'git'), `#!${process.execPath}
+// a recording git of the fetch-corridor-deps witness (R2b-3d)
+const fs = require('fs'); const { spawnSync } = require('child_process');
+const e = process.env;
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ cwd: process.cwd(), argv: process.argv.slice(2), names: Object.keys(e).sort(),
+  values: { GIT_CONFIG_GLOBAL: e.GIT_CONFIG_GLOBAL ?? null, GIT_CONFIG_NOSYSTEM: e.GIT_CONFIG_NOSYSTEM ?? null, GIT_OPTIONAL_LOCKS: e.GIT_OPTIONAL_LOCKS ?? null, GIT_NO_LAZY_FETCH: e.GIT_NO_LAZY_FETCH ?? null } }) + '\\n');
+const r = spawnSync(${JSON.stringify(found)}, process.argv.slice(2), { stdio: 'inherit' });
+process.exit(r.status ?? 1);
+`, { mode: 0o755 });
+  return () => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+}
+
+/** The caller's decoys: none may reach git. */
+const decoysOf = (f) => ({
+  GIT_CONFIG_GLOBAL: join(f.d, 'decoy-global-config'), GIT_CONFIG_NOSYSTEM: '0',
+  PC_RPC_11155111: 'https://rpc.example.invalid/v2/a-decoy-of-the-caller', ENV_FILE: join(f.d, 'no-key-file'),
+});
+
+function eachCall(calls, label, { strict }) {
+  assert.ok(calls.length > 0, `${label}: the recording git logged no call, so the case witnesses nothing`);
+  for (const c of calls) {
+    const what = `${label}: git ${c.argv.join(' ')}`;
+    const extra = c.names.filter((n) => !GIT_ALLOWED.has(n));
+    const decoys = ['PC_RPC_11155111', 'ENV_FILE'].filter((n) => extra.includes(n));
+    assert.equal(extra.length, 0, `${what}: ran with ${extra.length} variable(s) of the caller in its environment, among them ${decoys.join(', ') || 'none of the decoys'}`);
+    assert.equal(c.values.GIT_CONFIG_GLOBAL, '/dev/null', `${what}: GIT_CONFIG_GLOBAL is ${c.values.GIT_CONFIG_GLOBAL}`);
+    assert.equal(c.values.GIT_CONFIG_NOSYSTEM, '1', `${what}: GIT_CONFIG_NOSYSTEM is ${c.values.GIT_CONFIG_NOSYSTEM}`);
+    if (strict) {
+      assert.equal(c.values.GIT_OPTIONAL_LOCKS, '0', `${what}: GIT_OPTIONAL_LOCKS is ${c.values.GIT_OPTIONAL_LOCKS}`);
+      assert.equal(c.values.GIT_NO_LAZY_FETCH, '1', `${what}: GIT_NO_LAZY_FETCH is ${c.values.GIT_NO_LAZY_FETCH}`);
+    }
+    const settings = settingsBeforeSubcommand(c.argv);
+    for (const o of GIT_OVERRIDES) assert.ok(settings.includes(o), `${what}: no -c ${o} before the subcommand`);
+  }
+}
+
+test('R2b-3d item 4 (S2, QC): every git call of --check runs with run-step\'s allowlisted environment and -c overrides, no variable of the caller reaching it; a core.fsmonitor in the project\'s own config never runs', () => {
+  const f = fixture();
+  try {
+    git(f.proj, 'init', '-q');
+    assert.equal(lancer(['--pins', f.pinsFile, '--root', f.proj]).status, 0, 'fixture: the fetch failed');
+    writeFileSync(decoysOf(f).GIT_CONFIG_GLOBAL, '[fixture]\n\tnote = the caller\'s global configuration\n');
+    const monitorLog = join(f.d, 'fsmonitor.log');
+    const monitor = join(f.d, 'fsmonitor');
+    writeFileSync(monitor, `#!${process.execPath}\nrequire('fs').appendFileSync(${JSON.stringify(monitorLog)}, 'ran\\n');\nprocess.exit(1);\n`, { mode: 0o700 });
+    git(f.proj, 'config', 'core.fsmonitor', monitor);
+    const monitorRuns = () => (existsSync(monitorLog) ? readFileSync(monitorLog, 'utf8').split('\n').filter(Boolean).length : 0);
+    // the witness: git ls-files at the top of the project, as fetch-corridor-deps ran it, runs the monitor
+    spawnSync('git', ['ls-files', '--', 'lib/thing'], { cwd: f.proj, env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } });
+    assert.ok(monitorRuns() > 0, 'fixture: git ls-files does not run the core.fsmonitor of the project\'s config, so the case witnesses nothing');
+    rmSync(monitorLog, { force: true });
+    const calls = envRecordingGit(join(f.d, 'git-shim'), join(f.d, 'git-calls.log'));
+    const r = lancer(['--pins', f.pinsFile, '--root', f.proj, '--check'], { ...decoysOf(f), PATH: `${join(f.d, 'git-shim')}:${process.env.PATH}` });
+    assert.equal(r.status, 0, `--check with the dependencies at their pins: ${r.stdout}${r.stderr}`);
+    eachCall(calls(), '--check', { strict: true });
+    assert.equal(monitorRuns(), 0, `the core.fsmonitor of the project's own config ran ${monitorRuns()} time(s) under --check`);
+  } finally { f.cleanup(); }
+});
+
+test('R2b-3d item 4 (S2): fetching, every git call runs without the caller\'s variables, with GIT_CONFIG_GLOBAL=/dev/null, GIT_CONFIG_NOSYSTEM=1 and the -c overrides; the pinned commit is still checked out', () => {
+  const f = fixture();
+  try {
+    writeFileSync(decoysOf(f).GIT_CONFIG_GLOBAL, '[fixture]\n\tnote = the caller\'s global configuration\n');
+    const calls = envRecordingGit(join(f.d, 'git-shim'), join(f.d, 'git-calls.log'));
+    const r = lancer(['--pins', f.pinsFile, '--root', f.proj], { ...decoysOf(f), PATH: `${join(f.d, 'git-shim')}:${process.env.PATH}` });
+    assert.equal(r.status, 0, `the fetch: ${r.stdout}${r.stderr}`);
+    assert.equal(git(join(f.proj, 'lib', 'repo'), 'rev-parse', 'HEAD'), f.commit, 'the checkout is not the pinned commit');
+    eachCall(calls(), 'fetching', { strict: false });
   } finally { f.cleanup(); }
 });

@@ -15,10 +15,13 @@
 // file is read, so that no folder is created under it. --pins or --root given last, or followed by another "--"
 // argument, is refused as needing a value.
 // Then: FOUNDRY_PROFILE=lz forge build
-import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync, renameSync, readdirSync, lstatSync, mkdtempSync, statSync } from 'node:fs';
+import {
+  readFileSync, writeFileSync, existsSync, mkdirSync, rmSync, renameSync, readdirSync, lstatSync, mkdtempSync, statSync, accessSync,
+  constants,
+} from 'node:fs';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { join, dirname, resolve, relative, sep } from 'node:path';
+import { join, dirname, resolve, relative, sep, delimiter, isAbsolute } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { shown, shownPath } from '../examples/corridor-fx/shown.mjs';
@@ -101,15 +104,29 @@ function treeDigest(dir) {
   return sha256(rows.join('\n'));
 }
 
-// git runs where it is told, never where the caller's environment points: the variables that name another repository,
-// work tree or index are dropped (a hook or an exported GIT_DIR would otherwise steer every command below).
-// The settings a parent passes down (git -c, GIT_CONFIG_COUNT and its keys) are dropped for the same reason: a url
-// rewrite there would send the fetch elsewhere.
-const GIT_LOCATION = /^GIT_(DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|COMMON_DIR|NAMESPACE|PREFIX|CEILING_DIRECTORIES|CONFIG_PARAMETERS|CONFIG_COUNT|CONFIG_KEY_\d+|CONFIG_VALUE_\d+)$/;
-const GIT_ENV = Object.fromEntries(Object.entries(process.env).filter(([k]) => !GIT_LOCATION.test(k)));
+// git runs as test-layerzero/run-step.mjs runs it, never where or how the caller's environment says: the first git of an
+// absolute folder of PATH (a relative entry would be read from the current folder), with the caller's PATH and HOME and
+// no other variable of the caller (GIT_DIR and its kin would steer every command below, GIT_CONFIG_PARAMETERS or
+// GIT_CONFIG_COUNT could rewrite the fetch's url, ENV_FILE and the PC_RPC_ values are none of git's business),
+// GIT_CONFIG_GLOBAL=/dev/null and GIT_CONFIG_NOSYSTEM=1 (no $HOME/.gitconfig or system file names a filter or an
+// fsmonitor), and -c core.fsmonitor=false, core.excludesFile=/dev/null and core.attributesFile=/dev/null before every
+// subcommand (git ls-files and git status run the core.fsmonitor a repository's own config names). --check also sets
+// GIT_NO_LAZY_FETCH=1 and GIT_OPTIONAL_LOCKS=0, as run-step does; fetching does not: its checkout after a blob:none fetch
+// reads the blobs by lazy fetch, and writes the index.
+const GIT_OVERRIDES = ['-c', 'core.fsmonitor=false', '-c', 'core.excludesFile=/dev/null', '-c', 'core.attributesFile=/dev/null'];
+let gitEnv = null;
 
+function setGitEnv(check) {
+  gitEnv = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', ...(check ? { GIT_NO_LAZY_FETCH: '1', GIT_OPTIONAL_LOCKS: '0' } : {}) };
+  for (const k of ['PATH', 'HOME']) if (process.env[k] !== undefined) gitEnv[k] = process.env[k];
+}
+
+let gitPath = null;
 function git(cwd, args) {
-  const r = spawnSync('git', args, { cwd, encoding: 'utf8', env: GIT_ENV });
+  gitPath ??= (process.env.PATH ?? '').split(delimiter).filter((d) => isAbsolute(d)).map((d) => join(d, 'git'))
+    .find((p) => { try { accessSync(p, constants.X_OK); return statSync(p).isFile(); } catch { return false; } });
+  if (!gitPath) fail('no git in the absolute folders of PATH');
+  const r = spawnSync(gitPath, [...GIT_OVERRIDES, ...args], { cwd, encoding: 'utf8', env: gitEnv });
   return { ok: r.status === 0, out: (r.stdout ?? '').trim(), err: (r.stderr ?? '').trim() };
 }
 
@@ -140,7 +157,7 @@ function stateOf(root, dep) {
   if (!head.ok || head.out !== dep.commit) return { state: 'other', why: `${dep.dest} is at ${head.out || 'no commit'}, pin is ${dep.commit}` };
   // no fsmonitor hook asked, and no git started in a nested gitlink (a .git file written in its folder would name a git
   // folder whose filters git would run); a nested gitlink whose HEAD moved is still listed
-  const dirty = git(dest, ['-c', 'core.fsmonitor=false', 'status', '--porcelain', '--ignored', '--ignore-submodules=dirty']);
+  const dirty = git(dest, ['status', '--porcelain', '--ignored', '--ignore-submodules=dirty']);
   if (!dirty.ok || dirty.out) return { state: 'other', why: `${dep.dest} has local changes` };
   return { state: 'pinned' };
 }
@@ -196,6 +213,7 @@ function fetchGit(dep, staging) {
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
+  setGitEnv(opts.check);
   const deps = readPins(opts.pins);
   for (const dep of deps) { checkDest(dep); checkPin(dep); }
   let problems = 0;

@@ -20,19 +20,24 @@
 // A variable of the caller's environment named like a key, or whose name holds PRIVATE_KEY or MNEMONIC, is removed.
 // Only the addresses are printed. The temporary folder is removed when the command ends, and a folder left by a helper
 // that died is removed at the next start. Exit: the command's code; 2 on a refusal, before anything runs.
-// ethers, which encrypts the keystores in this process, is loaded only by loadEthers below, once the folder of the
-// ethers package and the folders of its dependencies, and everything inside them, have passed the walk, before any key
-// is read: node_modules/ lies outside git's view. Imported as a module (for cheminSur and fichierSur), this file loads
-// no ethers.
+// ethers, which encrypts the keystores in this process, is loaded only by loadEthers below, before any key is read,
+// once node_modules matches its record, scripts/ethers-closure.json (every package of ethers' closure in
+// package-lock.json by the digest of its files, written by scripts/ethers-closure.mjs after `npm ci --ignore-scripts`),
+// and the folder of the ethers package and the folders of its dependencies, and everything inside them, have passed the
+// walk: node_modules/ lies outside git's view. Imported as a module (for cheminSur and fichierSur), this file loads no
+// ethers.
 import { spawn } from 'node:child_process';
 import { lstatSync, statSync, mkdtempSync, writeFileSync, readFileSync, rmSync, realpathSync, readdirSync, readlinkSync } from 'node:fs';
 import { tmpdir, constants } from 'node:os';
 import { join, dirname, basename, sep, isAbsolute } from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, createHash } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { cleDepuis } from '../examples/corridor-fx/key-file.mjs';
 
 const LIENS_MAX = 8;
+// the record of node_modules loadEthers checks, and the folder its package keys (node_modules/<name>) are read from
+const MODULES_RECORD = 'scripts/ethers-closure.json';
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 // the variables ws reads at load before it requires its optional modules bufferutil and utf-8-validate
 const WS_OPTIONAL_OFF = ['WS_NO_BUFFER_UTIL', 'WS_NO_UTF_8_VALIDATE'];
 
@@ -171,22 +176,85 @@ function insidePackage(root) {
   }
 }
 
-/** Loads ethers under rule F (trust rule F; it is the code that holds the decrypted key): the folder of the ethers
- *  package this module resolves, then the folder of each package of that ethers' package.json dependencies as resolved
- *  from its physical folder (a copy nested in ethers/node_modules first), each walked by cheminSur and then inside
- *  (insidePackage), before any module of them loads. ethers is then imported from the entry node resolves, which must
- *  lie in the folder walked, with WS_NO_BUFFER_UTIL and WS_NO_UTF_8_VALIDATE at "1" for the time of the import (ws
- *  then requires no optional module). Throws an Error naming the entry and the reason; returns the ethers module.
- *  test-layerzero/run-step.mjs loads ethers through it. */
+/** The digest of the package folder `dir` that scripts/ethers-closure.json records: the sha256 (hex) of the lines
+ *  "F <path> <sha256 of the file's bytes>" for each regular file and "L <path> <the link's target>" for each link, at any
+ *  depth (a nested node_modules included, a link never followed), <path> relative to `dir` with "/", a folder adding no
+ *  line of its own, the lines sorted (JavaScript's default sort) and joined with "\n". Throws on an entry that is neither
+ *  a file, a folder nor a link (a FIFO is never read). scripts/ethers-closure.mjs writes the record with it. */
+export function packageDigest(dir) {
+  const rows = [];
+  const walk = (d, rel) => {
+    for (const name of readdirSync(d)) {
+      const p = join(d, name), r = rel ? `${rel}/${name}` : name;
+      const s = lstatSync(p);
+      if (s.isSymbolicLink()) rows.push(`L ${r} ${readlinkSync(p)}`);
+      else if (s.isDirectory()) walk(p, r);
+      else if (s.isFile()) rows.push(`F ${r} ${createHash('sha256').update(readFileSync(p)).digest('hex')}`);
+      else throw new Error(`${p} is neither a file, a folder nor a link`);
+    }
+  };
+  walk(dir, '');
+  rows.sort();
+  return createHash('sha256').update(rows.join('\n')).digest('hex');
+}
+
+/** node_modules against its record, scripts/ethers-closure.json (read under rule F: its folder walked by cheminSur, a
+ *  regular file of root or this user that group and others cannot write): every package it names, node_modules/<name>
+ *  from the top of this tree, walked by cheminSur, has the recorded digest (packageDigest). Returns the physical folders
+ *  of the recorded packages. Throws an Error naming the package or the record, never a file's content. */
+function recordedPackages() {
+  const uid = typeof process.getuid === 'function' ? process.getuid() : null;
+  let file;
+  try { file = fichierSur(join(ROOT, MODULES_RECORD)); } catch (e) { throw new Error(`${e.message} (the folder of ${MODULES_RECORD})`); }
+  let s;
+  try { s = lstatSync(file); } catch { throw new Error(`${MODULES_RECORD} is absent: node_modules is checked against it before ethers loads`); }
+  if (!s.isFile()) throw new Error(`${MODULES_RECORD} is not a regular file`);
+  if (uid !== null && s.uid !== 0 && s.uid !== uid) throw new Error(`${MODULES_RECORD} belongs to another user`);
+  if (s.mode & 0o022) throw new Error(`${MODULES_RECORD} is writable by group or others`);
+  let packages;
+  try { packages = JSON.parse(readFileSync(file, 'utf8')).packages; } catch { throw new Error(`${MODULES_RECORD} cannot be read as JSON`); }
+  if (packages === null || typeof packages !== 'object' || Array.isArray(packages)) throw new Error(`${MODULES_RECORD} holds no packages object`);
+  const folders = [];
+  for (const [key, entry] of Object.entries(packages)) {
+    const parts = key.split('/');
+    if (parts[0] !== 'node_modules' || parts.length < 2 || parts.some((x) => !x || x === '.' || x === '..')) {
+      throw new Error(`${MODULES_RECORD} names a package outside node_modules/`);
+    }
+    const name = key.slice(key.lastIndexOf('node_modules/') + 'node_modules/'.length);
+    if (!/^[0-9a-f]{64}$/.test(entry?.digest ?? '')) throw new Error(`the package ${name} has no digest of 64 hex digits in ${MODULES_RECORD}`);
+    let folder, digest;
+    try { folder = cheminSur(join(ROOT, key)); } catch (e) { throw new Error(`${e.message} (the package ${name} of ${MODULES_RECORD})`); }
+    try { digest = packageDigest(folder); } catch (e) { throw new Error(`${e.message} (the package ${name} of ${MODULES_RECORD})`); }
+    if (digest !== entry.digest) throw new Error(`the package ${name} (${key}) differs from ${MODULES_RECORD}: a file was changed, added or removed`);
+    folders.push(folder);
+  }
+  return folders;
+}
+
+/** Loads ethers under rule F (trust rule F; it is the code that holds the decrypted key): node_modules against its
+ *  record (recordedPackages), then the folder of the ethers package this module resolves, then the folder of each
+ *  package of that ethers' package.json dependencies as resolved from its physical folder (a copy nested in
+ *  ethers/node_modules first), each walked by cheminSur and then inside (insidePackage), and each lying in a package
+ *  folder the record names, before any module of them loads. ethers is then imported from the entry node resolves,
+ *  which must lie in the folder walked, with WS_NO_BUFFER_UTIL and WS_NO_UTF_8_VALIDATE at "1" for the time of the
+ *  import (ws then requires no optional module). Throws an Error naming the entry and the reason; returns the ethers
+ *  module. test-layerzero/run-step.mjs loads ethers through it. */
 export async function loadEthers() {
-  const ethers = cheminSur(packageFolder('ethers', dirname(fileURLToPath(import.meta.url))));
+  const recorded = recordedPackages();
+  const held = (name, folder) => {
+    if (!recorded.some((r) => folder === r || folder.startsWith(r + sep))) {
+      throw new Error(`the package ${name} (${folder}) lies in no package folder ${MODULES_RECORD} records`);
+    }
+    return folder;
+  };
+  const ethers = held('ethers', cheminSur(packageFolder('ethers', dirname(fileURLToPath(import.meta.url)))));
   insidePackage(ethers);
   const manifest = join(ethers, 'package.json');
   let dependencies;
   try { dependencies = Object.keys(JSON.parse(readFileSync(manifest, 'utf8')).dependencies ?? {}); } catch {
     throw new Error(`${manifest} cannot be read as JSON`);
   }
-  for (const name of dependencies) insidePackage(cheminSur(packageFolder(name, ethers)));
+  for (const name of dependencies) insidePackage(held(name, cheminSur(packageFolder(name, ethers))));
   let entry;
   try { entry = realpathSync(fileURLToPath(import.meta.resolve('ethers'))); } catch {
     throw new Error(`ethers does not resolve to a file from ${dirname(fileURLToPath(import.meta.url))}`);

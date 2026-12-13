@@ -1,0 +1,20 @@
+{
+  "note": "The solc binary forge runs under profile lz, by platform as node names it (process.platform-process.arch): the version, its sha256 as the official list at \"list\" gives it, and that list's URL. test-layerzero/run-step.mjs checks the binary svm installed against it before any key, then hands forge --use <that binary> --offline. The macOS build is one universal binary (arm64 and x86_64); the official linux-arm64 list has no 0.8.28.",
+  "solc": {
+    "darwin-arm64": {
+      "version": "0.8.28",
+      "sha256": "81515b0e53deaa266d549545ccaac0a5a96e6d4e8201c77f673b2c710976d9ea",
+      "list": "https://binaries.soliditylang.org/macosx-amd64/list.json"
+    },
+    "darwin-x64": {
+      "version": "0.8.28",
+      "sha256": "81515b0e53deaa266d549545ccaac0a5a96e6d4e8201c77f673b2c710976d9ea",
+      "list": "https://binaries.soliditylang.org/macosx-amd64/list.json"
+    },
+    "linux-x64": {
+      "version": "0.8.28",
+      "sha256": "9a0fb7e0db2c0641dbae1c5cc645dc686820c83af516226abb1c0a2f76636f25",
+      "list": "https://binaries.soliditylang.org/linux-amd64/list.json"
+    }
+  }
+}

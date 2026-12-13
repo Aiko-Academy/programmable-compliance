@@ -9,10 +9,11 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
   mkdtempSync, mkdirSync, writeFileSync, chmodSync, existsSync, rmSync, readFileSync, realpathSync, symlinkSync, copyFileSync,
-  cpSync, readdirSync, lstatSync, appendFileSync, renameSync,
+  cpSync, readdirSync, lstatSync, appendFileSync, renameSync, readlinkSync,
 } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import { join, dirname, sep } from 'node:path';
+import { join, dirname, sep, isAbsolute } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Wallet } from 'ethers';
 
@@ -20,6 +21,79 @@ const RACINE = join(dirname(fileURLToPath(import.meta.url)), '..');
 const HELPER = join(RACINE, 'scripts', 'with-key.mjs');
 const A = Wallet.createRandom(), B = Wallet.createRandom();
 const hexOf = (w) => w.privateKey.slice(2);
+
+// R2b-3d, item 2: scripts/ethers-closure.json, the record of node_modules loadEthers checks before any module of ethers
+// loads and before any key: { "regenerate": "npm ci --ignore-scripts && node <a script of the repository> [arguments]",
+// "packages": { "<package-lock.json key, node_modules/<name>>": { "version": "<the lockfile's>", "digest": "<64 hex>" } } },
+// one entry per package of ethers' closure in package-lock.json (ethers, then the dependencies and optional dependencies
+// of each, resolved as node resolves them). digest: the sha256 (hex) of the lines "F <path> <sha256 of the file's bytes>"
+// for each regular file and "L <path> <the link's target as readlink gives it>" for each link, at any depth inside the
+// package's folder (a nested node_modules included), <path> relative to that folder with "/", a folder adding no line of
+// its own, the lines sorted (JavaScript's default sort) and joined with "\n". A package whose digest differs, a package
+// loadEthers walks that lies in no recorded package's folder, or no record: refused, naming the package (or the record),
+// never a file's content. The fixtures below write the record of what their node_modules holds.
+const MODULES_RECORD = 'scripts/ethers-closure.json';
+const sha256Hex = (data) => createHash('sha256').update(data).digest('hex');
+
+/** The digest of a package folder as the record's contract states it. */
+function packageDigest(dir) {
+  const rows = [];
+  const walk = (d, rel) => {
+    for (const name of readdirSync(d)) {
+      const p = join(d, name), r = rel ? `${rel}/${name}` : name;
+      const s = lstatSync(p);
+      if (s.isSymbolicLink()) rows.push(`L ${r} ${readlinkSync(p)}`);
+      else if (s.isDirectory()) walk(p, r);
+      else if (s.isFile()) rows.push(`F ${r} ${sha256Hex(readFileSync(p))}`);
+      else throw new Error(`fixture: ${p} is neither a file, a folder nor a link`);
+    }
+  };
+  walk(dir, '');
+  rows.sort();
+  return sha256Hex(rows.join('\n'));
+}
+
+/** ethers' closure in this worktree's package-lock.json: lockfile key to version. */
+function ethersClosure() {
+  const lock = JSON.parse(readFileSync(join(RACINE, 'package-lock.json'), 'utf8'));
+  const from = (at, name) => {
+    for (let p = at; ;) {
+      const key = `${p ? `${p}/` : ''}node_modules/${name}`;
+      if (lock.packages[key]) return key;
+      if (!p) return null;
+      const i = p.lastIndexOf('/node_modules/');
+      p = i < 0 ? '' : p.slice(0, i);
+    }
+  };
+  const closure = new Map();
+  const todo = [from('', 'ethers')];
+  while (todo.length) {
+    const key = todo.pop();
+    if (closure.has(key)) continue;
+    const entry = lock.packages[key];
+    closure.set(key, entry.version);
+    for (const name of Object.keys({ ...(entry.dependencies ?? {}), ...(entry.optionalDependencies ?? {}) })) {
+      const r = from(key, name);
+      if (r) todo.push(r);
+    }
+  }
+  return closure;
+}
+
+/** The record of `tree`'s node_modules as it lies now (ethers' closure, and `extra` package folders), mode 644. */
+function writeModulesRecord(tree, { extra = [] } = {}) {
+  const ours = join(RACINE, MODULES_RECORD);
+  const record = existsSync(ours) ? JSON.parse(readFileSync(ours, 'utf8')) : { note: 'fixture', regenerate: 'npm ci --ignore-scripts && node scripts/fixture.mjs' };
+  record.packages = {};
+  for (const [key, version] of ethersClosure()) record.packages[key] = { version, digest: packageDigest(join(tree, key)) };
+  for (const key of extra) {
+    record.packages[key] = { version: JSON.parse(readFileSync(join(tree, key, 'package.json'), 'utf8')).version, digest: packageDigest(join(tree, key)) };
+  }
+  const p = join(tree, MODULES_RECORD);
+  mkdirSync(dirname(p), { recursive: true });
+  writeFileSync(p, `${JSON.stringify(record, null, 2)}\n`);
+  chmodSync(p, 0o644);
+}
 
 function keyFile({ mode = 0o600, dirMode = 0o700, lines } = {}) {
   const d = mkdtempSync(join(tmpdir(), 'with-key-'));
@@ -440,16 +514,15 @@ function normalize(dir) {
 function ethersTree() {
   const base = walkBase();
   const tree = folder(join(base, 'tree'));
-  for (const rel of ['scripts/with-key.mjs', 'examples/corridor-fx/key-file.mjs']) {
-    mkdirSync(dirname(join(tree, rel)), { recursive: true });
-    copyFileSync(join(RACINE, rel), join(tree, rel));
-  }
+  // R2b-3d: every module of scripts/ and examples/corridor-fx/ (with-key may import one of its own for the record check)
+  copyModules(tree);
   const modules = folder(join(tree, 'node_modules'));
   for (const name of readdirSync(join(RACINE, 'node_modules'))) {
     if (name.startsWith('.')) continue; // npm's own lock file
     if (name === 'ethers') cpSync(join(RACINE, 'node_modules', name), join(modules, name), { recursive: true });
     else symlinkSync(join(RACINE, 'node_modules', name), join(modules, name));
   }
+  writeModulesRecord(tree); // R2b-3d: the record of what this tree's node_modules holds
   normalize(tree);
   const keys = folder(join(base, 'keys'));
   const f = join(keys, 'keys');
@@ -567,6 +640,9 @@ function plantedTree() {
   const ethers = join(modules, 'ethers');
   plantEthers(ethers, marker);
   plantNobleHashes(join(modules, '@noble', 'hashes'), marker);
+  // R2b-3d: the record of the planted copies, so that each case reaches the walk it tests (a planted file the record does
+  // not hold is refused by its own test, below); record() makes it again after a case changes node_modules
+  writeModulesRecord(tree);
   normalize(tree);
   const keys = folder(join(base, 'keys'));
   const f = join(keys, 'keys');
@@ -586,7 +662,7 @@ function plantedTree() {
     return { r, ran: existsSync(ran), keyRead: !existsSync(dead), out: r.stdout + r.stderr };
   };
   return {
-    base, tree, modules, ethers, keys, keyFile: f, marker, run,
+    base, tree, modules, ethers, keys, keyFile: f, marker, run, record: (opts) => writeModulesRecord(tree, opts),
     loaded: () => (existsSync(marker) ? readFileSync(marker, 'utf8').split('\n').filter(Boolean) : []),
     forget: () => rmSync(marker, { force: true }),
     cleanup: () => { spawnSync('chmod', ['-R', 'u+rwx', base]); rmSync(base, { recursive: true, force: true }); },
@@ -647,6 +723,7 @@ test('Q1: run directly, with-key walks the ethers it will load and each dependen
       mkdirSync(dirname(nested), { recursive: true });
       cpSync(join(fx.modules, '@noble', 'hashes'), nested, { recursive: true });
       plantNobleHashes(nested, fx.marker, 'nested @noble/hashes');
+      fx.record({ extra: ['node_modules/ethers/node_modules/@noble/hashes'] }); // R2b-3d
       normalize(fx.tree);
       try {
         fx.forget();
@@ -658,7 +735,7 @@ test('Q1: run directly, with-key walks the ethers it will load and each dependen
         let res;
         try { res = fx.run(); } finally { chmodSync(nested, 0o755); }
         refusedForFolder(fx, res, nested, 'the nested @noble/hashes group-writable');
-      } finally { spawnSync('chmod', ['-R', 'u+rwx', join(fx.ethers, 'node_modules')]); rmSync(join(fx.ethers, 'node_modules'), { recursive: true, force: true }); }
+      } finally { spawnSync('chmod', ['-R', 'u+rwx', join(fx.ethers, 'node_modules')]); rmSync(join(fx.ethers, 'node_modules'), { recursive: true, force: true }); fx.record(); }
     });
     fx.forget();
     const again = fx.run();
@@ -726,6 +803,7 @@ test('part 3, gap 2: run directly, with-key refuses a folder or a module inside 
       mkdirSync(dirname(nested), { recursive: true });
       cpSync(hashes, nested, { recursive: true });
       plantNobleHashes(nested, fx.marker, 'nested @noble/hashes');
+      fx.record({ extra: ['node_modules/ethers/node_modules/@noble/hashes'] }); // R2b-3d
       normalize(fx.tree);
       try {
         fx.forget();
@@ -738,7 +816,7 @@ test('part 3, gap 2: run directly, with-key refuses a folder or a module inside 
         let res;
         try { res = fx.run(); } finally { chmodSync(inner, 0o755); }
         refusedForFolder(fx, res, inner, 'esm inside the nested @noble/hashes group-writable', INSIDE);
-      } finally { spawnSync('chmod', ['-R', 'u+rwx', join(fx.ethers, 'node_modules')]); rmSync(join(fx.ethers, 'node_modules'), { recursive: true, force: true }); }
+      } finally { spawnSync('chmod', ['-R', 'u+rwx', join(fx.ethers, 'node_modules')]); rmSync(join(fx.ethers, 'node_modules'), { recursive: true, force: true }); fx.record(); }
     });
     fx.forget();
     const again = fx.run();
@@ -782,6 +860,7 @@ test('R3: a link inside ethers or inside a dependency of ethers that stays insid
     symlinkSync(join(esm, 'abi-inside'), join(esm, 'abi'));
     renameSync(join(hashesEsm, 'cryptoNode.js'), join(hashesEsm, 'cryptoNode-inside.js'));
     symlinkSync(join(hashesEsm, 'cryptoNode-inside.js'), join(hashesEsm, 'cryptoNode.js'));
+    fx.record(); // R2b-3d: the links recorded, so that the case reaches the link rule
     const res = fx.run();
     assert.equal(res.r.status, 0, `links that stay inside their package were refused (exit ${res.r.status}): ${res.out}`);
     assert.ok(res.ran && res.keyRead, `the command did not run or the key was not read: ${res.out}`);
@@ -837,6 +916,7 @@ test('R3: a link inside ethers or inside a dependency of ethers that leads outsi
       const fx = plantedTree();
       try {
         const link = set(fx);
+        fx.record(); // R2b-3d: the link recorded, so that the case reaches the link rule
         normalize(fx.tree);
         fx.forget();
         refusedForFolder(fx, fx.run(), link, label, 'a link that leads outside its package must be refused, naming it');
@@ -857,6 +937,7 @@ test("R3: an ethers whose entry resolves outside the folder walked (its package.
     delete pkg.exports;
     pkg.main = '../evil-ethers/index.mjs';
     writeFileSync(manifest, JSON.stringify(pkg, null, 2) + '\n');
+    fx.record(); // R2b-3d: the manifest recorded, so that the case reaches the entry check
     normalize(fx.tree);
     const resolved = spawnSync(process.execPath, ['--input-type=module', '-e', "process.stdout.write(import.meta.resolve('ethers'))"],
       { cwd: join(fx.tree, 'scripts'), encoding: 'utf8', env: { ...process.env } });
@@ -902,6 +983,7 @@ test('R4: run directly, with-key loads ethers with WS_NO_BUFFER_UTIL and WS_NO_U
   const fx = plantedTree();
   try {
     plantWs(fx.modules, fx.base, fx.marker);
+    fx.record(); // R2b-3d: the planted ws recorded, so that the case reaches the import
     normalize(fx.tree);
     // control: ethers imported from the tree without the variables loads the planted bufferutil, so the witness can say yes
     const direct = spawnSync(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(pathToFileURL(join(fx.ethers, 'lib.esm', 'index.js')).href)});`],
@@ -920,4 +1002,214 @@ test('R4: run directly, with-key loads ethers with WS_NO_BUFFER_UTIL and WS_NO_U
     assert.ok(!seen.includes(BUFFERUTIL_LOADED), `a bufferutil found above the tree loaded in with-key, the process that holds the decrypted key: WS_NO_BUFFER_UTIL was not "1" (${JSON.stringify(ws)})`);
     assert.deepEqual(ws.filter((l) => !l.endsWith(' ["1","1"]')), [], 'ws read WS_NO_BUFFER_UTIL and WS_NO_UTF_8_VALIDATE as something else than "1" when with-key loaded ethers');
   } finally { fx.cleanup(); }
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// R2b-3d, item 2 (measured 2026-12-12 21:1x UTC, node 20.20.2, npm from its cache): two fresh `npm ci --ignore-scripts` of
+// this package-lock.json give the same digest of each of the nine packages of ethers' closure, and this worktree's
+// node_modules gives it too. The record is checked against that closure, the lockfile's versions and this worktree's
+// node_modules; then with-key, run directly, refuses a node_modules that differs from its record.
+
+test('R2b-3d item 2: scripts/ethers-closure.json records exactly ethers\' closure in package-lock.json, each at the lockfile\'s version, each digest that of this worktree\'s node_modules (as npm ci --ignore-scripts leaves it), and the command that regenerates it, which run on a copy writes the same record', () => {
+  const p = join(RACINE, MODULES_RECORD);
+  assert.ok(existsSync(p), `${MODULES_RECORD} does not exist in this worktree`);
+  let record;
+  assert.doesNotThrow(() => { record = JSON.parse(readFileSync(p, 'utf8')); }, `${MODULES_RECORD} is not JSON`);
+  const closure = ethersClosure();
+  assert.ok(closure.size >= 2 && closure.has('node_modules/ethers'), 'fixture: the closure of ethers in package-lock.json is not read');
+  assert.deepEqual(Object.keys(record.packages ?? {}).sort(), [...closure.keys()].sort(), `${MODULES_RECORD} does not name exactly the packages of ethers' closure in package-lock.json`);
+  for (const [key, version] of closure) {
+    assert.equal(record.packages[key].version, version, `${key}: the recorded version is not the lockfile's`);
+    assert.equal(record.packages[key].digest, packageDigest(join(RACINE, key)), `${key}: the recorded digest is not that of this worktree's node_modules`);
+  }
+  const m = /^npm ci --ignore-scripts && node (\S+\.mjs)((?: \S+)*)$/.exec(record.regenerate ?? '');
+  assert.ok(m, `${MODULES_RECORD}: "regenerate" is not "npm ci --ignore-scripts && node <script> [arguments]": ${JSON.stringify(record.regenerate)}`);
+  // the node part of the command, run on a copy of the files it may read and of node_modules, writes the same record
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'with-key-closure-')));
+  try {
+    const tree = join(base, 'tree');
+    mkdirSync(tree);
+    for (const rel of ['package.json', 'package-lock.json']) copyFileSync(join(RACINE, rel), join(tree, rel));
+    for (const rel of ['scripts', join('examples', 'corridor-fx')]) {
+      mkdirSync(join(tree, rel), { recursive: true });
+      for (const name of readdirSync(join(RACINE, rel))) if (/\.(mjs|json)$/.test(name) && !name.endsWith('.test.mjs')) copyFileSync(join(RACINE, rel, name), join(tree, rel, name));
+    }
+    rmSync(join(tree, MODULES_RECORD), { force: true });
+    cpSync(join(RACINE, 'node_modules'), join(tree, 'node_modules'), { recursive: true });
+    const args = m[2].trim() ? m[2].trim().split(' ') : [];
+    const r = spawnSync(process.execPath, [join(tree, m[1]), ...args], { cwd: tree, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: base } });
+    assert.equal(r.status, 0, `the regenerate command exited ${r.status}: ${r.stdout}${r.stderr}`);
+    assert.ok(existsSync(join(tree, MODULES_RECORD)), `the regenerate command wrote no ${MODULES_RECORD}`);
+    assert.deepEqual(JSON.parse(readFileSync(join(tree, MODULES_RECORD), 'utf8')), record, `the regenerate command does not write ${MODULES_RECORD} as committed`);
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+test('R2b-3d item 2: run directly, with-key refuses, before any module of ethers loads and before any key, a node_modules that differs from its record (a file of ethers changed, a file added to @noble/hashes, a file of ws removed, a file of undici-types changed), a record without @noble/hashes, a record writable by group, or no record, naming the package or the record, never a file\'s content; the recorded tree runs', async (t) => {
+  const fx = plantedTree();
+  try {
+    const ok = fx.run();
+    assert.equal(ok.r.status, 0, `fixture: the planted and recorded tree does not run with-key (exit ${ok.r.status}): ${ok.out}`);
+    assert.ok(fx.loaded().some((l) => l.startsWith('ethers ')), `fixture: the planted ethers did not run: ${JSON.stringify(fx.loaded())}`);
+    const words = `PLANTED-CONTENT-${randomBytes(6).toString('hex')}`;
+    const refusedNaming = (res, named, what) => {
+      const { r, ran, keyRead, out } = res;
+      assert.equal(r.status, 2, `${what}: exit ${r.status}, a node_modules that differs from its record must be refused (exit 2): ${out}`);
+      assert.ok(!ran, `${what}: the command ran`);
+      assert.deepEqual(fx.loaded(), [], `${what}: a module of ethers or of a dependency ran before the refusal`);
+      assert.ok(!keyRead && !r.stderr.includes('signer '), `${what}: with-key read the keys before it refused`);
+      const last = r.stderr.trim().split('\n').at(-1) ?? '';
+      assert.match(last, /^with-key: refused: /, `${what}: the last line is not with-key's refusal: ${last}`);
+      assert.ok(named.some((n) => last.includes(n)), `${what}: the refusal names none of ${named.join(', ')}: ${last}`);
+      assert.ok(!out.includes(words), `${what}: the content of a file was shown`);
+    };
+    const cases = [
+      ['a file of ethers changed (lib.esm/_version.js, a line appended)', 'ethers', join(fx.ethers, 'lib.esm', '_version.js'), 'change'],
+      ['a file added to @noble/hashes (esm/added-by-the-witness.js)', '@noble/hashes', join(fx.modules, '@noble', 'hashes', 'esm', 'added-by-the-witness.js'), 'add'],
+      ['a file of ws removed (README.md)', 'ws', join(fx.modules, 'ws', 'README.md'), 'remove'],
+      ['a file of undici-types changed (README.md), a package of the closure ethers does not walk', 'undici-types', join(fx.modules, 'undici-types', 'README.md'), 'change'],
+    ];
+    for (const [what, pkg, file, how] of cases) {
+      await t.test(what, () => {
+        const before = existsSync(file) ? readFileSync(file) : null;
+        assert.ok(how === 'add' ? before === null : before !== null, `fixture: ${file} ${how === 'add' ? 'already exists' : 'does not exist'}`);
+        if (how === 'change') appendFileSync(file, `\n// ${words}\n`);
+        else if (how === 'add') writeFileSync(file, `// ${words}\n`);
+        else rmSync(file);
+        if (existsSync(file)) chmodSync(file, 0o644);
+        fx.forget();
+        let res;
+        try { res = fx.run(); } finally { if (before === null) rmSync(file, { force: true }); else { writeFileSync(file, before); chmodSync(file, 0o644); } }
+        refusedNaming(res, [pkg], what);
+      });
+    }
+    const record = join(fx.tree, MODULES_RECORD);
+    const saved = readFileSync(record);
+    await t.test('a record without the entry of @noble/hashes', () => {
+      const r = JSON.parse(saved.toString('utf8'));
+      assert.ok(r.packages?.['node_modules/@noble/hashes'], 'fixture: the record has no entry node_modules/@noble/hashes');
+      delete r.packages['node_modules/@noble/hashes'];
+      writeFileSync(record, `${JSON.stringify(r, null, 2)}\n`);
+      chmodSync(record, 0o644);
+      fx.forget();
+      let res;
+      try { res = fx.run(); } finally { writeFileSync(record, saved); chmodSync(record, 0o644); }
+      refusedNaming(res, ['@noble/hashes'], 'a record without @noble/hashes');
+    });
+    await t.test('the record writable by group (664)', () => {
+      chmodSync(record, 0o664);
+      fx.forget();
+      let res;
+      try { res = fx.run(); } finally { chmodSync(record, 0o644); }
+      refusedNaming(res, [record, MODULES_RECORD, 'ethers-closure.json'], 'the record writable by group');
+    });
+    await t.test('no record', () => {
+      rmSync(record);
+      fx.forget();
+      let res;
+      try { res = fx.run(); } finally { writeFileSync(record, saved); chmodSync(record, 0o644); }
+      refusedNaming(res, [record, MODULES_RECORD, 'ethers-closure.json'], 'no record');
+    });
+    fx.forget();
+    const again = fx.run();
+    assert.equal(again.r.status, 0, `the tree restored was refused (exit ${again.r.status}): ${again.out}`);
+  } finally { fx.cleanup(); }
+});
+
+// R2b-3d, item 4 (QC, S2c; measured 2026-12-12 21:1x UTC, git 2.54.0): git check-ignore without -c core.fsmonitor=false
+// runs the core.fsmonitor the repository's own config names. Contract: examples/corridor-fx/key-file.mjs runs its
+// check-ignore as run-step runs git: the environment PATH, HOME, GIT_NO_LAZY_FETCH=1, GIT_CONFIG_GLOBAL=/dev/null,
+// GIT_CONFIG_NOSYSTEM=1, GIT_OPTIONAL_LOCKS=0 and nothing else of the caller's, and -c core.fsmonitor=false,
+// -c core.excludesFile=/dev/null, -c core.attributesFile=/dev/null before the subcommand.
+const GIT_ALLOWED = new Set(['PATH', 'HOME', 'GIT_NO_LAZY_FETCH', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', 'GIT_OPTIONAL_LOCKS',
+  ...(process.platform === 'darwin' ? ['__CF_USER_TEXT_ENCODING'] : [])]);
+const GIT_OVERRIDES = ['core.fsmonitor=false', 'core.excludesFile=/dev/null', 'core.attributesFile=/dev/null'];
+
+/** The -c settings git takes before its subcommand in `argv`. */
+function settingsBeforeSubcommand(argv) {
+  const out = [];
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '-c') { out.push(argv[++i]); continue; }
+    if (argv[i] === '-C') { i++; continue; }
+    if (argv[i].startsWith('-')) continue;
+    break;
+  }
+  return out;
+}
+
+/** A git that records each call (folder, arguments, the names of its environment and four values), then runs the real git. */
+function envRecordingGit(dir, log) {
+  const found = spawnSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8', env: { PATH: process.env.PATH } }).stdout.trim();
+  assert.ok(isAbsolute(found), `fixture: no git on PATH (${found})`);
+  writeFileSync(join(dir, 'git'), `#!${process.execPath}
+// a recording git of the with-key witness (R2b-3d)
+const fs = require('fs'); const { spawnSync } = require('child_process');
+const e = process.env;
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ cwd: process.cwd(), argv: process.argv.slice(2), names: Object.keys(e).sort(),
+  values: { GIT_CONFIG_GLOBAL: e.GIT_CONFIG_GLOBAL ?? null, GIT_CONFIG_NOSYSTEM: e.GIT_CONFIG_NOSYSTEM ?? null, GIT_OPTIONAL_LOCKS: e.GIT_OPTIONAL_LOCKS ?? null, GIT_NO_LAZY_FETCH: e.GIT_NO_LAZY_FETCH ?? null } }) + '\\n');
+const r = spawnSync(${JSON.stringify(found)}, process.argv.slice(2), { stdio: 'inherit' });
+process.exit(r.status ?? 1);
+`);
+  chmodSync(join(dir, 'git'), 0o755);
+  return () => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+}
+
+test('R2b-3d item 4 (QC, S2c): with a key file inside the tree (ignored), key-file.mjs\'s git check-ignore runs with run-step\'s allowlisted environment and -c overrides: no variable of the caller reaches it, and a core.fsmonitor in the tree\'s own config never runs', () => {
+  const base = walkBase();
+  try {
+    const tree = folder(join(base, 'tree'), 0o755);
+    copyModules(tree);
+    symlinkSync(join(RACINE, 'node_modules'), join(tree, 'node_modules'));
+    writeModulesRecord(tree);
+    writeFileSync(join(tree, '.gitignore'), 'keys.env\nnode_modules\n');
+    const gitIn = (...args) => {
+      const r = spawnSync('git', args, { cwd: tree, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: base, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } });
+      assert.equal(r.status, 0, `fixture: git ${args.join(' ')}: ${r.stderr}`);
+      return r.stdout;
+    };
+    gitIn('init', '-q');
+    // automatic maintenance off before the first commit (git 2.54 may repack and prune loose objects after a commit)
+    gitIn('config', 'maintenance.auto', 'false');
+    gitIn('config', 'gc.auto', '0');
+    gitIn('add', '.gitignore', 'scripts', 'examples');
+    gitIn('-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-q', '--no-verify', '-m', 'fixture');
+    const keys = join(tree, 'keys.env');
+    writeFileSync(keys, `KEY_A=${A.privateKey}\n`);
+    chmodSync(keys, 0o600);
+    // a core.fsmonitor in the tree's own config, which check-ignore runs (the witness below)
+    const monitorLog = join(base, 'fsmonitor.log');
+    const monitor = join(base, 'fsmonitor');
+    writeFileSync(monitor, `#!${process.execPath}\nrequire('fs').appendFileSync(${JSON.stringify(monitorLog)}, 'ran\\n');\nprocess.exit(1);\n`);
+    chmodSync(monitor, 0o700);
+    gitIn('config', 'core.fsmonitor', monitor);
+    normalize(tree);
+    const monitorRuns = () => (existsSync(monitorLog) ? readFileSync(monitorLog, 'utf8').split('\n').filter(Boolean).length : 0);
+    spawnSync('git', ['check-ignore', '-q', '--', keys], { cwd: tree, env: { PATH: process.env.PATH, HOME: base, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } });
+    assert.ok(monitorRuns() > 0, 'fixture: git check-ignore does not run the core.fsmonitor of the tree\'s config, so the case witnesses nothing');
+    rmSync(monitorLog, { force: true });
+    const shimDir = folder(join(base, 'git-shim'), 0o755);
+    const calls = envRecordingGit(shimDir, join(base, 'git-calls.log'));
+    const decoyGlobal = join(base, 'decoy-global-config');
+    writeFileSync(decoyGlobal, '[fixture]\n\tnote = the caller\'s global configuration\n');
+    const tmp = folder(join(base, 'tmp'));
+    const marker = join(base, 'ran');
+    const r = spawnSync(process.execPath, [join(tree, 'scripts', 'with-key.mjs'), '--key-file', keys, '--key', 'KEY_A', '--',
+      process.execPath, '-e', `require('fs').writeFileSync(${JSON.stringify(marker)}, 'x')`], {
+      cwd: base, encoding: 'utf8',
+      env: { ...process.env, PATH: `${shimDir}:${process.env.PATH}`, TMPDIR: tmp, GIT_CONFIG_GLOBAL: decoyGlobal, GIT_CONFIG_NOSYSTEM: '0',
+        PC_RPC_11155111: 'https://rpc.example.invalid/v2/a-decoy-of-the-caller', ENV_FILE: keys },
+    });
+    assert.equal(r.status, 0, `with-key refused the key file the tree ignores (exit ${r.status}): ${r.stdout}${r.stderr}`);
+    assert.ok(existsSync(marker), 'the command did not run');
+    const checks = calls().filter((c) => c.argv.includes('check-ignore'));
+    assert.ok(checks.length > 0, `the recording git logged no check-ignore: ${JSON.stringify(calls().map((c) => c.argv))}`);
+    for (const c of checks) {
+      const extra = c.names.filter((n) => !GIT_ALLOWED.has(n));
+      const decoys = ['PC_RPC_11155111', 'ENV_FILE'].filter((n) => extra.includes(n));
+      assert.equal(extra.length, 0, `check-ignore ran with ${extra.length} variable(s) of the caller in its environment, among them ${decoys.join(', ') || 'none of the decoys'}`);
+      assert.deepEqual(c.values, { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1' }, `check-ignore ran with ${JSON.stringify(c.values)}`);
+      const settings = settingsBeforeSubcommand(c.argv);
+      for (const o of GIT_OVERRIDES) assert.ok(settings.includes(o), `check-ignore ran without -c ${o} before its subcommand: ${c.argv.join(' ')}`);
+    }
+    assert.equal(monitorRuns(), 0, `the core.fsmonitor of the tree's own config ran ${monitorRuns()} time(s) under with-key`);
+  } finally { spawnSync('chmod', ['-R', 'u+rwx', base]); rmSync(base, { recursive: true, force: true }); }
 });

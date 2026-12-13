@@ -14,15 +14,19 @@
 //      tree or forge folder whose path is not safe (scripts/with-key.mjs cheminSur), ENV_FILE resolved once to the
 //      physical path of the caller's file; a key file other than a regular file of this user with mode 600; a log
 //      folder of another mode than 700 or inside the tree; a .env at the top of the tree or a
-//      $HOME/.foundry/foundry.toml, whatever their type (forge reads both into its configuration); no forge on PATH, or
-//      one that is not a regular file of root or this user writable by no one else; a runner not at the top of its git
-//      tree; a git folder that git reads (the tree's, its common one, each submodule's and each git dependency's, found
-//      as git finds them and walked under rule F before git runs there) whose path is not safe, that holds a link, or a
-//      folder or file of another user or writable by group or others (modules/ included, other worktrees' folders under
-//      worktrees/ not walked), or that holds an objects/info/alternates file; a scripts/corridor-deps.json that cannot be
-//      read as its list of dependencies; another origin; a tracked file flagged assume-unchanged or skip-worktree; a
-//      remappings.txt at the top of the tree that git does not track, whatever its type (forge reads it beside
-//      foundry.toml);
+//      $HOME/.foundry/foundry.toml, whatever their type (forge reads both into its configuration); no forge, or no git,
+//      in the absolute folders of PATH, or one whose folder's path is not safe or that is not a regular file of root or
+//      this user writable by no one else (git is found once, before it runs anywhere, and run at that path); a runner
+//      not at the top of its git tree; a .git file (a linked worktree's, a submodule's) of another user or writable by
+//      group or others, or naming a path that is not UTF-8 (it and commondir are read as git reads them, a trailing CR
+//      or LF stripped and nothing else); a git folder that git reads (the tree's, its common one, each submodule's and
+//      each git dependency's, found as git finds them and walked under rule F before git runs there) whose path is not
+//      safe, that holds a link, or a folder or file of another user or writable by group or others (modules/ included,
+//      other worktrees' folders under worktrees/ not walked), that holds an objects/info/alternates file, or whose
+//      config or config.worktree holds an include or includeIf section, whatever its case; a scripts/corridor-deps.json
+//      that cannot be read as its list of dependencies; another origin; a tracked file flagged assume-unchanged or
+//      skip-worktree; a remappings.txt at the top of the tree that git does not track, whatever its type (forge reads it
+//      beside foundry.toml);
 //      a file other than the two trackers, the pin file and corridor-reference.json changed against HEAD (submodules
 //      included) or against the pin's source_commit (git without fsmonitor, without replace refs, without the caller's
 //      ignore or attributes file), or a source_commit that is not an ancestor of HEAD; in test-layerzero/, scripts/ and
@@ -32,29 +36,37 @@
 //      run-step from its commit and trees, each hashed against its id; a submodule, or a git dependency of
 //      scripts/corridor-deps.json, that is not checked out, that is not at the commit the tree records (the pins file
 //      pins) for it, that has an entry of its own index flagged, whose commit or trees do not hash to their ids, whose
-//      folder's path is not safe or that holds a folder of another user or writable by group or others (a nested
-//      gitlink's included), or whose folder is not that commit and nothing else, read from the disk (a file whose bytes
-//      differ, an entry the commit does not hold whatever rule ignores it, a nested gitlink's folder that is not empty):
+//      folder's path is not safe or that holds a folder or file of another user or writable by group or others (a
+//      nested gitlink's included), or whose folder is not that commit and nothing else, read from the disk (a file whose
+//      bytes differ, an entry the commit does not hold whatever rule ignores it, a nested gitlink's folder that is not
+//      empty):
 //      each submodule checked before git status, which starts no git in it (--ignore-submodules=dirty), nor does
 //      fetch-corridor-deps --check's in a git dependency; a lib/ that cannot be listed, or an entry directly under it
 //      that git does not track and scripts/corridor-deps.json does not name as a dependency's destination (forge maps
 //      every folder of lib/); git and fetch-corridor-deps --check run with PATH, HOME, GIT_NO_LAZY_FETCH=1,
 //      GIT_CONFIG_GLOBAL=/dev/null, GIT_CONFIG_NOSYSTEM=1 and GIT_OPTIONAL_LOCKS=0 only, whatever filter or command a git
 //      folder names;
-//      then the folder of the ethers package run-step loads, or of one of its dependencies, whose path
-//      is not safe, or a folder, file or link inside them that fails the rule (ethers is loaded only after that walk,
-//      and after the checks above of the tree against HEAD, its index and its submodules, by scripts/with-key.mjs
-//      loadEthers, ws's optional modules off); then, the table loaded: a step that is no row of it, a keyless check row,
-//      or a row carrying a field run-step does not implement (the handover rows' reads, witness and settings: not
-//      wired); for every chain the row reads, PC_RPC_<id> unset, not http(s), over http on another host than 127.0.0.1,
-//      ::1 or localhost, or answering another chain id; one of those four recorded files absent, a link, not a regular
-//      file of this user, or writable by group or others; a pinned dependency that fails
+//      then the solc 0.8.28 forge runs, found where svm installs it under HOME ($HOME/.svm, else the platform's data
+//      folder), whose folder's path is not safe, that is not a regular file of root or this user writable by no one
+//      else, or whose sha256 is not the one test-layerzero/solc-pin.json records for this platform (the official list's),
+//      or a platform that file does not record; then a node_modules that differs from scripts/ethers-closure.json (a
+//      package of ethers' closure whose files' digest is not the recorded one, or a package ethers loads lying in no
+//      recorded package's folder), or the folder of the ethers package run-step loads, or of one of its dependencies,
+//      whose path is not safe, or a folder, file or link inside them that fails the rule (ethers is loaded only after
+//      that walk, and after the checks above of the tree against HEAD, its index and its submodules, by
+//      scripts/with-key.mjs loadEthers, ws's optional modules off); then, the table loaded: a step that is no row of it,
+//      a keyless check row, or a row carrying a field run-step does not implement (the handover rows' reads, witness and
+//      settings: not wired); for every chain the row reads, PC_RPC_<id> unset, holding a "$", not http(s), over http on
+//      another host than 127.0.0.1, ::1 or localhost, or answering another chain id; one of those four recorded files
+//      absent, a link, not a regular file of this user, or writable by group or others; a pinned dependency that fails
 //      scripts/fetch-corridor-deps.mjs --check; for a row that creates a contract, its successor already recorded (C1),
 //      a broadcast log of the row that may have sent a transaction (C2), or an earlier row writing the same forge
-//      broadcast file whose successor is not recorded (C3); for a row that reads discovery.json, that file failing rule
-//      F-D (readDiscovery); a value the table refuses (a successor not recorded, a discovery list, a tracker value); a
-//      private tracker whose generations entries share a nonce or a successor, or whose replaced is not the pin's
-//      predecessor; a broadcast with source_commit null;
+//      broadcast file whose successor is not recorded as an address (C3); for a row that reads discovery.json, that file
+//      failing rule F-D (readDiscovery); a value the table refuses (a successor not recorded, a discovery list, a tracker
+//      value); a private tracker whose generations entries share a nonce or a successor, or whose replaced is not the
+//      pin's predecessor; a successor the row uses, its checks' included, that is not an address in the pin or that is a
+//      predecessor of the pin on either chain; a --key NAME that names a variable forge is handed (with-key would remove
+//      it from the broadcast's environment); a broadcast with source_commit null;
 //   2. derives the signer's address through scripts/with-key.mjs, which prints an address only;
 //   3. refuses unless, on the chains the row reads: the pending nonce equals the latest; SIGNER holds no code; the
 //      address a creating row makes at that nonce lies in no recorded file and holds no code on the other chain (C4);
@@ -64,8 +76,9 @@
 //      the chain's reused manager where the row reads MODEL_POLICY; and, on an identity row, no other address of the
 //      recorded files answers the ccid of ACCOUNT (X1);
 //   4. runs forge, at the absolute path found once on PATH, from an argv array, never through a shell:
-//      `forge script <script> --sig <function> --sender <address> --force` (--force: no artifact of out-lz/ or
-//      cache-lz/, which git ignores, is reused; Sepolia adds --legacy --gas-estimate-multiplier 900).
+//      `forge script <script> --sig <function> --sender <address> --force ... --use <solc> --offline` (--force: no
+//      artifact of out-lz/ or cache-lz/, which git ignores, is reused; Sepolia adds --legacy --gas-estimate-multiplier
+//      900; --use: the solc checked in 1, at its physical path; --offline: forge installs and downloads nothing).
 //      forge's environment, and with-key's, is an allowlist: PATH and HOME of the caller, TMPDIR at its physical path,
 //      then FOUNDRY_PROFILE=lz, the step chain's RPC in FOUNDRY_ETH_RPC_URL (`forge script` ignores ETH_RPC_URL), SIGNER
 //      and the row's variables (resolveEnv); every other variable of the caller is left out and named (its name only);
@@ -78,11 +91,13 @@
 // forge's output is shown and written to a new log, <UTC>-<step>-<chain id>-<sim|broadcast>.log, created with O_EXCL and
 // mode 600: a header `RUN-STEP step= chain= mode= head= source= signer= nonce= block= forge= files= env= token=`, forge's
 // output, `RUN-STEP exit= token=` as soon as forge ends (before the chain is read again), and a footer
-// `RUN-STEP exit= nonce_after= block_after= token=`. files= and env= are digests of the four recorded files and of the
-// step environment (each RPC by its host, discovery.json by its bytes); token= is drawn for each run, so a line forge
-// prints never passes for a footer.
+// `RUN-STEP exit= nonce_after= block_after= token=`, nonce_after read on "latest" and on "pending" (when they differ, no
+// footer is written: the log reads as one that may have sent a transaction). files= and env= are digests of the four
+// recorded files and of the step environment (each RPC by its host, discovery.json by its bytes); token= is drawn for
+// each run, so a line forge prints never passes for a footer.
 // Exit: forge's own code; 2 on a refusal, one stderr line `run-step: refused: <component>: <reason>` that never shows a
-// key or a URL (an RPC is named by its host only).
+// key or a URL (an RPC is named by its host only; a server's error text is shown in printable ASCII, every other
+// character as "?", 90 characters at most).
 import { spawn, spawnSync } from 'node:child_process';
 import {
   readFileSync, lstatSync, statSync, accessSync, readlinkSync, realpathSync, readdirSync, mkdirSync, chmodSync, openSync,
@@ -148,6 +163,9 @@ const GIT_FLAGS = ['--no-replace-objects', '--no-optional-locks', '-c', 'core.fs
   '-c', 'core.excludesFile=/dev/null', '-c', 'core.attributesFile=/dev/null'];
 // the pins file: the dependencies fetched into lib/, an npm tarball or a git checkout at its commit
 const PINS = 'scripts/corridor-deps.json';
+// the solc forge runs under profile lz (foundry.toml's solc_version), and the record of its sha256 by platform
+const SOLC_VERSION = '0.8.28';
+const SOLC_PIN = 'test-layerzero/solc-pin.json';
 const UTC = /^\d{4}-\d{2}-\d{2}T\d{6}\.\d{3}Z$/;
 const LINKS_MAX = 8;
 const uid = typeof process.getuid === 'function' ? process.getuid() : null;
@@ -162,7 +180,11 @@ const refuse = (component, reason) => { throw new Refusal(component, reason); };
 const hostOf = (url) => { try { return new URL(url).host; } catch { return 'an unparsable URL'; } };
 // an error text may quote the configured value itself (with or without a scheme): it is replaced by its host
 const noUrl = (s) => String(s ?? '').replace(/https?:\/\/\S+/g, (u) => hostOf(u)).slice(0, 160);
-const short = (s, url) => noUrl(url ? String(s ?? '').split(url).join(hostOf(url)) : s);
+// a server's error text (an RPC's, a fetch's) is printed with every character outside printable ASCII as "?" and cut at
+// 90 characters, once each URL in it is reduced to its host: no line, control sequence or reordering of a server's can
+// reach a terminal or a log
+const TEXT_MAX = 90;
+const short = (s, url) => noUrl(url ? String(s ?? '').split(url).join(hostOf(url)) : s).replace(/[^\x20-\x7e]/gu, '?').slice(0, TEXT_MAX);
 
 function parseArgs(argv) {
   const o = { step: null, key: null, broadcast: false };
@@ -199,6 +221,9 @@ function rowOf(table, id) {
 function rpcOf(chain) {
   const name = `PC_RPC_${chain}`;
   const url = need(name);
+  // forge 1.8.5 takes FOUNDRY_ETH_RPC_URL as written (measured), and test-layerzero/fork/ForkBase.sol refuses a "$" in
+  // the RPC all the same: so does run-step, whatever forge may do with one later
+  if (url.includes('$')) refuse(name, 'holds a "$"; an RPC is given as a plain URL, never through a variable (the value is not shown)');
   let endpoint = null;
   try { endpoint = new URL(url); } catch { /* refused below */ }
   if (!endpoint || (endpoint.protocol !== 'http:' && endpoint.protocol !== 'https:')) refuse(name, 'is not an http(s) URL');
@@ -272,39 +297,86 @@ function checkForgeSettings() {
   if (present(global)) refuse('config', `${global} exists: forge merges it into every project's configuration`);
 }
 
-/** forge, found once: the first absolute PATH folder holding an executable file of that name. Its folder is walked under
- *  rule F, a link is followed from an accepted folder only (in a sticky folder of root, only a link of root or this
- *  user), at most 8 times, and the file is a regular file of root or this user that no one else may write. Returns its
- *  physical path, the one both runs use and the header records. */
-function resolveForge() {
-  const found = (process.env.PATH ?? '').split(delimiter).filter((d) => isAbsolute(d)).map((d) => join(d, 'forge'))
+/** The solc SOLC_VERSION forge runs, where svm (forge's installer) puts it under HOME: $HOME/.svm when it exists, else
+ *  the platform's data folder ($HOME/Library/Application Support/svm on macOS, $HOME/.local/share/svm on Linux), then
+ *  <version>/solc-<version>. Its folder is walked under rule F (cheminSur), the file is a regular file of root or this
+ *  user that group and others cannot write, read through a descriptor opened without following a link, and its sha256
+ *  is the one test-layerzero/solc-pin.json records for this platform (a tracked file, read once checkTree has held it to
+ *  the index and HEAD; each sha256 there is the official list's). Returns its physical path: forge gets --use <it> and
+ *  --offline, so it runs that file and downloads nothing. Refused (solc) naming the version and the platform, a path
+ *  under HOME shown from ~ only. */
+function checkSolc() {
+  const platform = `${process.platform}-${process.arch}`;
+  const home = homedir();
+  let real = home;
+  try { real = realpathSync.native(home); } catch { /* the form given only */ }
+  const hide = (text) => (home.length > 1 ? text.split(real).join('~').split(home).join('~') : text);
+  const no = (reason) => refuse('solc', `solc ${SOLC_VERSION} for ${platform}: ${hide(reason)}`);
+  let record = null;
+  try { record = JSON.parse(readFileSync(join(TREE, SOLC_PIN), 'utf8')); } catch { no(`${SOLC_PIN} is absent or is not JSON`); }
+  const pinned = record?.solc?.[platform];
+  if (pinned === null || typeof pinned !== 'object') no(`${SOLC_PIN} records no solc for this platform`);
+  if (pinned.version !== SOLC_VERSION) no(`${SOLC_PIN} records another version for this platform`);
+  if (!/^[0-9a-f]{64}$/.test(pinned.sha256 ?? '')) no(`${SOLC_PIN} records no sha256 of 64 hex digits for this platform`);
+  const data = { darwin: ['Library', 'Application Support', 'svm'], linux: ['.local', 'share', 'svm'] }[process.platform];
+  const svm = present(join(home, '.svm')) ? join(home, '.svm') : data && join(home, ...data);
+  if (!svm) no('no svm folder is known on this platform');
+  let file;
+  try { file = fichierSur(join(svm, SOLC_VERSION, `solc-${SOLC_VERSION}`)); } catch (e) { no(e.message); }
+  let s;
+  try { s = lstatSync(file); } catch { no(`${file} is absent: forge installs it (svm), its sha256 then checked here`); }
+  if (!s.isFile()) no(`${file} is not a regular file`);
+  if (uid !== null && s.uid !== 0 && s.uid !== uid) no(`${file} belongs to another user`);
+  if (s.mode & 0o022) no(`${file} is writable by group or others`);
+  let fd;
+  try { fd = openSync(file, fsc.O_RDONLY | fsc.O_NOFOLLOW | fsc.O_NONBLOCK); } catch { no(`${file} cannot be read`); }
+  const hash = createHash('sha256');
+  try {
+    if (!fstatSync(fd).isFile()) no(`${file} is not a regular file`);
+    const buffer = Buffer.alloc(1 << 20);
+    for (let n; (n = readSync(fd, buffer, 0, buffer.length, null)) > 0;) hash.update(buffer.subarray(0, n));
+  } catch (e) { if (e instanceof Refusal) throw e; no(`${file} cannot be read`); } finally { closeSync(fd); }
+  if (hash.digest('hex') !== pinned.sha256) no(`${file} does not have the sha256 ${SOLC_PIN} records`);
+  return file;
+}
+
+/** A program, forge or git, found once: the first absolute PATH folder holding an executable file of that name (a
+ *  relative entry is never read). Its folder is walked under rule F, a link is followed from an accepted folder only (in
+ *  a sticky folder of root, only a link of root or this user), at most 8 times, and the file is a regular file of root
+ *  or this user that no one else may write. Returns its physical path: for forge the one both runs use and the header
+ *  records, for git the one every git call of run-step runs. Refused under the program's name. */
+function resolveProgram(name) {
+  const found = (process.env.PATH ?? '').split(delimiter).filter((d) => isAbsolute(d)).map((d) => join(d, name))
     .find((p) => { try { accessSync(p, fsc.X_OK); return statSync(p).isFile(); } catch { return false; } });
-  if (!found) refuse('forge', 'no executable forge in the absolute folders of PATH');
+  if (!found) refuse(name, `no executable ${name} in the absolute folders of PATH`);
   let path = found;
   for (let links = 0; ; links++) {
     let physical;
-    try { physical = fichierSur(path); } catch (e) { refuse('forge', e.message); }
+    try { physical = fichierSur(path); } catch (e) { refuse(name, e.message); }
     let s;
-    try { s = lstatSync(physical); } catch { refuse('forge', `${physical} cannot be read`); }
+    try { s = lstatSync(physical); } catch { refuse(name, `${physical} cannot be read`); }
     if (s.isSymbolicLink()) {
-      if (links >= LINKS_MAX) refuse('forge', `more than ${LINKS_MAX} links on the way to ${found}`);
+      if (links >= LINKS_MAX) refuse(name, `more than ${LINKS_MAX} links on the way to ${found}`);
       if ((lstatSync(dirname(physical)).mode & 0o022) && uid !== null && s.uid !== 0 && s.uid !== uid) {
-        refuse('forge', `${physical} is a link of another user in a folder others may write`);
+        refuse(name, `${physical} is a link of another user in a folder others may write`);
       }
       const target = readlinkSync(physical);
       // never join(): it would clean a `..` up lexically, and the walk takes it as the kernel does
       path = isAbsolute(target) ? target : `${dirname(physical)}${sep}${target}`;
       continue;
     }
-    if (!s.isFile()) refuse('forge', `${physical} is not a regular file`);
-    if (uid !== null && s.uid !== 0 && s.uid !== uid) refuse('forge', `${physical} belongs to another user`);
-    if (s.mode & 0o022) refuse('forge', `${physical} is writable by group or others`);
+    if (!s.isFile()) refuse(name, `${physical} is not a regular file`);
+    if (uid !== null && s.uid !== 0 && s.uid !== uid) refuse(name, `${physical} belongs to another user`);
+    if (s.mode & 0o022) refuse(name, `${physical} is writable by group or others`);
     return physical;
   }
 }
 
+// git, at the physical path resolveProgram found under rule F before the first git call
+let GIT = null;
+
 function git(args, cwd = TREE) {
-  const r = spawnSync('git', [...GIT_FLAGS, ...args], { cwd, encoding: 'utf8', env: GIT_ENV });
+  const r = spawnSync(GIT, [...GIT_FLAGS, ...args], { cwd, encoding: 'utf8', env: GIT_ENV });
   return r.status === 0 ? r.stdout : null;
 }
 
@@ -319,7 +391,7 @@ function blobOnDisk(abs, like) {
  *  fetch, and no hashing by git): a Map from id to { type, content }, an id the store lacks left out. null when git
  *  fails or prints what cannot be read. */
 function gitObjects(cwd, ids) {
-  const r = spawnSync('git', [...GIT_FLAGS, 'cat-file', '--batch'],
+  const r = spawnSync(GIT, [...GIT_FLAGS, 'cat-file', '--batch'],
     { cwd, env: GIT_ENV, input: `${ids.join('\n')}\n`, maxBuffer: 256 * 1024 * 1024 });
   if (r.status !== 0 || !r.stdout) return null;
   const out = r.stdout;
@@ -422,16 +494,33 @@ function insideGitFolder(root) {
   }
 }
 
+/** The path a .git file or a commondir file names, read as git reads it: its bytes, a trailing run of CR and LF
+ *  stripped and nothing else (a trailing space stays, and names another folder). Bytes that are not UTF-8 are refused:
+ *  read as text they would name another path than the one git opens. `file` is read once it has passed the rule. */
+function namedPath(file, reads) {
+  let bytes;
+  try { bytes = readFileSync(file); } catch { refuse('tree', `${file} cannot be read${reads}`); }
+  let end = bytes.length;
+  while (end > 0 && (bytes[end - 1] === 0x0a || bytes[end - 1] === 0x0d)) end--;
+  bytes = bytes.subarray(0, end);
+  const text = bytes.toString('utf8');
+  if (!Buffer.from(text, 'utf8').equals(bytes)) refuse('tree', `${file} names a path that is not UTF-8${reads}`);
+  return text;
+}
+
 /** The git folders git reads for the work tree `dir`, found without git: `dir`/.git when it is a folder, or the folder a
  *  .git file names (`gitdir: <path>`, a relative path read from `dir`), and the common git folder that one's commondir
- *  file names (a linked worktree's); the .git file and commondir read as git reads them, a trailing CR or LF stripped and
- *  nothing else. Each is walked under rule F, its path and everything inside it (insideGitFolder), before git runs in
- *  `dir`: git runs the filters, hooks and commands a git folder's config and info/attributes name. None may hold an
- *  objects/info/alternates file: git would read objects from a store run-step neither walks nor names. `rel` names the
- *  checkout ('' for the tree); a refusal opens with the path at fault, absolute for a git folder, so that the cut of a
- *  refusal line never hides it. Returns how many folders it found (0: no .git in `dir`). */
+ *  file names (a linked worktree's); a .git file is held to the owner and mode rule before it is read (a regular file of
+ *  root or this user that group and others cannot write), and it and commondir are read as git reads them (namedPath).
+ *  Each folder is walked under rule F, its path and everything inside it (insideGitFolder), before git runs in `dir`: git
+ *  runs the filters, hooks and commands a git folder's config and info/attributes name. None may hold an
+ *  objects/info/alternates file (git would read objects from a store run-step neither walks nor names), nor a config or
+ *  config.worktree with an include or includeIf section, whatever its case (git would read a file no walk covers). `rel`
+ *  names the checkout ('' for the tree); a refusal opens with the path at fault, absolute for a git folder, so that the
+ *  cut of a refusal line never hides it. Returns how many folders it found (0: no .git in `dir`). */
 function checkGitFolders(dir, rel) {
   const dotGit = join(dir, '.git');
+  const reads = ` (a git folder git reads for ${rel || 'the tree'}, or the way to it)`;
   let s;
   try { s = lstatSync(dotGit); } catch (e) {
     if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return 0;
@@ -439,26 +528,34 @@ function checkGitFolders(dir, rel) {
   }
   let gitDir = dotGit;
   if (s.isFile()) {
-    let named = '';
-    try { named = readFileSync(dotGit, 'utf8').replace(/[\r\n]+$/, ''); } catch { refuse('tree', `${dotGit} cannot be read`); }
+    if (uid !== null && s.uid !== 0 && s.uid !== uid) refuse('tree', `${dotGit} belongs to another user${reads}`);
+    if (s.mode & 0o022) refuse('tree', `${dotGit} is writable by group or others${reads}`);
+    const named = namedPath(dotGit, reads);
     if (!/^gitdir: ./.test(named)) refuse('tree', `${dotGit} is a file that names no git folder`);
     const path = named.slice('gitdir: '.length);
     // never join(): it would clean a `..` up lexically, and the walk takes it as the kernel does
     gitDir = isAbsolute(path) ? path : `${dir}${sep}${path}`;
   }
-  const reads = ` (a git folder git reads for ${rel || 'the tree'}, or the way to it)`;
   const walked = (p) => {
     try { const g = cheminSur(p); insideGitFolder(g); return g; } catch (e) { return refuse('tree', `${e.message}${reads}`); }
   };
   const folders = [walked(gitDir)];
-  let common = '';
-  try { common = readFileSync(join(folders[0], 'commondir'), 'utf8').replace(/[\r\n]+$/, ''); } catch (e) {
-    if (e.code !== 'ENOENT') refuse('tree', `${join(folders[0], 'commondir')} cannot be read${reads}`);
-  }
+  const commondir = join(folders[0], 'commondir');
+  const common = present(commondir) ? namedPath(commondir, reads) : '';
   if (common) folders.push(walked(isAbsolute(common) ? common : `${folders[0]}${sep}${common}`));
   for (const g of folders) {
     const alternates = join(g, 'objects', 'info', 'alternates');
     if (present(alternates)) refuse('tree', `${alternates} exists: git would read objects from another store, which run-step does not walk`);
+    for (const name of ['config', 'config.worktree']) {
+      const config = join(g, name);
+      if (!present(config)) continue;
+      let text;
+      try { text = readFileSync(config, 'latin1'); } catch { refuse('tree', `${config} cannot be read${reads}`); }
+      // a section header [include] or [includeIf "<condition>"] (git reads section names in any case; the old form
+      // [includeIf.<condition>] too)
+      const m = /\[\s*(include(if)?)(?![A-Za-z0-9-])/i.exec(text);
+      if (m) refuse('tree', `${config} holds an ${m[2] ? 'includeIf' : 'include'} section: git would read a file no walk covers`);
+    }
   }
   return folders.length;
 }
@@ -506,14 +603,18 @@ function checkCheckout(rel, commit, what, recorded) {
     if (mode === '160000') nested.add(p); else files.set(p, { link: mode === '120000', id });
     for (let d = dirname(p); d !== '.'; d = dirname(d)) folders.add(d);
   }
-  // the bytes forge would compile, against the recorded commit's (a link where it records a file is never its bytes)
+  // the bytes forge would compile, against the recorded commit's (a link where it records a file is never its bytes);
+  // a file of root or this user that group and others cannot write, as the folders below are (a link has no mode of its
+  // own): an account that could write it would write there after this check
   for (const [p, { link, id }] of files) {
-    let same;
+    let same, s;
     try {
-      const s = lstatSync(join(dir, p));
+      s = lstatSync(join(dir, p));
       same = (link ? s.isSymbolicLink() : s.isFile()) && blobOnDisk(join(dir, p), id) === id;
     } catch { refuse('tree', `${rel}: ${p}, a file of ${recorded}, cannot be read`); }
     if (!same) refuse('tree', `${rel}: ${p} differs by its bytes from ${recorded}, which git status does not show`);
+    if (uid !== null && s.uid !== 0 && s.uid !== uid) refuse('tree', `${rel}: ${p} belongs to another user (a file of the ${what})`);
+    if (!link && (s.mode & 0o022)) refuse('tree', `${rel}: ${p} is writable by group or others (a file of the ${what})`);
   }
   // nothing else in the folder: forge reads a remappings.txt there, and any source a remapping or an import names. Each
   // folder listed, a nested gitlink's included, belongs to root or this user and is writable by neither group nor others
@@ -725,8 +826,10 @@ function readPin(row, broadcast, recorded) {
 function checkCreate(table, row, pin, logs) {
   for (const earlier of table.ROWS.filter((r) => r.creates && r.number < row.number)) {
     if (earlier.chain !== row.chain || earlier.script !== row.script || earlier.sig !== row.sig) continue;
-    if (pin.successor?.[String(row.chain)]?.[earlier.creates] === null) {
-      refuse('create', `${earlier.id} and ${row.id} write one forge broadcast file on chain ${row.chain}: record ${earlier.creates} (${earlier.id}) first`);
+    // recorded: an address, nothing else (a missing key, a word or a number is not a record)
+    const made = pin.successor?.[String(row.chain)]?.[earlier.creates];
+    if (typeof made !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(made)) {
+      refuse('create', `${earlier.id} and ${row.id} write one forge broadcast file on chain ${row.chain}: record ${earlier.creates} (${earlier.id}) first, as an address`);
     }
   }
   if (!logs.exists) return;
@@ -926,8 +1029,12 @@ async function main() {
   const logs = checkLogFolder(logGiven);
   walk('tree', TREE);
   checkForgeSettings();
-  const forge = resolveForge();
+  const forge = resolveProgram('forge');
+  // git, found once under rule F before it runs anywhere
+  GIT = resolveProgram('git');
   const head = checkTree();
+  // the solc forge runs, by its sha256, once checkTree has held its record to the index and HEAD
+  const solc = checkSolc();
   // ethers, loaded only once the tree check has passed, and once its folder and its dependencies' have passed the walk:
   // in a tree that check refuses, no module of node_modules has run
   try {
@@ -966,9 +1073,24 @@ async function main() {
     createAddress: (from, nonce) => getCreateAddress({ from, nonce }),
   };
   // every value of the row's environment, its successors recorded (P1) and its discovery lists well formed (E5)
-  fromTable(() => table.resolveEnv(row, ctx));
+  const unsigned = fromTable(() => table.resolveEnv(row, ctx));
   const used = fromTable(() => table.successorsUsed(row, ctx));
   checkGenerations(table, pin.json, ctx.privateTracker);
+  // every successor the row uses, those only its checks read included (X2, X3), is an address in the pin (P1) and no
+  // predecessor of the pin on either chain, before the key
+  const predecessors = new Set(Object.values(pin.json.predecessor ?? {})
+    .flatMap((c) => (c !== null && typeof c === 'object' ? Object.values(c) : [])).filter((v) => typeof v === 'string').map((v) => v.toLowerCase()));
+  for (const s of used) {
+    const v = pin.json.successor?.[String(s.chain)]?.[s.name];
+    let address = null;
+    try { address = typeof v === 'string' && /^0x[0-9a-fA-F]{40}$/.test(v) ? getAddress(v) : null; } catch { /* refused below */ }
+    if (address === null) refuse('successor', `the successor ${s.chain} ${s.name} the row uses is not an address in the pin (P1): update-tracker-set records it`);
+    if (predecessors.has(address.toLowerCase())) refuse('successor', `the successor ${s.chain} ${s.name} the row uses is a predecessor of the pin`);
+  }
+  // --key NAME is none of the variables forge is handed: with-key removes that name from the command's environment, so
+  // the broadcast would run with other inputs than the simulation it is bound to
+  const handed = new Set([...PASSED, 'TMPDIR', 'FOUNDRY_PROFILE', 'FOUNDRY_ETH_RPC_URL', 'SIGNER', ...Object.keys(unsigned)]);
+  if (handed.has(o.key)) refuse('--key', `${o.key} names a variable forge is handed for this row; the key file names the key otherwise`);
 
   // forge's and with-key's environment: an allowlist; every other variable of the caller is left out, by name
   const base = { TMPDIR: tmp };
@@ -1083,7 +1205,8 @@ async function main() {
   // what forge is handed, and the digests a broadcast is bound by
   const stepEnv = { FOUNDRY_PROFILE: 'lz', ...rowEnv };
   // --force: out-lz/ and cache-lz/ lie outside git's view, so no artifact is reused; every source is compiled again
-  const forgeArgs = ['script', row.script, '--sig', row.sig, '--sender', signer, '--force', ...CHAINS[chain].flags];
+  // --use: the solc checkSolc checked, at its physical path; --offline: forge installs and downloads nothing
+  const forgeArgs = ['script', row.script, '--sig', row.sig, '--sender', signer, '--force', ...CHAINS[chain].flags, '--use', solc, '--offline'];
   const header = { head, source: pin.source ?? 'null', signer, nonce: String(nonce), forge: encodeURI(forge),
     files: filesDigest(recorded), env: envDigest(stepEnv, urls, discovery, forge, forgeArgs) };
   if (o.broadcast) {
@@ -1133,14 +1256,23 @@ async function main() {
   // the exit code is in the log before the chain is read again: a run stopped while it reads leaves it there
   line(process.stdout, `RUN-STEP exit=${code} token=${token}`);
 
-  let nonceAfter = 'unknown', blockAfter = 'unknown';
+  // nonce_after is read on "latest" and on "pending": when they differ (an RPC whose latest lags, a transaction still in
+  // flight) no footer is written, so that a short range never reads as the whole one; C2 and update-tracker-set then
+  // treat the log as one that may have sent a transaction
+  let nonceAfter = 'unknown', blockAfter = 'unknown', footer = true;
   try {
-    nonceAfter = String(quantity('nonce', await rpc(url, rpcName, 'eth_getTransactionCount', [signer, 'latest']), 'the latest nonce'));
+    const latest = quantity('nonce', await rpc(url, rpcName, 'eth_getTransactionCount', [signer, 'latest']), 'the latest nonce');
+    const pendingAfter = quantity('nonce', await rpc(url, rpcName, 'eth_getTransactionCount', [signer, 'pending']), 'the pending nonce');
     blockAfter = String(quantity(rpcName, await rpc(url, rpcName, 'eth_blockNumber', []), 'eth_blockNumber'));
+    if (pendingAfter === latest) nonceAfter = String(latest);
+    else {
+      footer = false;
+      line(process.stderr, `run-step: after forge the pending nonce ${pendingAfter} differs from the latest ${latest}: no footer is written; read the signer's transactions back and record them with update-tracker-set`);
+    }
   } catch (e) {
     process.stderr.write(`run-step: the chain was not read after forge: ${e instanceof Refusal ? e.message : short(e.message, url)}\n`);
   }
-  line(process.stdout, `RUN-STEP exit=${code} nonce_after=${nonceAfter} block_after=${blockAfter} token=${token}`);
+  if (footer) line(process.stdout, `RUN-STEP exit=${code} nonce_after=${nonceAfter} block_after=${blockAfter} token=${token}`);
   closeSync(fd);
   return code;
 }

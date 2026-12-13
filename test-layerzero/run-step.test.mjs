@@ -41,6 +41,12 @@
 // R2b-3c round 3 (the security review of 9afc4eda, S1): git status starts no child in a submodule or a nested gitlink
 // (--ignore-submodules=dirty, in run-step and in fetch-corridor-deps --check), and every folder of a checkout is held to
 // the owner and mode rule.
+// R2b-3d (the owner's decision of 2026-12-12 16:30 UTC and the items carried from R2b-3c and U3): the solc binary forge
+// runs is checked against test-layerzero/solc-pin.json and handed to forge with --use and --offline; node_modules is
+// checked against scripts/ethers-closure.json before ethers loads; git files no walk held, include sections, git found
+// through PATH, checkout files' modes, nonce_after on pending and latest, a $ in PC_RPC_, successors before the key, a
+// --key NAME that forge's environment holds, C3 on an address, RPC error text. The fixture writes both records into its
+// tree, the fake solc into its HOME, as the contract below says.
 // Run: node --test test-layerzero/run-step.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -116,6 +122,131 @@ const PIN_NAMES = {
 const MODEL_SRC_WRAP = TRACKER.source.contracts.wEURX_PolicyWrapper;
 const MODEL_DEST_WRAP_SGD = TRACKER.destination.contracts.wSGDX_delivery_PolicyWrapper;
 
+// ---------------------------------------------------------------------------------------------------------------
+// R2b-3d: the two records the runner checks what forge and node load against (the contract these tests fix).
+//
+// test-layerzero/solc-pin.json: { "solc": { "<platform>": { "version": "0.8.28", "sha256": "<64 hex>", "list": "<URL of
+// the official list the sha256 was read from>" }, ... } }, <platform> as node names it, `${process.platform}-${process.arch}`
+// (darwin-arm64, darwin-x64, linux-x64). run-step finds the solc of that version as forge's svm does: $HOME/.svm/<v>/solc-<v>
+// when $HOME/.svm exists, else under the platform's data folder ($HOME/Library/Application Support/svm on darwin,
+// $HOME/.local/share/svm on linux); its folder walked under rule F (cheminSur), the file a regular file of root or this
+// user writable by no one else, its sha256 the recorded one; then forge gets `--use <its absolute physical path>` and
+// `--offline` on both runs. Absent, unreadable, another sha256, no record for the platform, or the record absent: refused
+// before any key, component solc, naming the version and the platform, never the binary's path under HOME in full.
+//
+// scripts/ethers-closure.json: { "regenerate": "npm ci --ignore-scripts && node <a script of the repository> [arguments]",
+// "packages": { "<package-lock.json key, node_modules/<name>>": { "version": "<the lockfile's>", "digest": "<64 hex>" } } },
+// one entry per package of ethers' closure in package-lock.json (ethers, then the dependencies and optional dependencies
+// of each, resolved as node resolves them). digest: the sha256 (hex) of the lines "F <path> <sha256 of the file's bytes>"
+// for each regular file and "L <path> <the link's target as readlink gives it>" for each link, at any depth inside the
+// package's folder (a nested node_modules included), <path> relative to that folder with "/", a folder adding no line of
+// its own, the lines sorted (JavaScript's default sort) and joined with "\n". scripts/with-key.mjs loadEthers (so run-step
+// too) checks, before any module of ethers loads and before any key: every package the record names has that digest on
+// disk, and each package it walks (ethers and ethers' package.json dependencies, as resolved) lies inside a package folder
+// the record names; otherwise it refuses, naming the package, never a file's content.
+const SOLC_RECORD = 'test-layerzero/solc-pin.json';
+const SOLC_VERSION = '0.8.28';
+const PLATFORM = `${process.platform}-${process.arch}`;
+const MODULES_RECORD = 'scripts/ethers-closure.json';
+// the fake solc of the fixture: never run (the fake forge does not compile), only hashed by run-step
+const FAKE_SOLC = `#!/bin/sh\n# the fake solc ${SOLC_VERSION} of the run-step witness\necho 'Version: ${SOLC_VERSION}+commit.00000000.fixture'\n`;
+
+/** The folder svm installs solc in under `home`: the .svm layout, or the platform's data folder. */
+function svmFolder(home, layout = 'svm') {
+  if (layout === 'svm') return join(home, '.svm');
+  return process.platform === 'darwin' ? join(home, 'Library', 'Application Support', 'svm') : join(home, '.local', 'share', 'svm');
+}
+
+/** The fake solc written at <svm folder>/<version>/solc-<version> under `home`, every folder made mode 755; returns its path. */
+function installFakeSolc(home, layout = 'svm') {
+  const svm = svmFolder(home, layout);
+  let p = home;
+  for (const part of svm.slice(home.length + 1).split(sep)) {
+    p = join(p, part);
+    if (!existsSync(p)) mkdirSync(p);
+    chmodSync(p, 0o755);
+  }
+  const dir = join(svm, SOLC_VERSION);
+  if (!existsSync(dir)) mkdirSync(dir);
+  chmodSync(dir, 0o755);
+  const bin = join(dir, `solc-${SOLC_VERSION}`);
+  writeFileSync(bin, FAKE_SOLC);
+  chmodSync(bin, 0o755);
+  return bin;
+}
+
+/** The tree's solc record with this platform's entry set to the fake solc's sha256 (the other entries as copied from this
+ *  worktree, when it holds the file). */
+function writeSolcRecord(tree) {
+  const p = join(tree, SOLC_RECORD);
+  const record = existsSync(p) ? JSON.parse(readFileSync(p, 'utf8')) : { note: 'the solc forge runs, by platform (fixture)', solc: {} };
+  record.solc = { ...(record.solc ?? {}) };
+  record.solc[PLATFORM] = { version: SOLC_VERSION, sha256: sha256(FAKE_SOLC), list: `https://binaries.soliditylang.org/${process.platform === 'darwin' ? 'macosx-amd64' : 'linux-amd64'}/list.json` };
+  writeFileSync(p, `${JSON.stringify(record, null, 2)}\n`);
+  chmodSync(p, 0o644);
+}
+
+/** The digest of a package folder as the record's contract states it (see above). */
+function packageDigest(dir) {
+  const rows = [];
+  const walk = (d, rel) => {
+    for (const name of readdirSync(d)) {
+      const p = join(d, name), r = rel ? `${rel}/${name}` : name;
+      const s = lstatSync(p);
+      if (s.isSymbolicLink()) rows.push(`L ${r} ${readlinkSync(p)}`);
+      else if (s.isDirectory()) walk(p, r);
+      else if (s.isFile()) rows.push(`F ${r} ${createHash('sha256').update(readFileSync(p)).digest('hex')}`);
+      else throw new Error(`fixture: ${p} is neither a file, a folder nor a link`);
+    }
+  };
+  walk(dir, '');
+  rows.sort();
+  return sha256(rows.join('\n'));
+}
+
+/** ethers' closure in this worktree's package-lock.json: the lockfile keys, ethers first resolved from the top. */
+function ethersClosure() {
+  const lock = JSON.parse(readFileSync(join(RACINE, 'package-lock.json'), 'utf8'));
+  const from = (at, name) => {
+    for (let p = at; ;) {
+      const key = `${p ? `${p}/` : ''}node_modules/${name}`;
+      if (lock.packages[key]) return key;
+      if (!p) return null;
+      const i = p.lastIndexOf('/node_modules/');
+      p = i < 0 ? '' : p.slice(0, i);
+    }
+  };
+  const closure = new Map();
+  const todo = [from('', 'ethers')];
+  while (todo.length) {
+    const key = todo.pop();
+    if (closure.has(key)) continue;
+    const entry = lock.packages[key];
+    closure.set(key, entry.version);
+    for (const name of Object.keys({ ...(entry.dependencies ?? {}), ...(entry.optionalDependencies ?? {}) })) {
+      const r = from(key, name);
+      if (r) todo.push(r);
+    }
+  }
+  return closure;
+}
+
+/** The tree's record of node_modules, written from what lies in its node_modules now (each package of ethers' closure,
+ *  and `extra` package folders); the note and regenerate fields copied from this worktree's record when it has one. */
+function writeModulesRecord(tree, { extra = [] } = {}) {
+  const p = join(tree, MODULES_RECORD);
+  const ours = join(RACINE, MODULES_RECORD);
+  const record = existsSync(ours) ? JSON.parse(readFileSync(ours, 'utf8')) : { note: 'fixture', regenerate: 'npm ci --ignore-scripts && node scripts/fixture.mjs' };
+  record.packages = {};
+  for (const [key, version] of ethersClosure()) record.packages[key] = { version, digest: packageDigest(join(tree, key)) };
+  for (const key of extra) {
+    const version = JSON.parse(readFileSync(join(tree, key, 'package.json'), 'utf8')).version;
+    record.packages[key] = { version, digest: packageDigest(join(tree, key)) };
+  }
+  writeFileSync(p, `${JSON.stringify(record, null, 2)}\n`);
+  chmodSync(p, 0o644);
+}
+
 /** The pin file as R2b-1 writes it: { generation, pinned_at, source_commit, predecessor: {<chain>: {NAME: address}},
  *  successor: {<chain>: {NAME: null | address}} }, successors for the ten replaced contracts only. */
 function pinFixture({ sourceCommit = null, successors = false } = {}) {
@@ -160,6 +291,14 @@ function git(cwd, home, args) {
   return r.stdout.trim();
 }
 
+/** R2b-3d (the developer's flake, measured on git 2.54.0): automatic maintenance, run after a commit, may pack and remove
+ *  loose objects while run-step's tree walk reads them ("<fixture>/.git/objects/.. cannot be read"). Every repository a
+ *  fixture commits in turns it off in its own config before its first commit. */
+function noAutoMaintenance(dir, home) {
+  git(dir, home, ['config', 'maintenance.auto', 'false']);
+  git(dir, home, ['config', 'gc.auto', '0']);
+}
+
 /** No folder or file of the fixture tree is writable by group or others, whatever the umask: a path's trust is what
  *  each test sets on purpose, never an accident of the environment. */
 function normalize(dir) {
@@ -200,10 +339,14 @@ function copyTree(tree, pin) {
   }, null, 2) + '\n');
   symlinkSync(join(RACINE, 'node_modules'), join(tree, 'node_modules'));
   writeFileSync(join(tree, PIN), JSON.stringify(pin, null, 2) + '\n');
+  // R2b-3d: the records of what forge and node load, as this fixture lays them out (committed with the rest)
+  writeSolcRecord(tree);
+  writeModulesRecord(tree);
 }
 
 function initRepo(root, home, origin) {
   git(root, home, ['init', '-q', '--initial-branch=main']);
+  noAutoMaintenance(root, home);
   writeFileSync(join(root, '.git', 'info', 'exclude'), 'node_modules\n**/lib/fixture-dep/\n');
   git(root, home, ['add', '-A']);
   git(root, home, ['commit', '-q', '--no-verify', '-m', 'fixture']);
@@ -218,12 +361,18 @@ const hex = (n) => '0x' + BigInt(n).toString(16);
 const word = (a) => '0x' + '0'.repeat(24) + a.slice(2).toLowerCase();
 
 function answer(st, m) {
+  // R2b-3d: st.errors answers a method with a JSON-RPC error of that text
+  if (st.errors && Object.hasOwn(st.errors, m.method)) return { error: { code: -32000, message: st.errors[m.method] } };
   switch (m.method) {
     case 'eth_chainId': return { result: hex(st.chainId) };
     case 'net_version': return { result: String(st.chainId) };
     case 'eth_blockNumber': return { result: hex(BLOCK) };
     case 'eth_getBlockByNumber': return { result: { number: hex(BLOCK), hash: '0x' + 'ab'.repeat(32), parentHash: '0x' + 'aa'.repeat(32), timestamp: hex(1765400000), gasLimit: hex(30000000), gasUsed: '0x0', baseFeePerGas: '0x1', miner: '0x' + '00'.repeat(20), transactions: [] } };
-    case 'eth_getTransactionCount': return { result: hex(m.params?.[1] === 'pending' ? st.pending : st.latest) };
+    // R2b-3d: once the file st.after.flag exists (the fake forge writes it as it ends), st.after's nonces are answered
+    case 'eth_getTransactionCount': {
+      const n = st.after && existsSync(st.after.flag) ? st.after : st;
+      return { result: hex(m.params?.[1] === 'pending' ? n.pending : n.latest) };
+    }
     case 'eth_getBalance': return { result: hex(st.balance) };
     // R2b-12c: a strict stub answers eth_call by (to, data) from st.calls, then st.fallback, and "0x" otherwise (what a
     // codeless target answers); the default stub answers every eth_call with owner() = st.owner, as before
@@ -249,7 +398,7 @@ function answer(st, m) {
 // ones it says yes to without an answer (st.held), so a test can stop run-step while it waits on the chain.
 function stub(chainId, listenOn = '127.0.0.1') {
   const st = { chainId, latest: NONCE, pending: NONCE, balance: 10n * WEI, owner: SIGNER.address, emptyCall: false, status: 200,
-    requests: 0, gate: null, held: [], strict: false, calls: new Map(), fallback: null, code: new Map() };
+    requests: 0, gate: null, held: [], strict: false, calls: new Map(), fallback: null, code: new Map(), errors: null, after: null };
   const server = createServer((req, res) => {
     let raw = '';
     req.on('data', (c) => { raw += c; });
@@ -341,6 +490,8 @@ async function makeFixture({ sealed = false, successors = false, origin = ORIGIN
   const bin = join(base, 'bin');
   const repo = join(base, 'repo');
   for (const d of [home, keys, logDir, bin, repo]) { mkdirSync(d); chmodSync(d, 0o700); }
+  // R2b-3d: the solc 0.8.28 forge would have installed, in the fixture's HOME (the .svm layout)
+  const solc = installFakeSolc(home);
 
   const keyFile = join(keys, 'signer.env');
   writeFileSync(keyFile, `# fixture\n${KEY_NAME}=${SIGNER.privateKey}\nBROKEN_PRIVATE_KEY=not-a-key\n`);
@@ -385,7 +536,7 @@ async function makeFixture({ sealed = false, successors = false, origin = ORIGIN
     SIGNER: randomAddress(),
   };
   const fx = {
-    base, home, keys, keyFile, logDir, bin, repo, env, sepolia, arbitrum, marker, c0, setForge,
+    base, home, keys, keyFile, logDir, bin, repo, env, sepolia, arbitrum, marker, c0, setForge, solc,
     head: () => git(repo, home, ['rev-parse', 'HEAD']),
     git: (args) => git(repo, home, args),
     calls: () => (existsSync(join(bin, 'calls.jsonl'))
@@ -551,8 +702,19 @@ function checkFooter(lines, exit, label) {
 
 test('an unknown step is refused, and no PoseDurcie function is a step', async () => {
   await withFixture({}, async (fx) => {
-    // the delta's functions and PoseDurcie's own; absurd ids that an object lookup would find on its prototype
-    const ids = ['no-such-step', 'source', 'dest', 'adaptateur', 'composeur', 'lier', 'requis', 'miroir', 'sourceReprise',
+    // the delta's functions and PoseDurcie's own; ids drawn at run time in the step id form and checked to be no id of the
+    // table (R2b-3d, the lead's item 16: they replace five former function names); absurd ids that an object lookup would
+    // find on its prototype
+    const table = await import(pathToFileURL(join(RACINE, 'test-layerzero', 'run-step-table.mjs')).href);
+    const known = new Set([...table.ROWS, ...table.CHECKS].map((r) => r.id));
+    const drawn = [];
+    while (drawn.length < 5) {
+      const words = Array.from({ length: 1 + (drawn.length % 2) }, () => Array.from(randomBytes(4 + (drawn.length % 3)), (b) => 'abcdefghijklmnopqrstuvwxyz'[b % 26]).join(''));
+      const id = words.join('-');
+      assert.match(id, /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/, `fixture: the drawn id ${id} is not of the step id form`);
+      if (!known.has(id) && !drawn.includes(id)) drawn.push(id);
+    }
+    const ids = ['no-such-step', 'source', 'dest', ...drawn, 'sourceReprise',
       'destReprise', 'toString', '__proto__', 'constructor', 'hasOwnProperty', 'src-wrap/../x', ''];
     for (const id of ids) await refused(fx, SIM(id), `step ${JSON.stringify(id)}`);
     await refused(fx, ['--key', KEY_NAME], 'no step at all');
@@ -1465,6 +1627,7 @@ test("F11: GIT_DIR-style variables of the caller do not change the tree run-step
     const changed = `${readFileSync(sol, 'utf8')}\n// committed only in the other repository\n`;
     const alt = join(fx.base, 'alt');
     git(fx.base, fx.home, ['clone', '-q', '--no-hardlinks', fx.repo, alt]);
+    noAutoMaintenance(alt, fx.home);
     git(alt, fx.home, ['remote', 'set-url', 'origin', ORIGIN_HTTPS]);
     copyFileSync(join(fx.repo, '.git', 'info', 'exclude'), join(alt, '.git', 'info', 'exclude'));
     writeFileSync(join(alt, SOL), changed);
@@ -1563,6 +1726,7 @@ function addForgeStd(fx) {
   mkdirSync(join(dir, 'src'), { recursive: true });
   writeFileSync(join(dir, 'src', 'Test.sol'), '// SPDX-License-Identifier: MIT\npragma solidity 0.8.28;\n\nabstract contract FixtureTest {}\n');
   git(dir, fx.home, ['init', '-q', '--initial-branch=main']);
+  noAutoMaintenance(dir, fx.home);
   git(dir, fx.home, ['add', '-A']);
   git(dir, fx.home, ['commit', '-q', '--no-verify', '-m', 'a forge-std of the fixture']);
   fx.git(['-c', 'advice.addEmbeddedRepo=false', 'add', 'lib/forge-std']);
@@ -1727,9 +1891,18 @@ function plantModules(fx) {
   }
   plant(join(modules, '@noble', 'hashes', 'esm', 'utils.js'), marker, '@noble/hashes esm/utils.js', true);
   plant(join(modules, '@noble', 'hashes', 'utils.js'), marker, '@noble/hashes utils.js', false);
+  // R2b-3d: the record of node_modules made again for the planted copies and committed, so that the walk's cases below
+  // still reach the walk (a planted file the record does not hold is refused by its own test)
+  const record = () => {
+    writeModulesRecord(fx.repo);
+    fx.git(['add', MODULES_RECORD]);
+    fx.git(['commit', '-q', '--no-verify', '--allow-empty', '-m', 'the record of the planted node_modules']);
+    normalize(fx.repo);
+  };
+  record();
   normalize(fx.repo);
   return {
-    modules,
+    modules, record,
     loaded: () => (existsSync(marker) ? readFileSync(marker, 'utf8').split('\n').filter(Boolean) : []),
     forget: () => rmSync(marker, { force: true }),
   };
@@ -2101,11 +2274,13 @@ function addSubmodule(fx, rel, files, { nested = [], absorb = true } = {}) {
     chmodSync(join(dir, p), mode);
   }
   git(dir, fx.home, ['init', '-q', '--initial-branch=main']);
+  noAutoMaintenance(dir, fx.home);
   for (const n of nested) {
     const nd = join(dir, n);
     mkdirSync(nd, { recursive: true });
     writeFileSync(join(nd, 'README.md'), `${n}, a nested submodule of the fixture\n`);
     git(nd, fx.home, ['init', '-q', '--initial-branch=main']);
+    noAutoMaintenance(nd, fx.home);
     git(nd, fx.home, ['add', '-A']);
     git(nd, fx.home, ['commit', '-q', '--no-verify', '-m', n]);
   }
@@ -2410,6 +2585,7 @@ test('R4: when run-step, and the with-key it runs, load ethers, WS_NO_BUFFER_UTI
   await withFixture({}, async (fx) => {
     const p = plantModules(fx);
     plantWs(p.modules, fx.base, join(fx.base, 'loaded'));
+    p.record(); // R2b-3d: the planted ws recorded, so that the case reaches the import
     normalize(fx.repo);
     // control: ethers imported from the tree without the variables loads the planted bufferutil, so the witness can say yes
     const direct = spawnSync(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(pathToFileURL(join(p.modules, 'ethers', 'lib.esm', 'index.js')).href)});`],
@@ -2956,9 +3132,11 @@ function addGitDependency(fx) {
   mkdirSync(nested, { recursive: true });
   writeFileSync(join(nested, 'README.md'), 'a nested gitlink of the git dependency\n');
   git(nested, fx.home, ['init', '-q', '--initial-branch=main']);
+  noAutoMaintenance(nested, fx.home);
   git(nested, fx.home, ['add', 'README.md']);
   git(nested, fx.home, ['commit', '-q', '--no-verify', '-m', 'the nested gitlink']);
   git(dir, fx.home, ['init', '-q', '--initial-branch=main']);
+  noAutoMaintenance(dir, fx.home);
   git(dir, fx.home, ['-c', 'advice.addEmbeddedRepo=false', 'add', LZ_SOL, 'README.md', 'lib/forge-std']);
   git(dir, fx.home, ['commit', '-q', '--no-verify', '-m', 'the git dependency of the fixture']);
   rmSync(nested, { recursive: true, force: true });
@@ -3216,16 +3394,20 @@ test("R2b-3c item 5b: git runs with an allowlisted environment and GIT_NO_LAZY_F
     const subGit = gitDirOf(fx, fs);
     const gitlink = fx.git(['rev-parse', `HEAD:${FORGE_STD}`]);
     const gitlinkSrc = gitIn(fs, ['rev-parse', `${gitlink}:src`]);
-    await t.test(`a clean filter planted in ${FORGE_STD}'s own config and info/attributes, run by git status`, async () => {
+    // R2b-3d, item 8: since run-step's git status passes --ignore-submodules=dirty (R2b-3c round 3), git starts no git in the
+    // submodule, so this filter never runs and checking the environment it ran with checked an empty list. Reworded to
+    // what it proves now: the filter planted in the submodule's own config never runs under run-step, the run accepted.
+    await t.test(`a clean filter planted in ${FORGE_STD}'s own config and info/attributes, which git status with --ignore-submodules=none runs, never runs under run-step (its git status starts no git in the submodule)`, async () => {
       const rec = envRecorder(fx, 'filter-5b-sub', { filter: true });
       const later = [];
       try {
         plantFilter(fx, fs, subGit, 'src/Script.sol', rec, later);
         assert.equal(statusWithTheFlags(fx, { attributesOff: true }), '', 'fixture: git status lists something');
-        assert.ok(rec.records().length > 0, 'fixture: the planted filter does not run during git status');
+        assert.ok(rec.records().length > 0, 'fixture: the planted filter does not run during git status with --ignore-submodules=none, so its empty recorder would witness nothing');
+        stale(join(fs, 'src', 'Script.sol'));
         rec.forget();
         await simulated(fx, 'src-wrap', `the filter planted in ${FORGE_STD}`);
-        noSecretInGit(rec.records(), `the filter planted in ${FORGE_STD}`);
+        assert.deepEqual(rec.records(), [], `the filter planted in ${FORGE_STD}'s own config ran ${rec.records().length} time(s) under run-step: a git it started ran inside the submodule`);
       } finally { undoAll(later); }
     });
     await t.test(`a clean filter planted in the git dependency's own .git/config and .git/info/attributes, run by git status there`, async () => {
@@ -3642,6 +3824,7 @@ test("R2b-3c round 2, F2: a nested gitlink of lib/openzeppelin-contracts (lib/fo
     const nestedDir = join(ozDir, 'lib', 'forge-std');
     writeFileSync(join(nestedDir, 'README.md'), 'a nested gitlink, checked out\n');
     git(nestedDir, fx.home, ['init', '-q', '--initial-branch=main']);
+    noAutoMaintenance(nestedDir, fx.home);
     git(nestedDir, fx.home, ['add', 'README.md']);
     git(nestedDir, fx.home, ['commit', '-q', '--no-verify', '-m', 'the nested gitlink, checked out']);
     git(ozDir, fx.home, ['-c', 'advice.addEmbeddedRepo=false', 'add', 'lib/forge-std']);
@@ -3849,11 +4032,13 @@ test("R2b-3c round 2, git's environment: no git run-step starts reads a global o
       writeFileSync(gitconfig, `[core]\n\tfsmonitor = ${monitor.program}\n`);
       chmodSync(gitconfig, 0o600);
       try {
-        // the witness: fetch-corridor-deps --check, with what round 1 hands it (PATH, HOME, GIT_NO_LAZY_FETCH=1), runs it
-        const check = spawnSync(process.execPath, [join(fx.repo, 'scripts', 'fetch-corridor-deps.mjs'), '--check'],
+        // the witness: git ls-files at the top of the tree, as fetch-corridor-deps --check ran it before R2b-3d (no
+        // -c core.fsmonitor=false, $HOME/.gitconfig read), runs it. R2b-3d item 4 gives fetch-corridor-deps run-step's
+        // environment and overrides, so the script itself no longer serves as the witness
+        const witness = spawnSync('git', ['ls-files', '--', 'lib/fixture-dep'],
           { cwd: fx.repo, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: fx.home, GIT_NO_LAZY_FETCH: '1' } });
-        assert.equal(check.status, 0, `fixture: fetch-corridor-deps --check refuses the git dependency under the fsmonitor: ${check.stderr}`);
-        assert.ok(monitor.records().length > 0, 'fixture: fetch-corridor-deps --check does not run the fsmonitor named in $HOME/.gitconfig, so its empty recorder would witness nothing');
+        assert.equal(witness.status, 0, `fixture: git ls-files failed under the fsmonitor: ${witness.stderr}`);
+        assert.ok(monitor.records().length > 0, 'fixture: git ls-files reading $HOME/.gitconfig does not run the fsmonitor named there, so its empty recorder would witness nothing');
         monitor.forget();
         await simulated(fx, 'src-wrap', 'a core.fsmonitor in $HOME/.gitconfig');
         assert.equal(monitor.records().length, 0, `the fsmonitor named in $HOME/.gitconfig ran ${monitor.records().length} time(s) during the run: a git run-step starts read $HOME/.gitconfig`);
@@ -3977,6 +4162,7 @@ function foreignRepo(fx, name, rec) {
   const readme = `${name}: a git folder an account prepared elsewhere\n`;
   writeFileSync(join(dir, 'README.md'), readme);
   git(dir, fx.home, ['init', '-q', '--initial-branch=main']);
+  noAutoMaintenance(dir, fx.home);
   git(dir, fx.home, ['add', 'README.md']);
   git(dir, fx.home, ['commit', '-q', '--no-verify', '-m', name]);
   git(dir, fx.home, ['config', 'filter.record.clean', rec.program]);
@@ -4371,6 +4557,18 @@ function goldenEnvOf(id, news) {
   return golden;
 }
 
+/** An argv without R2b-3d's `--use <path>` and `--offline` (wherever they stand). */
+function withoutSolcFlags(argv) {
+  const out = [];
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--offline') continue;
+    if (argv[i] === '--use') { i++; continue; }
+    if (argv[i].startsWith('--use=')) continue;
+    out.push(argv[i]);
+  }
+  return out;
+}
+
 /** forge's argv for a row: the runbook's script and function, the signer as --sender, --force, Sepolia's flags. */
 function goldenArgvOf(id) {
   const [, , chain, script, sig] = runbookRow(id);
@@ -4572,7 +4770,8 @@ async function acceptedRow(fx, id, label = id, opts = {}) {
   const scripts = fx.scripts();
   assert.equal(scripts.length, calls + 1, `${label}: forge script did not run once`);
   const call = scripts.at(-1);
-  assert.deepEqual(call.argv, goldenArgvOf(id), `${label}: forge's argv is not the row's`);
+  // R2b-3d adds --use <solc> and --offline to every forge run, checked by its own tests: the rest is U1's golden argv
+  assert.deepEqual(withoutSolcFlags(call.argv), goldenArgvOf(id), `${label}: forge's argv is not the row's`);
   checkForgeEnv(call, chain === SEPOLIA ? fx.sepolia.url : fx.arbitrum.url, label);
   assert.equal(call.keyInEnv, false, `${label}: a key fragment in forge's environment`);
   assert.deepEqual(keyLikeNames(call), [], `${label}: a key-like variable reached forge`);
@@ -5182,5 +5381,773 @@ test('R2b-12c: a row carrying a field the runner does not implement (witness, or
     commit(original, 'src-gate as the table holds it');
     fx.at('src-gate');
     await acceptedRow(fx, 'src-gate', 'src-gate as the table holds it');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// R2b-3d (the owner's decision of 2026-12-12 16:30 UTC, and the items carried from the reviews of R2b-3c and U3). Each
+// item measured first (scratchpad r2b3d-tester, 2026-12-12 21:0x UTC, forge 1.8.5, git 2.54.0, node 20.20.2):
+//   - item 1: the solc 0.8.28 forge installed on the Mac (~/Library/Application Support/svm/0.8.28/solc-0.8.28, no
+//     ~/.svm) has the sha256 https://binaries.soliditylang.org/macosx-amd64/list.json gives for
+//     solc-macosx-amd64-v0.8.28+commit.7893614a; linux-amd64/list.json gives 9a0fb7e0...; linux-arm64/list.json has no
+//     0.8.28. `forge script --use <path> --offline` runs that file (its --version, then the compile) and still reads the
+//     fork RPC; --offline with no solc installed stops: "can't install missing solc 0.8.28 in offline mode";
+//   - item 2: two fresh `npm ci --ignore-scripts` give the same digest of each package of ethers' closure, and this
+//     worktree's node_modules gives it too;
+//   - item 10: forge script does not expand ${NAME} in FOUNDRY_ETH_RPC_URL (the path reached the server as written); the
+//     refusal of a "$" is the rule ForkBase.sol holds, kept here as defence in depth;
+//   - Q3: no hook runs under the git commands run-step, fetch-corridor-deps and key-file.mjs run with
+//     GIT_OPTIONAL_LOCKS=0 (all 29 hook names under core.hooksPath), so no test; QC: git ls-files and git check-ignore
+//     without -c core.fsmonitor=false run the repository's core.fsmonitor (scripts/*.test.mjs encode it).
+
+/** The value forge got after --use, and whether it got --offline. */
+function solcFlagsOf(argv) {
+  const i = argv.indexOf('--use');
+  const eq = argv.find((a) => a.startsWith('--use='));
+  return { use: i >= 0 ? argv[i + 1] : eq ? eq.slice('--use='.length) : undefined, offline: argv.includes('--offline') };
+}
+
+/** The refusal names solc 0.8.28 and this platform, and not the binary's path under HOME in full. */
+function namesSolc(last, fx, label) {
+  assert.match(last, /^run-step: refused: solc: /, `${label}: not refused by the solc check: ${last}`);
+  assert.ok(last.includes(SOLC_VERSION), `${label}: the refusal does not name the version ${SOLC_VERSION}: ${last}`);
+  assert.ok(last.includes(PLATFORM), `${label}: the refusal does not name the platform ${PLATFORM}: ${last}`);
+  for (const home of new Set([fx.home, realpathSync.native(fx.home)])) {
+    assert.ok(!last.includes(home), `${label}: the refusal prints a path under HOME in full: ${last}`);
+  }
+}
+
+/** The solc record of the tree changed by `change` and committed. */
+function commitSolcRecord(fx, change, message) {
+  const p = join(fx.repo, SOLC_RECORD);
+  const record = JSON.parse(readFileSync(p, 'utf8'));
+  change(record);
+  writeFileSync(p, `${JSON.stringify(record, null, 2)}\n`);
+  chmodSync(p, 0o644);
+  fx.git(['add', SOLC_RECORD]);
+  fx.git(['commit', '-q', '--no-verify', '-m', message]);
+  normalize(fx.repo);
+}
+
+// the values of https://binaries.soliditylang.org/<platform>/list.json for solc 0.8.28, read 2026-12-12 21:04 UTC: the
+// macOS build is one universal binary (arm64 and x86_64), the one svm installs on both Mac architectures
+const OFFICIAL_SOLC = {
+  'darwin-arm64': { sha256: '81515b0e53deaa266d549545ccaac0a5a96e6d4e8201c77f673b2c710976d9ea', list: 'https://binaries.soliditylang.org/macosx-amd64/list.json' },
+  'darwin-x64': { sha256: '81515b0e53deaa266d549545ccaac0a5a96e6d4e8201c77f673b2c710976d9ea', list: 'https://binaries.soliditylang.org/macosx-amd64/list.json' },
+  'linux-x64': { sha256: '9a0fb7e0db2c0641dbae1c5cc645dc686820c83af516226abb1c0a2f76636f25', list: 'https://binaries.soliditylang.org/linux-amd64/list.json' },
+};
+
+test('R2b-3d item 1: test-layerzero/solc-pin.json records solc 0.8.28 for darwin-arm64, darwin-x64 and linux-x64, each with the sha256 its official list gives and that list\'s URL, and no other platform (the official linux-arm64 list has no 0.8.28)', () => {
+  const p = join(RACINE, SOLC_RECORD);
+  assert.ok(existsSync(p), `${SOLC_RECORD} does not exist in this worktree`);
+  let record;
+  assert.doesNotThrow(() => { record = JSON.parse(readFileSync(p, 'utf8')); }, `${SOLC_RECORD} is not JSON`);
+  assert.deepEqual(Object.keys(record.solc ?? {}).sort(), Object.keys(OFFICIAL_SOLC).sort(), `${SOLC_RECORD} does not record exactly the platforms the official lists give 0.8.28 for`);
+  for (const [platform, { sha256: digest, list }] of Object.entries(OFFICIAL_SOLC)) {
+    const e = record.solc[platform];
+    assert.equal(e?.version, SOLC_VERSION, `${platform}: version`);
+    assert.equal(e?.sha256, digest, `${platform}: the sha256 is not the official list's`);
+    assert.equal(e?.list, list, `${platform}: the list URL is not the official list's`);
+  }
+});
+
+test('R2b-3d item 1: forge is handed --use <the checked solc, by its absolute physical path> and --offline, on the simulation and on the broadcast; the solc is found in $HOME/.svm, or in the platform\'s data folder when HOME holds no .svm', async (t) => {
+  await withFixture({ sealed: true }, async (fx) => {
+    await t.test('$HOME/.svm/0.8.28/solc-0.8.28: the simulation and the broadcast', async () => {
+      await simulated(fx, 'src-wrap', 'the solc in $HOME/.svm');
+      await broadcastAccepted(fx, 'the solc in $HOME/.svm');
+      const scripts = fx.scripts();
+      assert.equal(scripts.length, 2, `forge script ran ${scripts.length} times, expected the simulation and the broadcast`);
+      for (const [what, call] of [['the simulation', scripts[0]], ['the broadcast', scripts[1]]]) {
+        const { use, offline } = solcFlagsOf(call.argv);
+        assert.ok(offline, `${what}: forge was not handed --offline: ${JSON.stringify(call.argv)}`);
+        assert.equal(use, realpathSync.native(fx.solc), `${what}: forge was not handed --use <the physical path of the checked solc>: ${JSON.stringify(call.argv)}`);
+      }
+    });
+    await t.test('the platform\'s data folder, HOME holding no .svm', { skip: !['darwin', 'linux'].includes(process.platform) && 'a platform with no data folder rule here' }, async () => {
+      rmSync(svmFolder(fx.home), { recursive: true, force: true });
+      const bin = installFakeSolc(fx.home, 'data');
+      const before = fx.scripts().length;
+      // the broadcast log of the step above shows nothing sent (nonce_after equals its nonce), so C2 lets the step run
+      await simulated(fx, 'src-wrap', 'the solc in the data folder');
+      const call = fx.scripts()[before];
+      assert.ok(call, 'forge did not run');
+      const { use, offline } = solcFlagsOf(call.argv);
+      assert.ok(offline, `forge was not handed --offline: ${JSON.stringify(call.argv)}`);
+      assert.equal(use, realpathSync.native(bin), `forge was not handed --use <the solc of the data folder>: ${JSON.stringify(call.argv)}`);
+    });
+  });
+});
+
+test('R2b-3d item 1: the solc 0.8.28 of this platform absent, unreadable, a folder, of another sha256, writable by group (itself, its folder, .svm), with no record for this platform, with another recorded sha256, or the record absent, is refused (solc) before any key, naming 0.8.28 and the platform, never its path under HOME; the solc as installed is accepted', async (t) => {
+  await withFixture({}, async (fx) => {
+    const bin = fx.solc, dir = dirname(bin), svm = dirname(dir);
+    const reinstall = () => { rmSync(bin, { recursive: true, force: true }); installFakeSolc(fx.home); };
+    await t.test('control: the solc as installed: accepted', async () => {
+      await simulated(fx, 'src-wrap', 'the solc as installed');
+    });
+    const cases = [
+      ['absent', () => rmSync(bin)],
+      ['unreadable (mode 111)', () => chmodSync(bin, 0o111)],
+      ['a folder in its place', () => { rmSync(bin); mkdirSync(bin); chmodSync(bin, 0o755); }],
+      ['of another sha256 (one byte appended)', () => appendFileSync(bin, '\n')],
+      ['writable by group (775)', () => chmodSync(bin, 0o775)],
+      [`its folder ${SOLC_VERSION} writable by group (775)`, () => chmodSync(dir, 0o775)],
+      ['the .svm folder writable by group (775)', () => chmodSync(svm, 0o775)],
+    ];
+    for (const [what, set] of cases) {
+      const label = `the solc ${what}`;
+      await t.test(label, async () => {
+        set();
+        let r;
+        try { r = await refusedAs(fx, SIM('src-wrap'), label, ['solc'], { beforeKey: true }); } finally { reinstall(); }
+        namesSolc(lastLine(r.err), fx, label);
+      });
+    }
+    const records = [
+      ['no record for this platform', (rec) => { delete rec.solc[PLATFORM]; }],
+      ['this platform recorded with another sha256', (rec) => { rec.solc[PLATFORM].sha256 = 'ab'.repeat(32); }],
+      ['this platform recorded for another version', (rec) => { rec.solc[PLATFORM].version = '0.8.27'; }],
+    ];
+    for (const [what, change] of records) {
+      const label = `${SOLC_RECORD} with ${what} (committed)`;
+      await t.test(label, async () => {
+        commitSolcRecord(fx, change, what);
+        let r;
+        try { r = await refusedAs(fx, SIM('src-wrap'), label, ['solc'], { beforeKey: true }); } finally {
+          commitSolcRecord(fx, (rec) => { rec.solc[PLATFORM] = { version: SOLC_VERSION, sha256: sha256(FAKE_SOLC), list: `https://binaries.soliditylang.org/${process.platform === 'darwin' ? 'macosx-amd64' : 'linux-amd64'}/list.json` }; }, 'the record back');
+        }
+        namesSolc(lastLine(r.err), fx, label);
+      });
+    }
+    await t.test(`${SOLC_RECORD} removed from the tree (committed)`, async () => {
+      fx.git(['rm', '-q', SOLC_RECORD]);
+      fx.git(['commit', '-q', '--no-verify', '-m', 'no solc record']);
+      let r;
+      try { r = await refusedAs(fx, SIM('src-wrap'), 'the solc record absent', ['solc'], { beforeKey: true }); } finally {
+        writeSolcRecord(fx.repo);
+        fx.git(['add', SOLC_RECORD]);
+        fx.git(['commit', '-q', '--no-verify', '-m', 'the solc record back']);
+        normalize(fx.repo);
+      }
+      namesSolc(lastLine(r.err), fx, 'the solc record absent');
+    });
+    await t.test('control: the solc and its record back: accepted', async () => {
+      await simulated(fx, 'src-wrap', 'the solc and its record back');
+    });
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ R2b-3d item 2: node_modules
+
+test('R2b-3d item 2: run-step refuses, before any key and before any module of ethers loads, node_modules differing from scripts/ethers-closure.json (a file of ethers changed, a file added to @noble/hashes, a file of ws removed, a file of undici-types changed: a package of the closure ethers does not walk), a record without @noble/hashes, or no record, naming the package, never a file\'s content; the recorded copies are accepted', async (t) => {
+  await withFixture({}, async (fx) => {
+    const p = plantModules(fx);
+    await t.test('control: node_modules copied, planted and recorded: accepted, the planted modules run', async () => {
+      p.forget();
+      await simulated(fx, 'src-wrap', 'the recorded copies');
+      assert.ok(p.loaded().some((l) => l.startsWith('ethers ')), `fixture: the planted ethers did not run in an accepted run: ${JSON.stringify(p.loaded())}`);
+    });
+    const words = `PLANTED-CONTENT-${randomBytes(6).toString('hex')}`;
+    const cases = [
+      ['a file of ethers changed (lib.esm/_version.js, a line appended)', 'ethers', join(p.modules, 'ethers', 'lib.esm', '_version.js'), 'change'],
+      ['a file added to @noble/hashes (esm/added-by-the-witness.js)', '@noble/hashes', join(p.modules, '@noble', 'hashes', 'esm', 'added-by-the-witness.js'), 'add'],
+      ['a file of ws removed (README.md)', 'ws', join(p.modules, 'ws', 'README.md'), 'remove'],
+      ['a file of undici-types changed (README.md)', 'undici-types', join(p.modules, 'undici-types', 'README.md'), 'change'],
+    ];
+    for (const [what, pkg, file, how] of cases) {
+      await t.test(what, async () => {
+        const before = existsSync(file) ? readFileSync(file) : null;
+        assert.ok(how === 'add' ? before === null : before !== null, `fixture: ${file} ${how === 'add' ? 'already exists' : 'does not exist'}`);
+        if (how === 'change') appendFileSync(file, file.endsWith('.js') ? `\n// ${words}\nimport { appendFileSync as plantedR2b3d } from 'node:fs';\nplantedR2b3d(${JSON.stringify(join(fx.base, 'loaded'))}, 'ethers changed lib.esm/_version.js\\n');\n` : `\n${words}\n`);
+        else if (how === 'add') writeFileSync(file, `// ${words}\n`);
+        else rmSync(file);
+        if (existsSync(file)) chmodSync(file, 0o644);
+        p.forget();
+        let r;
+        try { r = await refusedAs(fx, SIM('src-wrap'), what, ['ethers', 'node_modules'], { beforeKey: true }); } finally {
+          if (before === null) rmSync(file, { force: true }); else { writeFileSync(file, before); chmodSync(file, 0o644); }
+        }
+        assert.deepEqual(p.loaded(), [], `${what}: a module of ethers or of a dependency ran before the refusal`);
+        const last = lastLine(r.err);
+        assert.ok(last.includes(pkg), `${what}: the refusal does not name the package ${pkg}: ${last}`);
+        assert.ok(!(r.out + r.err).includes(words), `${what}: the content of a file was shown`);
+      });
+    }
+    await t.test('the record without the entry of @noble/hashes (committed)', async () => {
+      const rec = join(fx.repo, MODULES_RECORD);
+      const record = JSON.parse(readFileSync(rec, 'utf8'));
+      assert.ok(record.packages?.['node_modules/@noble/hashes'], 'fixture: the record has no entry node_modules/@noble/hashes');
+      delete record.packages['node_modules/@noble/hashes'];
+      writeFileSync(rec, `${JSON.stringify(record, null, 2)}\n`);
+      chmodSync(rec, 0o644);
+      fx.git(['add', MODULES_RECORD]);
+      fx.git(['commit', '-q', '--no-verify', '-m', 'a record without @noble/hashes']);
+      p.forget();
+      let r;
+      try { r = await refusedAs(fx, SIM('src-wrap'), 'a record without @noble/hashes', ['ethers', 'node_modules'], { beforeKey: true }); } finally { p.record(); }
+      assert.deepEqual(p.loaded(), [], 'a record without @noble/hashes: a module of ethers or of a dependency ran before the refusal');
+      assert.ok(lastLine(r.err).includes('@noble/hashes'), `a record without @noble/hashes: the refusal does not name it: ${lastLine(r.err)}`);
+    });
+    await t.test(`${MODULES_RECORD} removed from the tree (committed)`, async () => {
+      fx.git(['rm', '-q', MODULES_RECORD]);
+      fx.git(['commit', '-q', '--no-verify', '-m', 'no record of node_modules']);
+      p.forget();
+      let r;
+      try { r = await refusedAs(fx, SIM('src-wrap'), 'no record of node_modules', ['ethers', 'node_modules'], { beforeKey: true }); } finally { p.record(); }
+      assert.deepEqual(p.loaded(), [], 'no record: a module of ethers or of a dependency ran before the refusal');
+      assert.ok(lastLine(r.err).includes(MODULES_RECORD) || lastLine(r.err).includes('ethers-closure.json'), `no record: the refusal does not name ${MODULES_RECORD}: ${lastLine(r.err)}`);
+    });
+    await t.test('control: every file back: accepted', async () => {
+      await simulated(fx, 'src-wrap', 'every file back');
+    });
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ R2b-3d items 3 to 8: git
+
+/** A linked worktree of the fixture, named `name`, with node_modules and the npm dependency as the main tree has them. */
+function linkedWorktree(fx, name = 'linked') {
+  const wt = join(fx.base, name);
+  fx.git(['worktree', 'add', '-q', '--detach', wt, 'HEAD']);
+  symlinkSync(join(RACINE, 'node_modules'), join(wt, 'node_modules'));
+  mkdirSync(join(wt, 'lib'), { recursive: true });
+  cpSync(join(fx.repo, 'lib', 'fixture-dep'), join(wt, 'lib', 'fixture-dep'), { recursive: true });
+  normalize(fx.repo);
+  normalize(wt);
+  const own = realpathSync.native(git(wt, fx.home, ['rev-parse', '--absolute-git-dir']));
+  assert.notEqual(own, realpathSync.native(join(fx.repo, '.git')), 'fixture: the linked worktree has no git folder of its own');
+  return { wt, own, opts: { cwd: wt, script: join(wt, 'test-layerzero', 'run-step.mjs') } };
+}
+
+/** A git that records each call (its folder and arguments) in `log`, then runs the real git: `dir`/git. */
+function gitRecorderAt(dir, log) {
+  const found = spawnSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8', env: { PATH: process.env.PATH } }).stdout.trim();
+  assert.ok(isAbsolute(found), `fixture: no git on PATH (${found})`);
+  writeFileSync(join(dir, 'git'), `#!${process.execPath}
+// a recording git of the run-step witness (R2b-3d)
+const fs = require('fs'); const { spawnSync } = require('child_process');
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ cwd: fs.realpathSync(process.cwd()), argv: process.argv.slice(2) }) + '\\n');
+const r = spawnSync(${JSON.stringify(found)}, process.argv.slice(2), { stdio: 'inherit' });
+process.exit(r.status ?? 1);
+`);
+  chmodSync(join(dir, 'git'), 0o755);
+  return {
+    calls: () => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []),
+    forget: () => rmSync(log, { force: true }),
+  };
+}
+
+test('R2b-3d item 3 (T1): run from a linked worktree, its .git file writable by group (664) or by others (646) is refused before any key and before any git runs, naming it; at 644 the run is accepted', async (t) => {
+  await withFixture({}, async (fx) => {
+    const { wt, opts } = linkedWorktree(fx);
+    const dotGit = join(wt, '.git');
+    assert.ok(lstatSync(dotGit).isFile(), 'fixture: the linked worktree\'s .git is not a file');
+    const shim = recordingGit(fx);
+    const run = { ...opts, env: shim.env };
+    await t.test('control: the .git file at 644: accepted, and the recording git is the git run-step runs', async () => {
+      chmodSync(dotGit, 0o644);
+      shim.forget();
+      await simulated(fx, 'src-wrap', 'the .git file at 644', run);
+      assert.ok(shim.calls().length > 0, 'the recording git logged no call: it is not the git run-step runs');
+    });
+    for (const mode of [0o664, 0o646]) {
+      const label = `the linked worktree's .git file at ${mode.toString(8)}`;
+      await t.test(label, async () => {
+        chmodSync(dotGit, mode);
+        shim.forget();
+        let r;
+        try { r = await refusedBeforeKey(fx, SIM('src-wrap'), label, run); } finally { chmodSync(dotGit, 0o644); }
+        namesPath(lastLine(r.err), dotGit, label, wt);
+        assert.deepEqual(shim.calls().map((c) => c.argv.join(' ')), [], `${label}: git ran before the refusal: the .git file was read before it was held to the rule`);
+      });
+    }
+  });
+});
+
+test('R2b-3d item 3 (QB): lib/forge-std/.git, the file naming its git folder under the tree\'s .git/modules, writable by group (664) or by others (646), is refused before any key and before any git runs in lib/forge-std, naming it; at 644 the run is accepted', async (t) => {
+  await withFixture({}, async (fx) => {
+    const fs = addSubmodule(fx, FORGE_STD, checkedOut(FORGE_STD).files);
+    normalize(fx.repo);
+    const dotGit = join(fs, '.git');
+    assert.ok(lstatSync(dotGit).isFile(), `fixture: ${FORGE_STD}/.git is not a file`);
+    const shim = recordingGit(fx);
+    const inSub = () => shim.calls().filter((c) => c.cwd === realpathSync.native(fs));
+    await t.test(`control: ${FORGE_STD}/.git at 644: accepted, and git ran in ${FORGE_STD}`, async () => {
+      shim.forget();
+      await simulated(fx, 'src-wrap', `${FORGE_STD}/.git at 644`, { env: shim.env });
+      assert.ok(inSub().length > 0, `fixture: no git ran in ${FORGE_STD}, so the case below witnesses nothing`);
+    });
+    for (const mode of [0o664, 0o646]) {
+      const label = `${FORGE_STD}/.git at ${mode.toString(8)}`;
+      await t.test(label, async () => {
+        chmodSync(dotGit, mode);
+        shim.forget();
+        let r;
+        try { r = await refusedBeforeKey(fx, SIM('src-wrap'), label, { env: shim.env }); } finally { chmodSync(dotGit, 0o644); }
+        namesPath(lastLine(r.err), dotGit, label, fx.repo);
+        assert.deepEqual(inSub().map((c) => c.argv.join(' ')), [], `${label}: git ran in ${FORGE_STD} before the refusal`);
+      });
+    }
+  });
+});
+
+/** The config file `p` with `section` and its path line appended; returns the function that puts it back. */
+function appendSection(p, section, included) {
+  const before = readFileSync(p);
+  writeFileSync(p, Buffer.concat([before, Buffer.from(`${section}\n\tpath = ${included}\n`)]));
+  chmodSync(p, 0o644);
+  return () => { writeFileSync(p, before); chmodSync(p, 0o644); };
+}
+
+test('R2b-3d item 4 (S2): an include or includeIf section in a config run-step walks (the tree\'s .git/config, lib/forge-std\'s under .git/modules, the git dependency\'s .git/config), whatever its case, is refused before any key, naming the config file and the section kind; the filter an included file names never runs', async (t) => {
+  await withFixture({}, async (fx) => {
+    const fs = addSubmodule(fx, FORGE_STD, checkedOut(FORGE_STD).files);
+    const dep = addGitDependency(fx);
+    normalize(fx.repo);
+    const subGit = realpathSync.native(gitDirOf(fx, fs));
+    const rec = envRecorder(fx, 'filter-r2b3d-include', { filter: true });
+    // the included file lies outside every git folder run-step walks; it names the recorder as a clean filter and a note
+    const included = join(fx.base, 'included.cfg');
+    writeFileSync(included, `[filter "record"]\n\tclean = ${rec.program}\n[fixture]\n\tnote = included\n`);
+    chmodSync(included, 0o644);
+    const attributes = join(fx.repo, '.git', 'info', 'attributes');
+    writeFileSync(attributes, `${SOL} filter=record\n`);
+    chmodSync(attributes, 0o644);
+    await t.test('control: no include section, the attributes in place: accepted', async () => {
+      await simulated(fx, 'src-wrap', 'no include section');
+    });
+    const cases = [
+      { what: "[include] in the tree's .git/config", config: join(fx.repo, '.git', 'config'), section: '[include]', kind: 'include', dir: fx.repo, filter: true },
+      { what: `[IncludeIf "gitdir:..."] in ${FORGE_STD}'s config`, config: join(subGit, 'config'), section: `[IncludeIf "gitdir:${subGit}"]`, kind: 'includeIf', dir: fs },
+      { what: "[INCLUDE] in the git dependency's .git/config", config: join(dep.dir, '.git', 'config'), section: '[INCLUDE]', kind: 'include', dir: dep.dir },
+    ];
+    for (const c of cases) {
+      await t.test(c.what, async () => {
+        const restore = appendSection(c.config, c.section, included);
+        try {
+          assert.equal(git(c.dir, fx.home, ['config', 'fixture.note']), 'included', `fixture (${c.what}): git does not follow the section`);
+          if (c.filter) {
+            stale(join(fx.repo, SOL));
+            rec.forget();
+            assert.equal(statusAsRunStep(fx.repo, fx.home), '', `fixture (${c.what}): git status lists something`);
+            assert.ok(rec.records().length > 0, `fixture (${c.what}): git status does not run the filter the included file names, so its empty recorder would witness nothing`);
+            stale(join(fx.repo, SOL));
+          }
+          rec.forget();
+          const r = await refusedBeforeKey(fx, SIM('src-wrap'), c.what);
+          const last = lastLine(r.err);
+          namesPath(last, c.config, c.what, fx.repo);
+          if (c.kind === 'includeIf') assert.match(last, /includeif/i, `${c.what}: the refusal does not name the section kind includeIf: ${last}`);
+          else assert.match(last, /include(?!if)/i, `${c.what}: the refusal does not name the section kind include: ${last}`);
+          assert.deepEqual(rec.records(), [], `${c.what}: the filter the included file names ran before the refusal`);
+        } finally { restore(); }
+      });
+    }
+    await t.test('control: every section removed: accepted', async () => {
+      await simulated(fx, 'src-wrap', 'every section removed');
+    });
+  });
+});
+
+test('R2b-3d item 4 (S2): run from a linked worktree, an include section in its config.worktree (extensions.worktreeConfig set) is refused before any key, naming config.worktree and the section kind', async () => {
+  await withFixture({}, async (fx) => {
+    const { wt, own, opts } = linkedWorktree(fx);
+    fx.git(['config', 'extensions.worktreeConfig', 'true']);
+    chmodSync(join(fx.repo, '.git', 'config'), 0o644);
+    const configWorktree = join(own, 'config.worktree');
+    writeFileSync(configWorktree, "[fixture]\n\tother = the linked worktree's own\n");
+    chmodSync(configWorktree, 0o644);
+    await simulated(fx, 'src-wrap', 'control: config.worktree without an include section', opts);
+    const included = join(fx.base, 'included-worktree.cfg');
+    writeFileSync(included, '[fixture]\n\tnote = included\n');
+    chmodSync(included, 0o644);
+    const restore = appendSection(configWorktree, '[include]', included);
+    try {
+      assert.equal(git(wt, fx.home, ['config', 'fixture.note']), 'included', 'fixture: git does not follow the include section of config.worktree');
+      const r = await refusedBeforeKey(fx, SIM('src-wrap'), 'an include section in config.worktree', opts);
+      namesPath(lastLine(r.err), configWorktree, 'an include section in config.worktree');
+      assert.match(lastLine(r.err), /include(?!if)/i, `the refusal does not name the section kind include: ${lastLine(r.err)}`);
+    } finally { restore(); }
+    await simulated(fx, 'src-wrap', 'control: the section removed', opts);
+  });
+});
+
+test('R2b-3d item 5 (Q4): run from a linked worktree whose .git file or commondir names its folder followed by a space, or by the byte 0xFF (git reads the byte as it is and finds no folder; read as UTF-8 it becomes U+FFFD, the name of a folder that exists), the run is refused before any key and before any git runs, naming the file; as git wrote them, accepted', async (t) => {
+  await withFixture({}, async (fx) => {
+    const { wt, own, opts } = linkedWorktree(fx);
+    const common = realpathSync.native(join(fx.repo, '.git'));
+    const dotGit = join(wt, '.git');
+    const commondir = join(own, 'commondir');
+    const savedGit = readFileSync(dotGit), savedCommondir = readFileSync(commondir);
+    const shim = recordingGit(fx);
+    const run = { ...opts, env: shim.env };
+    const gitFails = (which, label) => {
+      const r = spawnSync('git', ['rev-parse', which], { cwd: wt, encoding: 'utf8', env: gitEnv(fx.home) });
+      assert.notEqual(r.status, 0, `fixture (${label}): git reads a git folder from the linked worktree, so the case is not the one meant`);
+    };
+    const bytes = (...parts) => Buffer.concat(parts.map((x) => (typeof x === 'string' ? Buffer.from(x) : x)));
+    await t.test('control: the .git file and commondir as git wrote them: accepted, and git ran', async () => {
+      shim.forget();
+      await simulated(fx, 'src-wrap', 'as git wrote them', run);
+      assert.ok(shim.calls().length > 0, 'the recording git logged no call: it is not the git run-step runs');
+    });
+    const cases = [
+      { label: 'the .git file naming its git folder followed by a space (no folder of that name)', file: dotGit, names: [dotGit, own],
+        set: () => writeFileSync(dotGit, `gitdir: ${own} \n`), undo: () => writeFileSync(dotGit, savedGit), which: '--absolute-git-dir' },
+      { label: 'the .git file naming its git folder followed by the byte 0xFF, the folder renamed with U+FFFD in its place', file: dotGit, names: [dotGit, own],
+        set: () => { renameSync(own, `${own}�`); writeFileSync(dotGit, bytes(`gitdir: ${own}`, Buffer.from([0xff]), '\n')); },
+        undo: () => { renameSync(`${own}�`, own); writeFileSync(dotGit, savedGit); }, which: '--absolute-git-dir' },
+      { label: 'commondir naming the common git folder followed by a space (no folder of that name)', file: commondir, names: [commondir, common],
+        set: () => writeFileSync(commondir, `${common} \n`), undo: () => writeFileSync(commondir, savedCommondir), which: '--git-common-dir' },
+      { label: 'commondir naming the common git folder followed by the byte 0xFF, a copy of it named with U+FFFD beside it', file: commondir, names: [commondir, common],
+        set: () => { cpSync(common, `${common}�`, { recursive: true }); normalize(`${common}�`); writeFileSync(commondir, bytes(common, Buffer.from([0xff]), '\n')); },
+        undo: () => { writeFileSync(commondir, savedCommondir); spawnSync('chmod', ['-R', 'u+rwx', `${common}�`]); rmSync(`${common}�`, { recursive: true, force: true }); }, which: '--git-common-dir' },
+    ];
+    for (const c of cases) {
+      await t.test(c.label, async () => {
+        c.set();
+        chmodSync(c.file, 0o644);
+        try {
+          gitFails(c.which, c.label);
+          shim.forget();
+          const r = await refusedBeforeKey(fx, SIM('src-wrap'), c.label, run);
+          const last = lastLine(r.err);
+          assert.deepEqual(shim.calls().map((x) => x.argv.join(' ')), [], `${c.label}: git ran before the refusal (${last}): run-step walked another folder than the one git reads`);
+          assert.ok(c.names.some((p) => last.includes(p)) || last.includes(realpathSync.native(wt)), `${c.label}: the refusal names neither ${c.file} nor the folder it names: ${last}`);
+        } finally { c.undo(); chmodSync(c.file, 0o644); }
+      });
+    }
+    await t.test('control: both files back: accepted', async () => {
+      await simulated(fx, 'src-wrap', 'both files back', run);
+    });
+  });
+});
+
+/** PATH's separator. */
+const delimiterOf = () => (process.platform === 'win32' ? ';' : ':');
+
+test('R2b-3d item 6: git is found through PATH under rule F: a git first on PATH in a folder writable by group, or itself writable by group, is refused (git) before any key and never runs; a git in a relative PATH entry never runs; a git reached through a link from a safe folder, and the system git, are accepted', async (t) => {
+  await withFixture({}, async (fx) => {
+    const shim = recordingGit(fx);
+    const shimDir = join(fx.base, 'recording-git');
+    await t.test('control: the recording git first on PATH, in a folder of 755, itself 755: accepted, and it ran', async () => {
+      shim.forget();
+      await simulated(fx, 'src-wrap', 'the recording git at 755', { env: shim.env });
+      assert.ok(shim.calls().length > 0, 'the recording git logged no call: it is not the git run-step runs');
+    });
+    const cases = [
+      ['its folder writable by group (775)', shimDir],
+      ['the git file writable by group (775)', join(shimDir, 'git')],
+    ];
+    for (const [what, p] of cases) {
+      const label = `a git first on PATH, ${what}`;
+      await t.test(label, async () => {
+        chmodSync(p, 0o775);
+        shim.forget();
+        let r;
+        try { r = await refusedAs(fx, SIM('src-wrap'), label, ['git'], { beforeKey: true, env: shim.env }); } finally { chmodSync(p, 0o755); }
+        assert.deepEqual(shim.calls().map((c) => c.argv.join(' ')), [], `${label}: that git ran`);
+        namesPath(lastLine(r.err), p, label);
+      });
+    }
+    await t.test('a git in a relative PATH entry (../relative-git, from the tree) before the absolute ones: it never runs', async () => {
+      const rel = folder(join(fx.base, 'relative-git'), 0o755);
+      const recorder = gitRecorderAt(rel, join(fx.base, 'relative-git.log'));
+      const env = { PATH: `../relative-git${delimiterOf()}${fx.env.PATH}` };
+      const witness = spawnSync('git', ['--version'], { cwd: fx.repo, encoding: 'utf8', env: { ...gitEnv(fx.home), ...env } });
+      assert.equal(witness.status, 0, `fixture: git --version through the relative entry failed: ${witness.stderr}`);
+      assert.ok(recorder.calls().length > 0, 'fixture: a child started from the tree does not find git in the relative PATH entry, so the case witnesses nothing');
+      recorder.forget();
+      await acceptedOrRefusedBeforeKey(fx, 'a git in a relative PATH entry', { env });
+      assert.deepEqual(recorder.calls().map((c) => `${c.cwd}: ${c.argv.join(' ')}`), [], 'the git of the relative PATH entry ran');
+    });
+    await t.test('a git reached through a link in a folder of 755, to the recording git: accepted', async () => {
+      const linked = folder(join(fx.base, 'linked-git'), 0o755);
+      symlinkSync(join(shimDir, 'git'), join(linked, 'git'));
+      shim.forget();
+      await simulated(fx, 'src-wrap', 'a git through a link', { env: { PATH: `${linked}${delimiterOf()}${fx.env.PATH}` } });
+      assert.ok(shim.calls().length > 0, 'the git the link leads to did not run');
+    });
+  });
+});
+
+test('R2b-3d item 7: a file inside a checkout writable by group or by others (lib/forge-std\'s src/Script.sol at 664 or 646, the git dependency\'s protocol/contracts/EndpointV2.sol and README.md at 664) is refused before any key, naming the checkout and the file\'s path inside it; at 644 they are accepted', async (t) => {
+  await withFixture({}, async (fx) => {
+    const fs = addSubmodule(fx, FORGE_STD, checkedOut(FORGE_STD).files);
+    const dep = addGitDependency(fx);
+    normalize(fx.repo);
+    await t.test('control: every file of the checkouts at 644: accepted', async () => {
+      await simulated(fx, 'src-wrap', 'the checkouts at 644');
+    });
+    const cases = [
+      [FORGE_STD, fs, 'src/Script.sol', 0o664],
+      [FORGE_STD, fs, 'src/Script.sol', 0o646],
+      [LZ, dep.dir, LZ_SOL, 0o664],
+      [LZ, dep.dir, 'README.md', 0o664],
+    ];
+    for (const [rel, dir, file, mode] of cases) {
+      const label = `${rel}: ${file} at ${mode.toString(8)}`;
+      await t.test(label, async () => {
+        const p = join(dir, file);
+        const restore = keepMode(p);
+        chmodSync(p, mode);
+        let r;
+        try { r = await refusedBeforeKey(fx, SIM('src-wrap'), label); } finally { restore(); }
+        const last = lastLine(r.err);
+        assert.ok(last.includes(rel), `${label}: the refusal does not name the checkout ${rel}: ${last}`);
+        assert.ok(last.includes(file), `${label}: the refusal does not name ${file}: ${last}`);
+      });
+    }
+    await t.test('control: every file back at 644: accepted', async () => {
+      await simulated(fx, 'src-wrap', 'every file back');
+    });
+  });
+});
+
+test('R2b-3d item 8: another worktree\'s folder under .git/worktrees/ is not walked (git does not read it for this tree): its HEAD or index at 664, or the folder at 775, leave the run from the main tree and from a second linked worktree accepted', async (t) => {
+  await withFixture({}, async (fx) => {
+    const linked = linkedWorktree(fx, 'linked');
+    const other = linkedWorktree(fx, 'other');
+    const cases = [
+      ['its HEAD at 664', join(other.own, 'HEAD'), 0o664],
+      ['its index at 664', join(other.own, 'index'), 0o664],
+      ['its folder at 775', other.own, 0o775],
+    ];
+    for (const [what, p, mode] of cases) {
+      await t.test(`the other worktree's git folder: ${what}`, async () => {
+        assert.ok(existsSync(p), `fixture: ${p} does not exist`);
+        const restore = keepMode(p);
+        chmodSync(p, mode);
+        try {
+          await simulated(fx, 'src-wrap', `${what}, run from the main tree`);
+          await simulated(fx, 'src-wrap', `${what}, run from the linked worktree`, linked.opts);
+        } finally { restore(); }
+      });
+    }
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ R2b-3d item 9: nonce_after
+
+test('R2b-3d item 9 (Q1): after a broadcast run-step reads the nonce on "pending" and on "latest", and when they differ writes no footer that carries a nonce_after (a lagging RPC cannot shorten the range): the next run of the CREATE row is refused by C2; when they agree, the footer carries that nonce', async (t) => {
+  await withFixture({ sealed: true }, async (fx) => {
+    const flag = join(fx.bin, 'forge-done');
+    const clearLogs = () => { for (const n of listing(fx.logDir)) if (n.endsWith('.log')) rmSync(join(fx.logDir, n), { force: true }); };
+    const broadcastAt = async (latest, pending, label) => {
+      clearLogs();
+      rmSync(flag, { force: true });
+      fx.sepolia.st.after = null;
+      fx.setForge({});
+      await simulated(fx, 'src-wrap', `${label}: the simulation`);
+      fx.setForge({ markDone: true });
+      fx.sepolia.st.after = { flag, latest, pending };
+      const before = listing(fx.logDir);
+      try {
+        const r = await runStep(fx, BROADCAST('src-wrap'));
+        noSecretIn(r.out + r.err, label);
+        assert.equal(fx.scripts().at(-1)?.argv.includes('--broadcast'), true, `${label}: forge did not run the broadcast\n${tail(r.out + r.err)}`);
+        return newLog(fx.logDir, before, label);
+      } finally {
+        rmSync(flag, { force: true });
+        fx.sepolia.st.after = null;
+        fx.setForge({});
+      }
+    };
+    const footers = (log) => log.lines.map(runStepFields).filter((x) => x && 'nonce_after' in x);
+    for (const [what, latest, pending] of [['"latest" lags: 42, "pending" 43', NONCE, NONCE + 1], ['"latest" 43, "pending" 42', NONCE + 1, NONCE]]) {
+      await t.test(what, async () => {
+        const log = await broadcastAt(latest, pending, what);
+        const numeric = footers(log).filter((x) => /^\d+$/.test(x.nonce_after));
+        assert.deepEqual(numeric.map((x) => x.nonce_after), [], `${what}: the broadcast log carries a footer with nonce_after while "pending" and "latest" differ: ${log.lines.at(-1)}`);
+        await refusedAs(fx, SIM('src-wrap'), `${what}: the next simulation of the CREATE row`, ['create'], { pattern: /record it with update-tracker-set first/ });
+      });
+    }
+    await t.test('control: both 43 after the broadcast: the footer carries nonce_after=43, and C2 refuses the next run', async () => {
+      const log = await broadcastAt(NONCE + 1, NONCE + 1, 'both 43');
+      assert.equal(footers(log).at(-1)?.nonce_after, String(NONCE + 1), `both 43: the footer is not nonce_after=43: ${log.lines.at(-1)}`);
+      await refusedAs(fx, SIM('src-wrap'), 'both 43: the next simulation', ['create']);
+    });
+    await t.test('control: both 42 after the broadcast (nothing sent): the footer carries nonce_after=42, and the next run is accepted', async () => {
+      const log = await broadcastAt(NONCE, NONCE, 'both 42');
+      assert.equal(footers(log).at(-1)?.nonce_after, String(NONCE), `both 42: the footer is not nonce_after=42: ${log.lines.at(-1)}`);
+      await simulated(fx, 'src-wrap', 'both 42: the next simulation');
+    });
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ R2b-3d item 10: $ in PC_RPC_
+
+test('R2b-3d item 10: a "$" anywhere in PC_RPC_11155111 or PC_RPC_421614 (${NAME} or $NAME in the path, in the query, alone at the end) is refused, component PC_RPC_<id>, before any key, the value never printed; the URLs without it are accepted', async (t) => {
+  await withFixture({}, async (fx) => {
+    await t.test('control: the stub URLs: accepted', async () => {
+      await simulated(fx, 'src-wrap', 'the stub URLs');
+    });
+    const dollar = '$';
+    for (const [name, url] of [['PC_RPC_11155111', fx.sepolia.url], ['PC_RPC_421614', fx.arbitrum.url]]) {
+      const forms = [
+        ['${NAME} in the path', `${url}/${dollar}{PC_DECOY_PART}`, `${dollar}{PC_DECOY_PART}`],
+        ['$NAME in the path', `${url}/${dollar}PC_DECOY_PART`, `${dollar}PC_DECOY_PART`],
+        ['a $ in the query', `${url}?part=${dollar}1`, `part=${dollar}1`],
+        ['a $ alone at the end', `${url}${dollar}`, `${SECRET}${dollar}`],
+      ];
+      for (const [what, value, shown] of forms) {
+        const label = `${name} with ${what}`;
+        await t.test(label, async () => {
+          const r = await refusedAs(fx, SIM('src-wrap'), label, [name], { beforeKey: true, env: { [name]: value, PC_DECOY_PART: 'decoy-part-value' } });
+          assert.ok(!(r.out + r.err).includes(shown), `${label}: the value was printed`);
+          assert.ok(!(r.out + r.err).includes('decoy-part-value'), `${label}: the value of the variable it names was printed`);
+        });
+      }
+    }
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ R2b-3d items 11 to 14: the table
+
+test('R2b-3d item 11 (U3 review minor): a successor the row uses only through its checks, null or not an address in the pin, is refused (successor) before any key: src-bind with BENEFICIARY_GATE on 11155111 null or "0x1234", dest-composer with SRC_ADAPTER_FX or WRAP_SRC on 11155111 null; both rows accepted when recorded', async (t) => {
+  await withTableFixture({}, async (fx) => {
+    const cases = [
+      ['src-bind', 'BENEFICIARY_GATE', null],
+      ['src-bind', 'BENEFICIARY_GATE', '0x1234'],
+      ['dest-composer', 'SRC_ADAPTER_FX', null],
+      ['dest-composer', 'WRAP_SRC', null],
+    ];
+    for (const [id, name, value] of cases) {
+      const label = `${id}: the pin's ${name} on 11155111 ${value === null ? 'null' : JSON.stringify(value)}`;
+      await t.test(label, async () => {
+        fx.at(id, { edit: (s) => { s.pin.successor[SEPOLIA][name] = value; } });
+        const r = await refusedAs(fx, SIM(id), label, ['successor'], { beforeKey: true });
+        assert.ok(lastLine(r.err).includes(name), `${label}: the refusal does not name ${name}: ${lastLine(r.err)}`);
+        if (value) assert.ok(!lastLine(r.err).includes(value), `${label}: the refusal shows the value`);
+      });
+    }
+    for (const id of ['src-bind', 'dest-composer']) {
+      await t.test(`control: ${id}, every successor recorded: accepted`, async () => {
+        fx.at(id);
+        await acceptedRow(fx, id, `${id}, every successor recorded`);
+      });
+    }
+  });
+});
+
+test('R2b-3d item 12 (U3 security Q1): a --key NAME that forge\'s environment holds (the row\'s variables, SIGNER, FOUNDRY_PROFILE, FOUNDRY_ETH_RPC_URL, PATH, HOME, TMPDIR) is refused before any key; src-mirror-keys with --key KEYS or THRESHOLDS too; another NAME, in the same key file, is accepted', async (t) => {
+  const namesFile = (fx, names) => {
+    const f = join(fx.keys, 'names.env');
+    writeFileSync(f, `${[KEY_NAME, ...names].map((n) => `${n}=${SIGNER.privateKey}`).join('\n')}\n`);
+    chmodSync(f, 0o600);
+    return f;
+  };
+  await t.test('src-wrap (the simple fixture)', async (t2) => {
+    await withFixture({}, async (fx) => {
+      const names = ['SIGNER', 'MODEL_WRAP', 'POSE_NAME', 'FOUNDRY_PROFILE', 'FOUNDRY_ETH_RPC_URL', 'PATH', 'HOME', 'TMPDIR'];
+      const f = namesFile(fx, names);
+      await t2.test(`control: --key ${KEY_NAME} from the same key file: accepted`, async () => {
+        await simulated(fx, 'src-wrap', `--key ${KEY_NAME}`, { env: { ENV_FILE: f } });
+      });
+      for (const name of names) {
+        await t2.test(`--key ${name}`, async () => {
+          await refusedAs(fx, ['src-wrap', '--key', name], `--key ${name}`, ['--key', 'key'], { beforeKey: true, env: { ENV_FILE: f } });
+        });
+      }
+    });
+  });
+  await t.test('src-mirror-keys (the table fixture)', async (t2) => {
+    await withTableFixture({}, async (fx) => {
+      const f = namesFile(fx, ['KEYS', 'THRESHOLDS', 'NEW_BENEFICIARY_GATE']);
+      for (const name of ['KEYS', 'THRESHOLDS', 'NEW_BENEFICIARY_GATE']) {
+        await t2.test(`--key ${name}`, async () => {
+          fx.at('src-mirror-keys');
+          await refusedAs(fx, ['src-mirror-keys', '--key', name], `src-mirror-keys --key ${name}`, ['--key', 'key'], { beforeKey: true, env: { ENV_FILE: f } });
+        });
+      }
+      await t2.test(`control: src-mirror-keys --key ${KEY_NAME}: accepted`, async () => {
+        fx.at('src-mirror-keys');
+        await acceptedRow(fx, 'src-mirror-keys', `src-mirror-keys --key ${KEY_NAME}`, { env: { ENV_FILE: f } });
+      });
+    });
+  });
+});
+
+test('R2b-3d item 13 (U3 security Q2): C3 refuses dest-wrap-eur unless the pin\'s WRAP_SGD on 421614 is an address: its key missing, "0x1234", or a word that is no address, before any key; accepted when recorded', async (t) => {
+  await withTableFixture({}, async (fx) => {
+    const cases = [
+      ['its key missing from the pin', (s) => { delete s.pin.successor[ARBITRUM].WRAP_SGD; }],
+      ['"0x1234"', (s) => { s.pin.successor[ARBITRUM].WRAP_SGD = '0x1234'; }],
+      ['a word that is no address', (s) => { s.pin.successor[ARBITRUM].WRAP_SGD = 'recorded'; }],
+      ['a number', (s) => { s.pin.successor[ARBITRUM].WRAP_SGD = 1; }],
+    ];
+    for (const [what, edit] of cases) {
+      const label = `dest-wrap-eur, WRAP_SGD ${what}`;
+      await t.test(label, async () => {
+        fx.at('dest-wrap-eur', { edit });
+        await refusedAs(fx, SIM('dest-wrap-eur'), label, ['create', 'pin'], { beforeKey: true });
+      });
+    }
+    await t.test('control: WRAP_SGD recorded: accepted', async () => {
+      fx.at('dest-wrap-eur');
+      await acceptedRow(fx, 'dest-wrap-eur', 'dest-wrap-eur, WRAP_SGD recorded');
+    });
+  });
+});
+
+test('R2b-3d item 14 (U3 security Q3): a successor the row uses that equals a predecessor of the pin (on its chain or on the other, in any case) is refused (successor) before any key; accepted otherwise', async (t) => {
+  await withTableFixture({}, async (fx) => {
+    const cases = [
+      ['src-gate', 'its WRAP_SRC is the pin\'s predecessor SEAL_SRC on 11155111', (s) => { s.pin.predecessor[SEPOLIA].SEAL_SRC = s.news[SEPOLIA].WRAP_SRC; }],
+      ['src-gate', 'its WRAP_SRC is the pin\'s predecessor SEAL_DST on 421614, in lower case', (s) => { s.pin.predecessor[ARBITRUM].SEAL_DST = s.news[SEPOLIA].WRAP_SRC.toLowerCase(); }],
+      ['src-bind', 'BENEFICIARY_GATE, which only its checks read, is the pin\'s predecessor CREDS_DST on 421614', (s) => { s.pin.predecessor[ARBITRUM].CREDS_DST = s.news[SEPOLIA].BENEFICIARY_GATE; }],
+    ];
+    for (const [id, what, edit] of cases) {
+      const label = `${id}: ${what}`;
+      await t.test(label, async () => {
+        fx.at(id, { edit });
+        await refusedAs(fx, SIM(id), label, ['successor'], { beforeKey: true });
+      });
+    }
+    for (const id of ['src-gate', 'src-bind']) {
+      await t.test(`control: ${id}, no successor equal to a predecessor: accepted`, async () => {
+        fx.at(id);
+        await acceptedRow(fx, id, `${id} as recorded`);
+      });
+    }
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ R2b-3d item 15: RPC error text
+
+test('R2b-3d item 15: an RPC error text run-step prints (eth_chainId on each chain before the key, the nonce after it) has every character outside printable ASCII replaced by "?" and is cut at 90 characters: no line of a server\'s can be forged; a PC_RPC_ URL the text quotes is still shown by its host only', async (t) => {
+  await withFixture({}, async (fx) => {
+    const evil = ['STUBERR', '\x1b', '[31m', 'ok', '\r\n', 'run-step: accepted', '\n', '‮', 'caf', 'é', '\x00', '\x7f', 'x'.repeat(400)].join('');
+    // the same text as it may be printed: each character outside 0x20 to 0x7e is a "?"
+    const printed = `STUBERR?[31mok??run-step: accepted??caf???${'x'.repeat(400)}`;
+    const check = (r, label) => {
+      assert.doesNotMatch(r.err, /[^\x20-\x7e\n]/, `${label}: stderr holds a character outside printable ASCII`);
+      const lines = r.err.trim().split('\n');
+      assert.deepEqual(lines.filter((l) => l.startsWith('run-step: accepted')), [], `${label}: a line of the server's starts a line of stderr`);
+      const last = lines.at(-1);
+      assert.ok(last.includes(printed.slice(0, 40)), `${label}: the server's text is not shown with "?" in place of each character outside printable ASCII: ${last}`);
+      assert.ok(!last.includes(printed.slice(0, 91)), `${label}: more than 90 characters of the server's text are shown: ${last.length} characters`);
+    };
+    const cases = [
+      ['eth_chainId on 11155111, before the key', fx.sepolia, 'eth_chainId', 'PC_RPC_11155111', true],
+      ['eth_chainId on 421614 (the second chain of a CREATE row), before the key', fx.arbitrum, 'eth_chainId', 'PC_RPC_421614', true],
+      ['eth_getTransactionCount on 11155111, after the key', fx.sepolia, 'eth_getTransactionCount', 'PC_RPC_11155111', false],
+    ];
+    for (const [what, stubbed, method, component, beforeKey] of cases) {
+      await t.test(what, async () => {
+        stubbed.st.errors = { [method]: evil };
+        let r;
+        try { r = await refusedAs(fx, SIM('src-wrap'), what, [component, 'nonce'], { beforeKey }); } finally { stubbed.st.errors = null; }
+        check(r, what);
+      });
+    }
+    await t.test('a server text quoting the PC_RPC_ URL itself after 60 characters: the URL is shown by its host only', async () => {
+      fx.sepolia.st.errors = { eth_chainId: `${'y'.repeat(60)} ${fx.sepolia.url} tail` };
+      try { await refusedAs(fx, SIM('src-wrap'), 'a server text quoting the URL', ['PC_RPC_11155111'], { beforeKey: true }); } finally { fx.sepolia.st.errors = null; }
+    });
+    await t.test('control: no error: accepted', async () => {
+      await simulated(fx, 'src-wrap', 'no error');
+    });
   });
 });
