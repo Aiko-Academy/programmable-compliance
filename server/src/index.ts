@@ -1,8 +1,9 @@
 // Le service de la demonstration PC : il sert l'application (app/dist), la page de concept et les
 // maquettes, et repond a la sonde de sante des coques de la plateforme sous <chemin>/health.
-// Derriere nginx, la location /pc-ui/ est relayee vers ce port en retirant son prefixe ; le
-// service sert donc a la racine ET sous /pc-ui/ pour que les memes URL marchent en direct (port
-// 4320) et a travers le relais. Aucun secret ici : les cles restent dans .env.production, hors depot.
+// Derriere nginx, la location du prefixe de la plateforme est relayee vers ce port sans retirer le
+// prefixe ; le service sert donc a la racine ET sous le prefixe (PC_MOUNT_PREFIXES) pour que les memes
+// URL marchent en direct (port 4320) et a travers le relais. Aucun secret ici : les cles restent dans
+// .env.production, hors depot.
 import express from 'express';
 import { createReadStream, existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -25,14 +26,17 @@ const PORT = Number(process.env.PORT ?? 4320);
 const HOTE = process.env.HOST ?? '127.0.0.1';
 const PAGES = { concept: '2026-09-14-concept-pc.html', screens: '2026-09-14-maquettes-pc.html', flow: '2026-09-15-flow-pc.html' } as const;
 const ECRANS = ['transfer', 'repo', 'stablecoin', 'policy-manager', 'records', 'toolkit'];
+// The mount prefixes: the root always, plus PC_MOUNT_PREFIXES (comma-separated) when set. The platform
+// path is injected by the host's service unit, never hardcoded in the public tree.
+const MONTAGES = ['', ...(process.env.PC_MOUNT_PREFIXES?.split(',').map((s) => s.trim()).filter(Boolean) ?? [])];
 
 const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '256kb' }));
 // Every write answers only the fleet and the tailnet (garde.ts, owner 2026-11-23); reads stay public.
 app.use(gardeEcriture);
-// L'API du service, servie a la racine et sous /pc-ui/ comme le reste.
-for (const prefixe of ['', '/pc-ui']) {
+// L'API du service, servie a la racine et sous le prefixe de la plateforme comme le reste.
+for (const prefixe of MONTAGES) {
   app.use(prefixe || '/', transfert);
   app.use(prefixe || '/', policyManager);
   app.use(prefixe || '/', repo);
@@ -58,7 +62,7 @@ function servirPage(nom: keyof typeof PAGES) {
     createReadStream(f).on('end', () => res.end('</body></html>')).pipe(res, { end: false });
   };
 }
-for (const prefixe of ['', '/pc-ui']) {
+for (const prefixe of MONTAGES) {
   // The project maps (owner, 2026-11-06, settlement-node docs/NEXT-project-pages-image-maps.md): /concept/repo,
   // /concept/repo-close and /concept/repo-liquidation answer the Les gardiennes map of the FUND booth film
   // (docs/carte/index.html), and /concept/corridor the cross-chain programmable compliance map (renamed 2026-11-14), with
@@ -71,7 +75,7 @@ for (const prefixe of ['', '/pc-ui']) {
     res.sendFile(join(DOCS, 'carte', 'index.html'));
   });
   // The former case pages 2C (two ledgers) and 2D (gated Morpho market) open the map's matching scene, the query kept. The
-  // target is relative, so it holds under any prefix the proxy adds (pc.shared-ledger.eu, app.aiko-academy.eu/pc-ui).
+  // target is relative, so it holds under any prefix the proxy adds.
   for (const [ancien, scene] of [['repo-ledgers', '2c'], ['repo-market', '']] as const) {
     app.get([`${prefixe}/concept/${ancien}`, `${prefixe}/concept/${ancien}/`], (req, res) => {
       const i = req.originalUrl.indexOf('?');
@@ -94,7 +98,7 @@ for (const prefixe of ['', '/pc-ui']) {
   }
 }
 if (!existsSync(DIST)) {
-  app.get(['/', '/pc-ui', '/pc-ui/'], (_req, res) => res.type('text/plain').send('app/dist absent : npm run build -w app'));
+  app.get(['/', ...MONTAGES.filter(Boolean).flatMap((p) => [p, `${p}/`])], (_req, res) => res.type('text/plain').send('app/dist absent : npm run build -w app'));
 }
 
 app.listen(PORT, HOTE, () => {

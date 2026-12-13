@@ -8,7 +8,8 @@ export function useSante() {
   const [s, setS] = useState<Sante | null>(null);
   const [erreur, setErreur] = useState<string>('');
   useEffect(() => {
-    const base = window.location.pathname.startsWith('/pc-ui') ? '/pc-ui' : '';
+    const SEGMENT = window.location.pathname.split('/').filter(Boolean)[0];
+    const base = SEGMENT && !['transfer', 'repo', 'stablecoin', 'policy-manager', 'records', 'toolkit'].includes(SEGMENT) ? `/${SEGMENT}` : '';
     fetch(`${base}/health`, { cache: 'no-store' })
       .then(async (r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); setS((await r.json()) as Sante); })
       .catch((e: unknown) => setErreur(e instanceof Error ? e.message : String(e)));

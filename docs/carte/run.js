@@ -134,7 +134,7 @@ function headStory() {
   const a = document.getElementById('initiate');
   // a variant whose case has no form in the console (the corridor runs from the map only) shows no initiation link
   a.hidden = !v.console;
-  if (v.console) { a.href = `${ROOT.replace(/pc-ui\/$/, '')}pc-ui/${v.console.path}`; a.title = `${v.console.name}: the form opens with demo values`; }
+  if (v.console) { a.href = `${ROOT}${v.console.path}`; a.title = `${v.console.name}: the form opens with demo values`; }
   if (!MOCK) mode.textContent = `live on ${v.chains}, demo tokens`;
   document.querySelectorAll('.step[data-step]').forEach((li) => { li.hidden = zonesById[li.dataset.step].variant !== variant; });
   document.querySelectorAll('.step[data-static]').forEach((li) => { li.hidden = li.dataset.static !== variant; });
