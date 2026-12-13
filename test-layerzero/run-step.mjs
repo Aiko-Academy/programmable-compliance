@@ -4,6 +4,7 @@
 //
 //   ENV_FILE=<key file> PC_STEP_LOG_DIR=<folder> PC_RPC_<chain id>=<url> \
 //     node test-layerzero/run-step.mjs <step-id> --key <NAME> [--broadcast]
+//   PC_STEP_LOG_DIR=<folder> PC_RPC_<chain id>=<url> node test-layerzero/run-step.mjs <step-id> --close
 //
 // The step table, test-layerzero/run-step-table.mjs (loaded only once the tree check below has passed), gives each keyed
 // row of the runbook: its chain, its forge script and function, the environment that function reads (resolveEnv: from
@@ -45,7 +46,9 @@
 //      that git does not track and scripts/corridor-deps.json does not name as a dependency's destination (forge maps
 //      every folder of lib/); git and fetch-corridor-deps --check run with PATH, HOME, GIT_NO_LAZY_FETCH=1,
 //      GIT_CONFIG_GLOBAL=/dev/null, GIT_CONFIG_NOSYSTEM=1 and GIT_OPTIONAL_LOCKS=0 only, whatever filter or command a git
-//      folder names;
+//      folder names; every child run-step starts (git, fetch-corridor-deps --check, scripts/with-key.mjs and through it
+//      key-file's git, forge) is handed a PATH whose first entry is the checked git's own folder, the caller's PATH
+//      following unchanged, so a child's own lookup of git lands on the file checked here;
 //      then the solc 0.8.28 forge runs, found where svm installs it under HOME ($HOME/.svm, else the platform's data
 //      folder), whose folder's path is not safe, that is not a regular file of root or this user writable by no one
 //      else, or whose sha256 is not the one test-layerzero/solc-pin.json records for this platform (the official list's),
@@ -79,7 +82,8 @@
 //      `forge script <script> --sig <function> --sender <address> --force ... --use <solc> --offline` (--force: no
 //      artifact of out-lz/ or cache-lz/, which git ignores, is reused; Sepolia adds --legacy --gas-estimate-multiplier
 //      900; --use: the solc checked in 1, at its physical path; --offline: forge installs and downloads nothing).
-//      forge's environment, and with-key's, is an allowlist: PATH and HOME of the caller, TMPDIR at its physical path,
+//      forge's environment, and with-key's, is an allowlist: PATH (git's folder first) and HOME of the caller, TMPDIR at
+//      its physical path,
 //      then FOUNDRY_PROFILE=lz, the step chain's RPC in FOUNDRY_ETH_RPC_URL (`forge script` ignores ETH_RPC_URL), SIGNER
 //      and the row's variables (resolveEnv); every other variable of the caller is left out and named (its name only);
 //   5. with --broadcast, only after the last simulation of the same step exited 0 at the same HEAD, source_commit, nonce,
@@ -95,9 +99,18 @@
 // footer is written: the log reads as one that may have sent a transaction). files= and env= are digests of the four
 // recorded files and of the step environment (each RPC by its host, discovery.json by its bytes); token= is drawn for
 // each run, so a line forge prints never passes for a footer.
-// Exit: forge's own code; 2 on a refusal, one stderr line `run-step: refused: <component>: <reason>` that never shows a
-// key or a URL (an RPC is named by its host only; a server's error text is shown in printable ASCII, every other
-// character as "?", 90 characters at most).
+// --close writes that footer later, for the step's most recent log left without one: it reads no key (ENV_FILE is not
+// needed) and starts no forge. It walks the log folder and the tree as a run does, finds git and checks the tree, then
+// loads the table; it refuses unless that log is a regular file of this user with mode 600 whose header is this step's
+// on its chain (its token, signer and nonce well formed), whose every later RUN-STEP line is the one exit line of its
+// run, and which holds no footer; it checks the step chain's PC_RPC_ as a run does, reads the header signer's nonce on
+// "latest" and on "pending" there, refuses while they differ or below the header's nonce, and only then appends to that
+// log, and to no other file, `RUN-STEP exit=<the exit line's> nonce_after=<that nonce> block_after=<the block> token=<the
+// header's>`. update-tracker-set then records the log as any other.
+// Exit: forge's own code (--close: 0); 2 on a refusal, one stderr line `run-step: refused: <component>: <reason>` that
+// never shows a key or a URL (an RPC is named by its host only; a server's error text goes through the demo readers'
+// filter, scripts/demo/server-text.mjs, told every PC_RPC_ value: each URL as its host, its path, query, segments and
+// values withheld, printable ASCII only, every other character as "?", 90 characters at most).
 import { spawn, spawnSync } from 'node:child_process';
 import {
   readFileSync, lstatSync, statSync, accessSync, readlinkSync, realpathSync, readdirSync, mkdirSync, chmodSync, openSync,
@@ -144,9 +157,11 @@ const ADDRESS_WORD = /^0x0{24}[0-9a-fA-F]{40}$/;
 // an address in a recorded file's text: 40 hex digits after 0x, neither inside a longer word nor a longer hex string
 const ADDRESS_IN_TEXT = /(?<![0-9A-Za-z])0x[0-9a-fA-F]{40}(?![0-9A-Za-z])/g;
 
-// The variables of the caller that reach forge and with-key; TMPDIR is set to its physical path, the rest by the step.
+// The variables of the caller that reach forge and with-key (PATH with git's own folder put first, findGit); TMPDIR is set
+// to its physical path, the rest by the step.
 const PASSED = ['PATH', 'HOME'];
-// git, and scripts/fetch-corridor-deps.mjs --check, which runs git, get an allowlist too: the caller's PATH and HOME,
+// git, and scripts/fetch-corridor-deps.mjs --check, which runs git, get an allowlist too: the caller's PATH (git's own
+// folder put first by findGit) and HOME,
 // GIT_NO_LAZY_FETCH=1 (a repository whose config names a promisor remote would otherwise run the upload-pack command
 // it names to fetch a missing object), GIT_CONFIG_GLOBAL=/dev/null and GIT_CONFIG_NOSYSTEM=1 (git reads no
 // $HOME/.gitconfig, $HOME/.config/git/config or system file, which run-step never walks: a filter or core.fsmonitor
@@ -180,20 +195,33 @@ const refuse = (component, reason) => { throw new Refusal(component, reason); };
 const hostOf = (url) => { try { return new URL(url).host; } catch { return 'an unparsable URL'; } };
 // an error text may quote the configured value itself (with or without a scheme): it is replaced by its host
 const noUrl = (s) => String(s ?? '').replace(/https?:\/\/\S+/g, (u) => hostOf(u)).slice(0, 160);
-// a server's error text (an RPC's, a fetch's) is printed with every character outside printable ASCII as "?" and cut at
-// 90 characters, once each URL in it is reduced to its host: no line, control sequence or reordering of a server's can
-// reach a terminal or a log
+// a server's error text (an RPC's, a fetch's) goes through the one filter of the demo readers, scripts/demo/server-text.mjs,
+// told every PC_RPC_ value of the caller: each URL becomes its host, its path, query, path segments and query values of
+// 8 characters or more are withheld (a node may echo one bare), then every character outside printable ASCII is "?" and
+// the text is cut at 90 characters: no key, line, control sequence or reordering of a server's can reach a terminal or a
+// log. The filter is loaded by loadFilter once checkTree has held its bytes to the index and HEAD, before any RPC call.
 const TEXT_MAX = 90;
-const short = (s, url) => noUrl(url ? String(s ?? '').split(url).join(hostOf(url)) : s).replace(/[^\x20-\x7e]/gu, '?').slice(0, TEXT_MAX);
+let FILTER = null;
+const short = (s, url) => FILTER.printable(url ? String(s ?? '').split(url).join(hostOf(url)) : s, TEXT_MAX);
+
+async function loadFilter() {
+  let textFilter;
+  try {
+    ({ textFilter } = await import(pathToFileURL(join(TREE, 'scripts', 'demo', 'server-text.mjs')).href));
+  } catch { refuse('tree', 'scripts/demo/server-text.mjs cannot be loaded'); }
+  FILTER = textFilter();
+  for (const [k, v] of Object.entries(process.env)) if (k.startsWith('PC_RPC_') && v) FILTER.add(v);
+}
 
 function parseArgs(argv) {
-  const o = { step: null, key: null, broadcast: false };
+  const o = { step: null, key: null, broadcast: false, close: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--key') {
       o.key = argv[++i] ?? null;
       if (!/^[A-Z0-9_]+$/.test(o.key ?? '')) refuse('--key', 'a NAME of upper case letters, digits and _ must follow');
     } else if (a === '--broadcast') o.broadcast = true;
+    else if (a === '--close') o.close = true;
     // the value of an unknown option is never shown: it may be a key or a keyed URL
     else if (a.startsWith('-')) refuse('arguments', `unknown option at position ${i + 1} (a key or an RPC URL never travels on a command line)`);
     else if (o.step === null) o.step = a;
@@ -202,7 +230,9 @@ function parseArgs(argv) {
   if (o.step === null) refuse('step', 'a step id is required');
   // the form only: the table, which says whether the step exists, is loaded after the tree check
   if (!/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(o.step)) refuse('step', 'a step id is lower-case words joined by -');
-  if (o.key === null) refuse('--key', '--key NAME is required (no default)');
+  // --close reads no key and sends nothing
+  if (o.close && (o.key !== null || o.broadcast)) refuse('arguments', '--close takes neither --key nor --broadcast: it reads no key and starts no forge');
+  if (o.key === null && !o.close) refuse('--key', '--key NAME is required (no default)');
   return o;
 }
 
@@ -374,6 +404,16 @@ function resolveProgram(name) {
 
 // git, at the physical path resolveProgram found under rule F before the first git call
 let GIT = null;
+
+/** git, found once under rule F, and the PATH of every child run-step starts (git itself, fetch-corridor-deps --check,
+ *  scripts/with-key.mjs and through it key-file's git, forge): git's own folder first, then the caller's PATH unchanged.
+ *  A child's own lookup of git then lands on the file checked here, whatever a folder of PATH before git's hit comes to
+ *  hold after the check; no such folder is walked (the default macOS PATH names /System/Cryptexes/App/usr/bin, which
+ *  lies through a folder of mode 777, before /usr/bin). */
+function findGit() {
+  GIT = resolveProgram('git');
+  GIT_ENV.PATH = `${dirname(GIT)}${delimiter}${process.env.PATH}`;
+}
 
 function git(args, cwd = TREE) {
   const r = spawnSync(GIT, [...GIT_FLAGS, ...args], { cwd, encoding: 'utf8', env: GIT_ENV });
@@ -1017,8 +1057,79 @@ function lastSimulation(dir, id, chain, now) {
   return parseEther(estimates[0][1]);
 }
 
+/** The step table, imported once checkTree has held its bytes to the index and to HEAD. */
+async function loadTable() {
+  try { return await import(pathToFileURL(TABLE).href); } catch { return refuse('step', 'test-layerzero/run-step-table.mjs cannot be loaded'); }
+}
+
+/** The RPC of chain `c`, given as rpcOf accepts it, answers that chain id. */
+async function checkChainId(c, url) {
+  const said = Number(quantity(`PC_RPC_${c}`, await rpc(url, `PC_RPC_${c}`, 'eth_chainId', []), 'eth_chainId'));
+  if (said !== c) refuse(`PC_RPC_${c}`, `${hostOf(url)} answers chain ${said}, the row reads chain ${c}`);
+}
+
+/** `run-step <step> --close` (see the top of this file): no key read, no forge started, one footer appended to the
+ *  step's most recent log once "latest" and "pending" agree at or above its header's nonce. Returns 0. */
+async function close(o) {
+  const logs = checkLogFolder(need('PC_STEP_LOG_DIR'));
+  walk('tree', TREE);
+  findGit();
+  checkTree();
+  await loadFilter();
+  const row = rowOf(await loadTable(), o.step);
+  const chain = row.chain;
+  const rpcName = `PC_RPC_${chain}`;
+  const url = rpcOf(chain);
+  await checkChainId(chain, url);
+
+  // the step's most recent log on its chain, a simulation's or a broadcast's
+  const named = new RegExp(`^(.+)-${row.id}-${chain}-(sim|broadcast)\\.log$`);
+  const name = (logs.exists ? readdirSync(logs.path) : []).filter((n) => UTC.test(named.exec(n)?.[1] ?? '')).sort().at(-1);
+  if (!name) refuse('log', `no log of step ${row.id} on chain ${chain} in the log folder`);
+  const p = join(logs.path, name);
+  let s;
+  try { s = lstatSync(p); } catch { refuse('log', `${name} cannot be read`); }
+  if (s.isSymbolicLink() || !s.isFile()) refuse('log', `${name} is not a regular file`);
+  let fd;
+  try { fd = openSync(p, fsc.O_RDWR | fsc.O_APPEND | fsc.O_NOFOLLOW | fsc.O_NONBLOCK); } catch { refuse('log', `${name} cannot be opened`); }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile() || (uid !== null && st.uid !== uid) || (st.mode & 0o777) !== 0o600) refuse('log', `${name} is not a regular file of this user with mode 600`);
+    const bytes = readFileSync(fd);
+    const lines = bytes.toString('utf8').split('\n').map((l) => l.trimEnd()).filter(Boolean);
+    const h = fields(lines[0]);
+    if (!h || h.step !== row.id || h.chain !== String(chain) || h.mode !== named.exec(name)[2] || !/^[0-9a-f]{32}$/.test(h.token ?? '')
+      || !/^0x[0-9a-fA-F]{40}$/.test(h.signer ?? '') || !/^\d+$/.test(h.nonce ?? '')) {
+      refuse('log', `${name} does not open with a header of this step on chain ${chain} carrying its token, signer and nonce`);
+    }
+    // every later RUN-STEP line is the one exit line of its run, as update-tracker-set reads a log; a footer of its run
+    // means the log is closed already
+    const exits = [];
+    for (const l of lines.slice(1).filter((x) => x.startsWith('RUN-STEP'))) {
+      const f = fields(l);
+      if (f?.token === h.token && 'nonce_after' in f) refuse('log', `${name} already ends on the footer of its run`);
+      const x = /^RUN-STEP exit=(\d+) token=(\S+)$/.exec(l);
+      if (!x || x[2] !== h.token) refuse('log', `${name} holds a RUN-STEP line that is not the exit line of its run`);
+      exits.push(x[1]);
+    }
+    if (exits.length !== 1) refuse('log', `${name} holds ${exits.length} exit lines of its run, one expected (no exit line: run-step stopped while forge ran)`);
+
+    const latest = quantity('nonce', await rpc(url, rpcName, 'eth_getTransactionCount', [h.signer, 'latest']), 'the latest nonce');
+    const pending = quantity('nonce', await rpc(url, rpcName, 'eth_getTransactionCount', [h.signer, 'pending']), 'the pending nonce');
+    if (pending !== latest) refuse('nonce', `the pending nonce ${pending} differs from the latest ${latest}: a transaction of the signer is in flight`);
+    if (latest < BigInt(h.nonce)) refuse('nonce', `the latest nonce ${latest} is below the nonce ${h.nonce} of the log's header`);
+    const block = quantity(rpcName, await rpc(url, rpcName, 'eth_blockNumber', []), 'eth_blockNumber');
+    if (fstatSync(fd).size !== bytes.length) refuse('log', `${name} changed while the chain was read`);
+    const footer = `RUN-STEP exit=${exits[0]} nonce_after=${latest} block_after=${block} token=${h.token}`;
+    writeSync(fd, `${bytes.length && bytes[bytes.length - 1] !== 0x0a ? '\n' : ''}${footer}\n`);
+    process.stdout.write(`run-step: closed ${name}\n${footer}\n`);
+  } finally { closeSync(fd); }
+  return 0;
+}
+
 async function main() {
   const o = parseArgs(process.argv.slice(2));
+  if (o.close) return close(o);
   const mode = o.broadcast ? 'broadcast' : 'sim';
 
   // 1. rule F, before any key is read
@@ -1031,8 +1142,9 @@ async function main() {
   checkForgeSettings();
   const forge = resolveProgram('forge');
   // git, found once under rule F before it runs anywhere
-  GIT = resolveProgram('git');
+  findGit();
   const head = checkTree();
+  await loadFilter();
   // the solc forge runs, by its sha256, once checkTree has held its record to the index and HEAD
   const solc = checkSolc();
   // ethers, loaded only once the tree check has passed, and once its folder and its dependencies' have passed the walk:
@@ -1044,8 +1156,7 @@ async function main() {
     abi = ethers.AbiCoder.defaultAbiCoder();
   } catch (e) { refuse('ethers', e.message); }
   // the table, its bytes now the index's and HEAD's; then the row, which says which chains to read
-  let table;
-  try { table = await import(pathToFileURL(TABLE).href); } catch { refuse('step', 'test-layerzero/run-step-table.mjs cannot be loaded'); }
+  const table = await loadTable();
   const row = rowOf(table, o.step);
   const chain = row.chain;
   const fromTable = (f) => {
@@ -1054,10 +1165,7 @@ async function main() {
   const chains = [...fromTable(() => table.chainsRead(row))].sort((a, b) => a - b);
   const urls = {};
   for (const c of chains) urls[c] = rpcOf(c);
-  for (const c of chains) {
-    const said = Number(quantity(`PC_RPC_${c}`, await rpc(urls[c], `PC_RPC_${c}`, 'eth_chainId', []), 'eth_chainId'));
-    if (said !== c) refuse(`PC_RPC_${c}`, `${hostOf(urls[c])} answers chain ${said}, the row reads chain ${c}`);
-  }
+  for (const c of chains) await checkChainId(c, urls[c]);
   const rpcName = `PC_RPC_${chain}`;
   const url = urls[chain];
   const recorded = new Map([...MAY_DIFFER].map((rel) => [rel, readRecorded(rel)]));
@@ -1095,6 +1203,7 @@ async function main() {
   // forge's and with-key's environment: an allowlist; every other variable of the caller is left out, by name
   const base = { TMPDIR: tmp };
   for (const k of PASSED) if (process.env[k] !== undefined) base[k] = process.env[k];
+  base.PATH = GIT_ENV.PATH; // git's own folder first (findGit)
   const leftOut = Object.keys(process.env).filter((k) => !PASSED.includes(k) && k !== 'TMPDIR').sort();
 
   // 2. the signer
@@ -1267,7 +1376,7 @@ async function main() {
     if (pendingAfter === latest) nonceAfter = String(latest);
     else {
       footer = false;
-      line(process.stderr, `run-step: after forge the pending nonce ${pendingAfter} differs from the latest ${latest}: no footer is written; read the signer's transactions back and record them with update-tracker-set`);
+      line(process.stderr, `run-step: after forge the pending nonce ${pendingAfter} differs from the latest ${latest}: no footer is written; once they agree, run-step ${row.id} --close appends it (no key), then update-tracker-set records the log`);
     }
   } catch (e) {
     process.stderr.write(`run-step: the chain was not read after forge: ${e instanceof Refusal ? e.message : short(e.message, url)}\n`);

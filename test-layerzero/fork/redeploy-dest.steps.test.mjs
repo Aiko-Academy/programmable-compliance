@@ -6,7 +6,10 @@
 //      RedeployDest.s.sol:RedeployDest and functions the compiled contract has, and the POSE names they expect are the
 //      pin's successor names;
 //   3. the destination steps, run as run-step runs them: `forge script test-layerzero/RedeployDest.s.sol:RedeployDest
-//      --sig <function>() --sender <S> --broadcast --slow`, profile lz, an environment of PATH, HOME, TMPDIR, the RPC
+//      --sig <function>() --sender <S> --force --use <solc> --offline --broadcast --slow` (R2b-3e: run-step's argv, the
+//      solc the one test-layerzero/solc-pin.json records for this platform, found where svm installs it under HOME as
+//      run-step finds it, by its sha256; --unlocked added, S being unlocked by anvil in place of a keystore), profile lz,
+//      an environment of PATH, HOME, TMPDIR, the RPC
 //      in FOUNDRY_ETH_RPC_URL, SIGNER and the step's variables only. They run on a throwaway local fork (anvil) of
 //      Arbitrum Sepolia at the block ForkBase pins, S unlocked by anvil, forge's broadcast files in a temporary folder.
 //      Each CREATE step prints exactly one line `POSE <successor name>=<address>` in the form update-tracker-set reads,
@@ -22,10 +25,11 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer as createNetServer } from 'node:net';
 import { createServer as createHttpServer } from 'node:http';
-import { mkdtempSync, readFileSync, existsSync, rmSync, accessSync, statSync, constants } from 'node:fs';
+import { mkdtempSync, readFileSync, existsSync, rmSync, accessSync, statSync, realpathSync, constants } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
 import { join, dirname, delimiter } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
 import { getAddress, getCreateAddress, Interface, Wallet } from 'ethers';
 import { STEPS } from '../../examples/corridor-fx/update-tracker-set.mjs';
 
@@ -62,6 +66,23 @@ function tool(name) {
 }
 
 const hostOf = (url) => { try { return new URL(url).host; } catch { return 'an unparsable URL'; } };
+
+/** The solc run-step hands forge (R2b-3e): where svm installs it under `home` ($HOME/.svm when it exists, else the
+ *  platform's data folder), its sha256 the one test-layerzero/solc-pin.json records for this platform. Its physical
+ *  path. */
+function pinnedSolc(home) {
+  const version = '0.8.28';
+  const platform = `${process.platform}-${process.arch}`;
+  const record = JSON.parse(readFileSync(join(ROOT, 'test-layerzero', 'solc-pin.json'), 'utf8')).solc?.[platform];
+  assert.ok(record?.version === version && /^[0-9a-f]{64}$/.test(record?.sha256 ?? ''), `test-layerzero/solc-pin.json records no solc ${version} for ${platform}`);
+  const data = { darwin: ['Library', 'Application Support', 'svm'], linux: ['.local', 'share', 'svm'] }[process.platform];
+  const svm = existsSync(join(home, '.svm')) ? join(home, '.svm') : data && join(home, ...data);
+  const file = svm && join(svm, version, `solc-${version}`);
+  assert.ok(file && existsSync(file), `solc ${version} is not where svm installs it under HOME: install it (a forge build of profile lz does); this test never skips`);
+  assert.equal(createHash('sha256').update(readFileSync(file)).digest('hex'), record.sha256,
+    `the solc ${version} under HOME does not have the sha256 test-layerzero/solc-pin.json records for ${platform}`);
+  return realpathSync.native(file);
+}
 
 function run(cmd, args, { cwd, env, timeout = 300000 }) {
   return new Promise((ok) => {
@@ -227,11 +248,13 @@ test('the destination steps on a local fork: one POSE line and one CREATE per CR
     const base = { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? homedir(), TMPDIR: tmpdir(), FOUNDRY_PROFILE: 'lz',
       FOUNDRY_ETH_RPC_URL: url, FOUNDRY_BROADCAST: broadcastDir, SIGNER: S };
     const nonceOf = async () => Number(await rpc(url, 'eth_getTransactionCount', [S, 'latest']));
+    // run-step hands forge the solc it checked, with --offline, and --force (R2b-3e)
+    const solc = pinnedSolc(base.HOME);
 
     /** One step, as run-step runs it; returns the POSE lines, the nonces and the broadcast file's transactions. */
     async function step(id, fn, vars) {
       const nonce = await nonceOf();
-      const r = await run(forge, ['script', SCRIPT, '--sig', `${fn}()`, '--sender', S, '--unlocked', '--broadcast', '--slow'],
+      const r = await run(forge, ['script', SCRIPT, '--sig', `${fn}()`, '--sender', S, '--force', '--use', solc, '--offline', '--unlocked', '--broadcast', '--slow'],
         { cwd: ROOT, env: { ...base, ...vars } });
       const absent = existsSync(join(ROOT, SCRIPT_FILE)) ? '' : ` (${SCRIPT_FILE} is absent)`;
       assert.equal(r.status, 0, `${id}: forge script ${SCRIPT} --sig ${fn}() exited ${r.status}${absent}:\n${tail(r.err || r.out)}`);

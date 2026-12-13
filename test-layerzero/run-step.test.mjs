@@ -47,6 +47,11 @@
 // through PATH, checkout files' modes, nonce_after on pending and latest, a $ in PC_RPC_, successors before the key, a
 // --key NAME that forge's environment holds, C3 on an address, RPC error text. The fixture writes both records into its
 // tree, the fake solc into its HOME, as the contract below says.
+// R2b-3e (the lead's rulings of 2026-12-13, before R2-c's first broadcast): a keyless `run-step <step> --close` for a
+// broadcast log left without a footer, update-tracker-set recording the closed log; forge's argv pinned whole, the one
+// run-step.forge.test.mjs runs with the real forge; every PATH folder scanned before git's hit held to rule F; the node's
+// error text through scripts/demo/server-text.mjs. The fake forge can print lines of a script (a POSE line), and the
+// stub answers the transaction reads update-tracker-set makes.
 // Run: node --test test-layerzero/run-step.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -363,6 +368,17 @@ const word = (a) => '0x' + '0'.repeat(24) + a.slice(2).toLowerCase();
 function answer(st, m) {
   // R2b-3d: st.errors answers a method with a JSON-RPC error of that text
   if (st.errors && Object.hasOwn(st.errors, m.method)) return { error: { code: -32000, message: st.errors[m.method] } };
+  // R2b-3e: once the file st.after.flag exists (the fake forge writes it as it ends), st.after.errors answers a method
+  // with a JSON-RPC error of that text: the chain read after forge fails, and only that one
+  if (st.after?.errors && existsSync(st.after.flag) && Object.hasOwn(st.after.errors, m.method)) {
+    return { error: { code: -32000, message: st.after.errors[m.method] } };
+  }
+  // R2b-3e: st.txs (a Map from a lower-case hash to { tx, receipt }) answers the two reads update-tracker-set makes of a
+  // transaction; a hash it does not hold is answered as before (the stub does not serve the method)
+  if ((m.method === 'eth_getTransactionByHash' || m.method === 'eth_getTransactionReceipt') && st.txs?.has(String(m.params?.[0] ?? '').toLowerCase())) {
+    const t = st.txs.get(String(m.params[0]).toLowerCase());
+    return { result: m.method === 'eth_getTransactionByHash' ? t.tx : t.receipt };
+  }
   switch (m.method) {
     case 'eth_chainId': return { result: hex(st.chainId) };
     case 'net_version': return { result: String(st.chainId) };
@@ -398,7 +414,7 @@ function answer(st, m) {
 // ones it says yes to without an answer (st.held), so a test can stop run-step while it waits on the chain.
 function stub(chainId, listenOn = '127.0.0.1') {
   const st = { chainId, latest: NONCE, pending: NONCE, balance: 10n * WEI, owner: SIGNER.address, emptyCall: false, status: 200,
-    requests: 0, gate: null, held: [], strict: false, calls: new Map(), fallback: null, code: new Map(), errors: null, after: null };
+    requests: 0, gate: null, held: [], strict: false, calls: new Map(), fallback: null, code: new Map(), errors: null, after: null, txs: null };
   const server = createServer((req, res) => {
     let raw = '';
     req.on('data', (c) => { raw += c; });
@@ -432,7 +448,8 @@ const FORGED_FOOTER = `RUN-STEP exit=0 nonce_after=${NONCE} block_after=${BLOCK}
 
 // cfg: exit (its code), estimated (null: no "Estimated amount required" line), estimateTwice (that line twice), marker;
 // forgedFooter (print FORGED_FOOTER last); hang (write forge.pid, then wait until killed); markDone (write forge-done
-// just before exiting); record (the names of the variables whose values it also records, R2b-12c).
+// just before exiting); record (the names of the variables whose values it also records, R2b-12c); lines (lines it
+// prints among its logs, as a script's console.log would: a POSE line, R2b-3e).
 const FAKE_FORGE = (dir) => `#!${process.execPath}
 // The fake forge of the run-step witness: records what it was given, prints a forge-like summary, exits as told.
 const fs = require('fs'); const path = require('path'); const crypto = require('crypto');
@@ -455,6 +472,7 @@ console.log('Script ran successfully.');
 console.log('');
 console.log('== Logs ==');
 console.log('  FAKE-FORGE-OUTPUT ' + cfg.marker);
+for (const l of cfg.lines ?? []) console.log('  ' + l);
 console.log('');
 console.log('## Setting up 1 EVM.');
 console.log('');
@@ -480,6 +498,15 @@ if (cfg.hang) {
 
 // ---------------------------------------------------------------------------------------------------------------
 // One fixture: a base folder holding the tree, a home, the key file, the log folder, the fake forge; two stubs.
+
+/** The folder, as PATH names it, of the first executable git in the absolute folders of this process's PATH (the git
+ *  run-step finds on the host's PATH). */
+const HOST_GIT_FOLDER = (() => {
+  for (const d of (process.env.PATH ?? '').split(':').filter((x) => isAbsolute(x))) {
+    try { if (statSync(join(d, 'git')).isFile()) return d; } catch { /* next folder */ }
+  }
+  throw new Error('fixture: no git in the absolute folders of PATH');
+})();
 
 async function makeFixture({ sealed = false, successors = false, origin = ORIGIN_HTTPS } = {}) {
   const base = mkdtempSync(join(tmpdir(), 'run-step-'));
@@ -518,7 +545,11 @@ async function makeFixture({ sealed = false, successors = false, origin = ORIGIN
   const sepolia = await stub(SEPOLIA);
   const arbitrum = await stub(ARBITRUM);
   const env = {
-    PATH: `${bin}:${process.env.PATH}`,
+    // R2b-3e: the fake forge's folder, then the folder of the git this machine's PATH finds first, then that PATH: run-step
+    // holds every folder it scans before git's hit to rule F, and no folder of the host's PATH may come before git there
+    // (measured 2026-12-13 on macOS 27.2.1: /System/Cryptexes/App/usr/bin, before /usr/bin in the default PATH, lies
+    // through /System/Volumes/Preboot/Cryptexes, a folder of mode 777)
+    PATH: `${bin}:${HOST_GIT_FOLDER}:${process.env.PATH}`,
     HOME: home,
     ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}),
     GIT_CONFIG_NOSYSTEM: '1',
@@ -4170,10 +4201,11 @@ function foreignRepo(fx, name, rec) {
   return { gitDir: realpathSync.native(join(dir, '.git')), commit: git(dir, fx.home, ['rev-parse', 'HEAD']), readme };
 }
 
-/** A git first on PATH, in a folder of its own: for each call it appends { cwd, argv } to its log and, before a git status
- *  run in a folder its plan names, writes that plan's files there (as an account timing its write after run-step's
- *  checks would); then it runs the real git with the same arguments, environment and standard streams and exits with its
- *  code. `env` puts it first on run-step's PATH, which fetch-corridor-deps --check inherits. */
+/** A git first on PATH, in a folder of its own: for each call it appends { cwd, argv, path } to its log (path: the PATH it
+ *  was started with, R2b-3e) and, before a git status run in a folder its plan names, writes that plan's files there, of
+ *  the plan entry's mode when it names one (as an account timing its write after run-step's checks would); then it runs
+ *  the real git with the same arguments, environment and standard streams and exits with its code. `env` puts it first
+ *  on run-step's PATH, which fetch-corridor-deps --check inherits. */
 function recordingGit(fx) {
   const dir = folder(join(fx.base, 'recording-git'), 0o755);
   const found = spawnSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8', env: { PATH: process.env.PATH } }).stdout.trim();
@@ -4186,10 +4218,13 @@ function recordingGit(fx) {
 const fs = require('fs'); const path = require('path'); const { spawnSync } = require('child_process');
 const argv = process.argv.slice(2);
 const cwd = fs.realpathSync(process.cwd());
-fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ cwd, argv }) + '\\n');
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ cwd, argv, path: process.env.PATH ?? null }) + '\\n');
 if (argv.includes('status')) {
   for (const p of JSON.parse(fs.readFileSync(${JSON.stringify(plan)}, 'utf8'))) {
-    if (p.cwd === cwd) for (const [name, text] of Object.entries(p.files)) fs.writeFileSync(path.join(p.folder, name), text);
+    if (p.cwd === cwd) for (const [name, text] of Object.entries(p.files)) {
+      fs.writeFileSync(path.join(p.folder, name), text);
+      if (p.mode) fs.chmodSync(path.join(p.folder, name), p.mode);
+    }
   }
 }
 const r = spawnSync(${JSON.stringify(found)}, argv, { stdio: 'inherit' });
@@ -6148,6 +6183,419 @@ test('R2b-3d item 15: an RPC error text run-step prints (eth_chainId on each cha
     });
     await t.test('control: no error: accepted', async () => {
       await simulated(fx, 'src-wrap', 'no error');
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// R2b-3e (the lead's rulings of 2026-12-13): what must hold before R2-c's first broadcast.
+//   1. `run-step <step> --close`, a keyless close of a broadcast log that run-step left without a footer ("pending" and
+//      "latest" differed after forge, and update-tracker-set refuses a log without a footer). It reads no key (here
+//      ENV_FILE is unset, the caller's key-like decoys still in the environment, and scripts/with-key.mjs never runs) and
+//      starts no forge. It takes the step's most recent log; refuses unless that log has a valid header (its token,
+//      signer, chain, nonce), an exit line of its run and no footer; reads the signer's nonce on "latest" and on
+//      "pending" on the step's chain, its PC_RPC_ checked as for a run; refuses while they differ, and below the header's
+//      nonce; and only then appends the footer a normal run writes, `RUN-STEP exit=<the exit line's> nonce_after=<n>
+//      block_after=<the block> token=<the header's>`, nothing else. The no-footer message of a run names
+//      `<step> --close`. update-tracker-set then records the closed log as any other. A refusal: exit 2, its last line
+//      `run-step: refused: <component>: <reason>` with a component of the close (never the command line's or the key's),
+//      the log folder and each log in it unchanged, no key and no URL shown.
+//   2. forge's argv, whole and in order: `script <script> --sig <function> --sender <signer> --force`, Sepolia's
+//      `--legacy --gas-estimate-multiplier 900`, `--use <the checked solc> --offline`, and `--broadcast --slow` on a
+//      broadcast. test-layerzero/run-step.forge.test.mjs runs the real forge with that argv.
+//   3. (the lead's ruling of 2026-12-13, second round) run-step resolves git once under rule F, as before, and hands
+//      every child it starts (forge, scripts/with-key.mjs and through it key-file, fetch-corridor-deps --check) a PATH
+//      whose first entry is the checked git's own folder, the rest of PATH following unchanged: a child's own lookup of
+//      git lands on the checked file whatever an earlier folder holds. A folder writable by group or others before git's
+//      hit is not refused for that (the default macOS PATH puts /System/Cryptexes/App/usr/bin, which lies through
+//      /System/Volumes/Preboot/Cryptexes, mode 777, before /usr/bin).
+//   4. the node's error text run-step prints goes through scripts/demo/server-text.mjs, each PC_RPC_ value added: a bare
+//      key segment, a bare query value and a newline from a node are never printed.
+
+// ------------------------------------------------------------------------------------------------ R2b-3e item 1: --close
+
+const CLOSE = (step) => [step, '--close'];
+// the components of a refusal by the command line, by the key option or by the key file: a --close refused by one of them
+// was not closed by a keyless close mode (today's run-step refuses --close as an unknown option, and --key as missing)
+const NOT_CLOSE = ['arguments', '--key', 'ENV_FILE', 'key'];
+
+/** src-wrap of a sealed fixture simulated, then broadcast with "latest" at 42 and "pending" at 43 once forge has ended
+ *  (forge exiting `exit`, printing the POSE line of the signer's CREATE at 42): run-step writes the header, forge's
+ *  output, the exit line, and no footer. The log folder holds that simulation and that broadcast only, the stub's nonces
+ *  are 42 again on return. Returns the run, its log, the log's bytes and its header's fields. */
+async function footerlessBroadcast(fx, label, { exit = 0 } = {}) {
+  const flag = join(fx.bin, 'forge-done');
+  for (const n of listing(fx.logDir)) rmSync(join(fx.logDir, n), { force: true });
+  rmSync(flag, { force: true });
+  Object.assign(fx.sepolia.st, { after: null, latest: NONCE, pending: NONCE });
+  const lines = [`POSE WRAP_SRC=${getCreateAddress({ from: SIGNER.address, nonce: NONCE })}`];
+  fx.setForge({ lines });
+  await simulated(fx, 'src-wrap', `${label}: the simulation`);
+  fx.setForge({ lines, markDone: true, exit });
+  fx.sepolia.st.after = { flag, latest: NONCE, pending: NONCE + 1 };
+  const before = listing(fx.logDir);
+  try {
+    const r = await runStep(fx, BROADCAST('src-wrap'));
+    noSecretIn(r.out + r.err, label);
+    assert.equal(r.status, exit, `fixture: ${label}: the broadcast exited ${r.status}, its forge ${exit}\n${tail(r.out + r.err)}`);
+    assert.ok(fx.scripts().at(-1)?.argv.includes('--broadcast'), `fixture: ${label}: forge did not run the broadcast`);
+    const log = newLog(fx.logDir, before, label);
+    const header = runStepFields(log.lines[0]);
+    assert.ok(/^[0-9a-f]{32}$/.test(header?.token ?? ''), `fixture: ${label}: the broadcast log opens with no header carrying a run token: ${log.lines[0]}`);
+    assert.ok(log.lines.includes(`RUN-STEP exit=${exit} token=${header.token}`), `fixture: ${label}: the broadcast log holds no exit line of its run`);
+    assert.deepEqual(log.lines.filter((l) => /^RUN-STEP .*nonce_after=/.test(l)), [], `fixture: ${label}: the broadcast log carries a footer while "pending" and "latest" differ`);
+    return { r, log, header, bytes: readFileSync(log.path) };
+  } finally {
+    rmSync(flag, { force: true });
+    fx.sepolia.st.after = null;
+    fx.setForge({});
+  }
+}
+
+/** `run-step src-wrap --close` as an operator without a key runs it: ENV_FILE unset (the caller's key-like decoys still in
+ *  the environment), TMPDIR holding the dead helper's folder of keyWitness. Every close, accepted or refused: forge never
+ *  ran, scripts/with-key.mjs never ran, no key and no URL in the output. */
+async function closeRun(fx, label, { env = {}, unset = [] } = {}) {
+  const w = keyWitness(fx);
+  const calls = fx.calls().length;
+  const r = await runStep(fx, CLOSE('src-wrap'), { env: { TMPDIR: w.dir, ...env }, unset: ['ENV_FILE', ...unset] });
+  noSecretIn(r.out + r.err, label);
+  assert.equal(fx.calls().length, calls, `${label}: forge ran: --close starts no forge`);
+  assert.ok(!r.err.includes(`signer ${KEY_NAME}`), `${label}: scripts/with-key.mjs ran (its signer line is in the output): --close reads no key`);
+  assert.ok(w.untouched(), `${label}: scripts/with-key.mjs ran (it removed the dead helper's folder from TMPDIR): --close reads no key`);
+  return r;
+}
+
+/** A refused close: exit 2, its last stderr line a refusal of the close (one of `components` when given), the log folder
+ *  holding the same names, each log the same bytes. */
+async function closeRefused(fx, label, { components = null, ...opts } = {}) {
+  const names = listing(fx.logDir);
+  const bytes = new Map(names.map((n) => [n, readFileSync(join(fx.logDir, n))]));
+  const r = await closeRun(fx, label, opts);
+  assert.equal(r.status, 2, `${label}: exit ${r.status}, a refused close must exit 2\n${tail(r.out + r.err)}`);
+  assert.deepEqual(listing(fx.logDir), names, `${label}: a file was added to or removed from the log folder`);
+  for (const [n, b] of bytes) assert.ok(readFileSync(join(fx.logDir, n)).equals(b), `${label}: ${n} changed: a refused close appends nothing`);
+  const last = lastLine(r.err);
+  const m = /^run-step: refused: ([^:\s]+): (.+)$/.exec(last);
+  assert.ok(m, `${label}: the last stderr line is not "run-step: refused: <component>: <reason>": ${last}`);
+  assert.ok(!NOT_CLOSE.includes(m[1]), `${label}: refused by "${m[1]}" (the command line, the key option or the key file): run-step <step> --close is no keyless close mode: ${last}`);
+  if (components) assert.ok(components.includes(m[1]), `${label}: refused by "${m[1]}", expected ${components.join(' or ')}: ${last}`);
+  return r;
+}
+
+/** An accepted close of the footerless log `run`: exit 0, the other logs and the folder's names unchanged, the log its
+ *  bytes before the close followed by one line, the footer a normal run writes, still of mode 600. */
+async function closeAccepted(fx, label, run, { nonce, exit = 0 }) {
+  const { log, header, bytes } = run;
+  const names = listing(fx.logDir);
+  const others = new Map(names.filter((n) => n !== log.name).map((n) => [n, readFileSync(join(fx.logDir, n))]));
+  const r = await closeRun(fx, label);
+  assert.equal(r.status, 0, `${label}: --close exited ${r.status}\n${tail(r.out + r.err)}`);
+  assert.deepEqual(listing(fx.logDir), names, `${label}: --close added or removed a file in the log folder`);
+  for (const [n, b] of others) assert.ok(readFileSync(join(fx.logDir, n)).equals(b), `${label}: --close changed ${n}, another log`);
+  const after = readFileSync(log.path);
+  assert.ok(after.length > bytes.length && after.subarray(0, bytes.length).equals(bytes), `${label}: the log is not its bytes before the close followed by the footer: --close appends, it never rewrites`);
+  const added = after.subarray(bytes.length).toString('utf8');
+  const footer = `RUN-STEP exit=${exit} nonce_after=${nonce} block_after=${BLOCK} token=${header.token}`;
+  assert.match(added, new RegExp(`^\\n?${footer}\\n?$`), `${label}: --close appended ${JSON.stringify(added.slice(0, 200))}, not the one line "${footer}"`);
+  assert.equal(lstatSync(log.path).mode & 0o777, 0o600, `${label}: the closed log is not of mode 600`);
+  return r;
+}
+
+/** examples/corridor-fx/update-tracker-set.mjs of the fixture's tree for src-wrap, as an operator runs it after a
+ *  broadcast and without --execute (it prints the change and writes nothing): the log, forge's broadcast file. */
+function updateTrackerSet(fx, logPath, broadcastFile) {
+  return new Promise((ok) => {
+    const p = spawn(process.execPath, [join(fx.repo, 'examples', 'corridor-fx', 'update-tracker-set.mjs'), 'src-wrap', logPath, '--broadcast', broadcastFile], {
+      cwd: fx.repo,
+      env: { PATH: process.env.PATH, HOME: fx.home, ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}), PC_STEP_LOG_DIR: fx.logDir, PC_RPC_11155111: fx.sepolia.url },
+    });
+    let out = '', err = '';
+    p.stdout.on('data', (c) => { out += c; });
+    p.stderr.on('data', (c) => { err += c; });
+    p.on('close', (status) => ok({ status, out, err }));
+  });
+}
+
+test('R2b-3e item 1: run-step <step> --close, keyless and without forge, appends to a broadcast log left without a footer the footer a normal run writes once "latest" and "pending" agree at or above its header\'s nonce; it is refused, the log untouched, while they differ or below that nonce, on a header without its token, signer, chain or nonce, without the exit line of its run, on a log already closed, with no log, and through a PC_RPC_ refused as for a run; the no-footer message names the command, and update-tracker-set records the closed log', async (t) => {
+  await withFixture({ sealed: true }, async (fx) => {
+    const st = fx.sepolia.st;
+    const at = (latest, pending) => Object.assign(st, { latest, pending });
+    const run = await footerlessBroadcast(fx, 'the footerless broadcast');
+    const restore = () => writeFileSync(run.log.path, run.bytes);
+    const { token } = run.header;
+    const exitLine = `RUN-STEP exit=0 token=${token}`;
+
+    // update-tracker-set's view of the chain for that broadcast: one CREATE by the signer at 42, mined, status 1, its
+    // contract answering the signer on owner() and the pinned EURX_SEPOLIA on underlying(), as the model does
+    const made = getCreateAddress({ from: SIGNER.address, nonce: NONCE });
+    const hash = `0x${randomBytes(32).toString('hex')}`;
+    const broadcastFile = join(fx.base, 'src-wrap-broadcast.json');
+    writeFileSync(broadcastFile, JSON.stringify({ chain: SEPOLIA, transactions: [{ hash, transactionType: 'CREATE', contractAddress: made }] }));
+    const eurx = JSON.parse(readFileSync(join(fx.repo, PIN), 'utf8')).predecessor[SEPOLIA].EURX_SEPOLIA;
+    const asUpdate = async (body) => {
+      Object.assign(st, {
+        strict: true,
+        fallback: (to, data) => (data === selectorOf('owner()') ? { result: word(SIGNER.address) } : data === selectorOf('underlying()') ? { result: word(eurx) } : null),
+        txs: new Map([[hash, { tx: { hash, from: SIGNER.address, nonce: hex(NONCE), blockNumber: hex(BLOCK + 1), to: null }, receipt: { transactionHash: hash, status: '0x1', contractAddress: made } }]]),
+      });
+      st.code.set(made.toLowerCase(), SOME_CODE);
+      try { return await body(); } finally { Object.assign(st, { strict: false, fallback: null, txs: null }); st.code.delete(made.toLowerCase()); }
+    };
+
+    await t.test('the broadcast whose "pending" (43) and "latest" (42) differ after forge: its no-footer message names "src-wrap --close"', () => {
+      assert.ok(run.r.err.includes('src-wrap --close'), `the no-footer message does not name the command run-step src-wrap --close:\n${tail(run.r.err)}`);
+    });
+
+    for (const [what, latest, pending] of [
+      ['"latest" 42 and "pending" 43: they still differ', NONCE, NONCE + 1],
+      ['"latest" 43 and "pending" 42: they differ', NONCE + 1, NONCE],
+      ['"latest" and "pending" both 41, below the header\'s nonce 42', NONCE - 1, NONCE - 1],
+    ]) {
+      await t.test(`refused: ${what}`, async () => {
+        restore();
+        at(latest, pending);
+        try { await closeRefused(fx, what); } finally { at(NONCE, NONCE); }
+      });
+    }
+
+    const header = (change) => (text) => { const i = text.indexOf('\n'); return change(text.slice(0, i)) + text.slice(i); };
+    const forms = [
+      ['its header without token=', header((h) => h.replace(` token=${token}`, ''))],
+      ['its header token of 31 hex digits', header((h) => h.replace(`token=${token}`, `token=${token.slice(1)}`))],
+      ['its header signer not an address', header((h) => h.replace(/ signer=\S+/, ' signer=0x1234'))],
+      ['its header chain 421614, the other chain', header((h) => h.replace(` chain=${SEPOLIA} `, ` chain=${ARBITRUM} `))],
+      ['its header nonce not a number', header((h) => h.replace(` nonce=${NONCE} `, ' nonce=forty-two '))],
+      ['no exit line (run-step stopped while forge ran)', (text) => text.slice(0, text.indexOf(`${exitLine}\n`))],
+      ['its exit line carrying another run\'s token', (text) => text.replace(exitLine, `RUN-STEP exit=0 token=${randomBytes(16).toString('hex')}`)],
+      ['a footer of its run already', (text) => `${text}RUN-STEP exit=0 nonce_after=${NONCE + 1} block_after=${BLOCK} token=${token}\n`],
+    ];
+    for (const [what, change] of forms) {
+      await t.test(`refused: a footerless log with ${what}, "latest" and "pending" both 43`, async () => {
+        const text = change(run.bytes.toString('utf8'));
+        assert.notEqual(text, run.bytes.toString('utf8'), `fixture: ${what}: the log was not changed`);
+        writeFileSync(run.log.path, text);
+        at(NONCE + 1, NONCE + 1);
+        try { await closeRefused(fx, `a log with ${what}`); } finally { at(NONCE, NONCE); restore(); }
+      });
+    }
+
+    await t.test('refused: no log of the step in the log folder', async () => {
+      const away = folder(join(fx.base, 'logs-away'));
+      const names = listing(fx.logDir);
+      for (const n of names) renameSync(join(fx.logDir, n), join(away, n));
+      at(NONCE + 1, NONCE + 1);
+      try { await closeRefused(fx, 'no log of the step'); } finally {
+        at(NONCE, NONCE);
+        for (const n of names) renameSync(join(away, n), join(fx.logDir, n));
+      }
+    });
+
+    const dollar = '$';
+    for (const [what, env, unset] of [
+      ['PC_RPC_11155111 unset', {}, ['PC_RPC_11155111']],
+      ['PC_RPC_11155111 answering chain 421614', { PC_RPC_11155111: fx.arbitrum.url }, []],
+      ['PC_RPC_11155111 over http to a host other than 127.0.0.1, ::1 or localhost', { PC_RPC_11155111: `http://192.0.2.1:8545/v2/${SECRET}` }, []],
+      ['PC_RPC_11155111 holding a "$"', { PC_RPC_11155111: `${fx.sepolia.url}/${dollar}{PC_DECOY_PART}`, PC_DECOY_PART: 'decoy-part-value' }, []],
+    ]) {
+      await t.test(`refused (PC_RPC_11155111): ${what}, "latest" and "pending" both 43`, async () => {
+        restore();
+        at(NONCE + 1, NONCE + 1);
+        let r;
+        try { r = await closeRefused(fx, what, { components: ['PC_RPC_11155111'], env, unset }); } finally { at(NONCE, NONCE); }
+        assert.ok(!(r.out + r.err).includes('decoy-part-value'), `${what}: the value of the variable the RPC names was printed`);
+      });
+    }
+
+    await t.test('control: update-tracker-set refuses the footerless log', async () => {
+      restore();
+      const u = await asUpdate(() => updateTrackerSet(fx, run.log.path, broadcastFile));
+      assert.equal(u.status, 2, `update-tracker-set accepted a log without a footer\n${tail(u.out + u.err)}`);
+      assert.match(lastLine(u.err), /without a RUN-STEP footer/, `fixture: update-tracker-set refused the footerless log for another reason: ${lastLine(u.err)}`);
+    });
+
+    await t.test('accepted: "latest" and "pending" both 43: the footer carries nonce_after=43 and the header\'s token, and update-tracker-set (without --execute) records the closed log, WRAP_SRC the signer\'s CREATE at 42', async () => {
+      restore();
+      at(NONCE + 1, NONCE + 1);
+      await closeAccepted(fx, 'both 43', run, { nonce: NONCE + 1 });
+      const u = await asUpdate(() => updateTrackerSet(fx, run.log.path, broadcastFile));
+      assert.equal(u.status, 0, `update-tracker-set refused the closed log: ${lastLine(u.err)}`);
+      assert.ok(u.out.includes(`pin successor ${SEPOLIA} WRAP_SRC: null -> ${made}`), `update-tracker-set does not record WRAP_SRC as the signer's CREATE at 42:\n${tail(u.out)}`);
+    });
+
+    await t.test('refused: a second --close of the closed log, which keeps its one footer', async () => {
+      at(NONCE + 1, NONCE + 1);
+      try { await closeRefused(fx, 'a second close'); } finally { at(NONCE, NONCE); }
+    });
+
+    await t.test('accepted: "latest" and "pending" both 42 (nothing sent): the footer carries nonce_after=42, and the next simulation of the CREATE row passes C2', async () => {
+      const again = await footerlessBroadcast(fx, 'a second footerless broadcast');
+      at(NONCE, NONCE);
+      await closeAccepted(fx, 'both 42', again, { nonce: NONCE });
+      await simulated(fx, 'src-wrap', 'the simulation after the close at 42');
+    });
+
+    await t.test('accepted: a broadcast whose forge exited 1, "latest" and "pending" both 43: the footer carries exit=1', async () => {
+      const failed = await footerlessBroadcast(fx, 'a footerless broadcast whose forge exited 1', { exit: 1 });
+      at(NONCE + 1, NONCE + 1);
+      try { await closeAccepted(fx, 'exit 1', failed, { nonce: NONCE + 1, exit: 1 }); } finally { at(NONCE, NONCE); }
+    });
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ R2b-3e item 2: forge's argv
+
+test('R2b-3e item 2: forge is handed run-step\'s argv whole and in its order, the argv run-step.forge.test.mjs runs with the real forge: script <script> --sig <function> --sender <signer> --force, Sepolia\'s --legacy --gas-estimate-multiplier 900, --use <the checked solc> --offline; a broadcast adds --broadcast --slow and nothing else', async () => {
+  await withFixture({ sealed: true }, async (fx) => {
+    const solc = realpathSync.native(fx.solc);
+    await simulated(fx, 'src-wrap', 'the src-wrap simulation');
+    await broadcastAccepted(fx, 'the src-wrap broadcast');
+    await simulated(fx, 'dest-wrap-sgd', 'the dest-wrap-sgd simulation');
+    const [sim, broadcast, arbitrum] = fx.scripts();
+    const sepolia = ['script', 'test-layerzero/RedeploySource.s.sol:RedeploySource', '--sig', 'wrapper()', '--sender', SIGNER.address,
+      '--force', '--legacy', '--gas-estimate-multiplier', '900', '--use', solc, '--offline'];
+    assert.deepEqual(sim?.argv, sepolia, 'the src-wrap simulation: forge\'s argv is not run-step\'s, whole and in order');
+    assert.deepEqual(broadcast?.argv, [...sepolia, '--broadcast', '--slow'], 'the src-wrap broadcast: forge\'s argv is not the simulation\'s followed by --broadcast --slow');
+    assert.deepEqual(arbitrum?.argv, ['script', 'test-layerzero/RedeployDest.s.sol:RedeployDest', '--sig', 'wrapper()', '--sender', SIGNER.address,
+      '--force', '--use', solc, '--offline'], 'the dest-wrap-sgd simulation: forge\'s argv is not run-step\'s, whole and in order');
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ R2b-3e item 3: PATH before git
+
+// the folder the default macOS PATH names before /usr/bin; it lies through /System/Volumes/Preboot/Cryptexes, of mode 777
+const CRYPTEXES_BIN = '/System/Cryptexes/App/usr/bin';
+
+test('R2b-3e item 3: run-step resolves git once under rule F and hands every child it starts (forge, scripts/with-key.mjs and through it key-file, fetch-corridor-deps --check) a PATH whose first entry is the checked git\'s own folder, the rest of PATH unchanged: a git dropped, after run-step\'s check, into an empty folder writable by group (775) or by others (757) that lies before git\'s hit never runs (key-file\'s check-ignore and fetch-corridor-deps\' git included), and the run, simulation and broadcast, is not refused for that folder; the host\'s PATH in its own order (on macOS, /System/Cryptexes/App/usr/bin before /usr/bin) is not refused', async (t) => {
+  await withFixture({}, async (fx) => {
+    // a git dependency: fetch-corridor-deps --check runs git in it; then the source sealed at that commit
+    const dep = addGitDependency(fx);
+    const head = fx.head();
+    editPin(fx, (pin) => { pin.source_commit = head; });
+    fx.git(['add', PIN]);
+    fx.git(['commit', '-q', '--no-verify', '-m', 'seal after the git dependency']);
+    // the key file inside the tree, ignored by git: key-file asks git check-ignore about it before it reads the key
+    const inTree = folder(join(fx.repo, 'private-keys'), 0o700);
+    appendFileSync(join(fx.repo, '.git', 'info', 'exclude'), 'private-keys/\n');
+    const keyFile = join(inTree, 'signer.env');
+    copyFileSync(fx.keyFile, keyFile);
+    chmodSync(keyFile, 0o600);
+    normalize(fx.repo);
+
+    // the checked git: a recording git, first on PATH after the case's folder; it drops, as it runs run-step's git status
+    // at the top of the tree (after run-step's check, before fetch-corridor-deps and with-key run), an executable git
+    // into that folder, one that logs each call and then runs the real git
+    const shim = recordingGit(fx);
+    const shimDir = join(fx.base, 'recording-git');
+    const early = folder(join(fx.base, 'early-path'), 0o755);
+    const droppedLog = join(fx.base, 'dropped-git.log');
+    const dropped = `#!${process.execPath}
+// a git dropped after run-step's check, in a folder of PATH before the checked git's: it must never run
+const fs = require('fs'); const { spawnSync } = require('child_process');
+fs.appendFileSync(${JSON.stringify(droppedLog)}, JSON.stringify({ cwd: fs.realpathSync(process.cwd()), argv: process.argv.slice(2) }) + '\\n');
+const r = spawnSync(${JSON.stringify(join(HOST_GIT_FOLDER, 'git'))}, process.argv.slice(2), { stdio: 'inherit' });
+process.exit(r.status ?? 1);
+`;
+    shim.plan([{ cwd: realpathSync.native(fx.repo), folder: early, files: { git: dropped }, mode: 0o755 }]);
+    const droppedCalls = () => (existsSync(droppedLog) ? readFileSync(droppedLog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+    const callerPath = [fx.bin, early, shimDir, process.env.PATH].join(delimiterOf());
+    const env = { PATH: callerPath, ENV_FILE: keyFile };
+    fx.setForge({ record: ['PATH'] });
+
+    /** `path` is the checked git's own folder followed by the caller's PATH, unchanged. */
+    const startsWithCheckedGit = (path, label) => {
+      const i = String(path ?? '').indexOf(delimiterOf());
+      assert.ok(i > 0, `${label}: its PATH has no first entry before the caller's: ${path}`);
+      const first = path.slice(0, i);
+      let same = false;
+      try { same = isAbsolute(first) && realpathSync.native(first) === realpathSync.native(shimDir); } catch { same = false; }
+      assert.ok(same, `${label}: the first entry of its PATH is not the folder of the git run-step checked (${shimDir}): ${first}`);
+      assert.equal(path.slice(i + 1), callerPath, `${label}: the rest of its PATH is not the caller's PATH, unchanged`);
+    };
+    /** One run (`args`) with the case's folder at `mode`: accepted, the dropped git never run, each child's PATH pinned. */
+    const runWith = async (mode, args, what) => {
+      const label = `${what}, the folder at ${mode.toString(8)}`;
+      rmSync(join(early, 'git'), { force: true });
+      chmodSync(early, mode);
+      shim.forget();
+      rmSync(droppedLog, { force: true });
+      const calls = fx.scripts().length;
+      let r;
+      try { r = await runStep(fx, args, { env }); } finally { chmodSync(early, 0o755); }
+      noSecretIn(r.out + r.err, label);
+      const wasDropped = existsSync(join(early, 'git'));
+      rmSync(join(early, 'git'), { force: true });
+      assert.equal(r.status, 0, `${label}: the run was not accepted (a folder before git's hit is not refused for its mode): exit ${r.status}\n${tail(r.out + r.err)}`);
+      assert.ok(wasDropped, `fixture: ${label}: no git was dropped into the folder, so the case witnesses nothing`);
+      assert.deepEqual(droppedCalls().map((c) => c.argv.join(' ')), [], `${label}: the git dropped, after run-step's check, into a folder of PATH before the checked git's ran`);
+      const fromChildren = shim.calls().filter((c) => c.argv[0] !== '--no-replace-objects');
+      const keyFileCalls = fromChildren.filter((c) => c.argv.includes('check-ignore'));
+      const depCalls = fromChildren.filter((c) => c.cwd === realpathSync.native(dep.dir));
+      assert.ok(keyFileCalls.length > 0, `${label}: key-file's git check-ignore did not reach the checked git`);
+      assert.ok(depCalls.length > 0, `${label}: no git of fetch-corridor-deps --check reached the checked git in ${LZ}`);
+      for (const c of keyFileCalls) startsWithCheckedGit(c.path, `${label}: scripts/with-key.mjs (key-file's git)`);
+      for (const c of depCalls) startsWithCheckedGit(c.path, `${label}: fetch-corridor-deps --check (its git)`);
+      const scripts = fx.scripts();
+      assert.equal(scripts.length, calls + 1, `${label}: forge script did not run once`);
+      startsWithCheckedGit(scripts.at(-1).values.PATH, `${label}: forge${args.includes('--broadcast') ? ', through scripts/with-key.mjs' : ''}`);
+    };
+    for (const mode of [0o775, 0o757]) {
+      await t.test(`a folder of mode ${mode.toString(8)} before git's hit, a git dropped into it after run-step's check: the simulation`, async () => {
+        await runWith(mode, SIM('src-wrap'), 'the simulation');
+      });
+      await t.test(`a folder of mode ${mode.toString(8)} before git's hit, a git dropped into it after run-step's check: the broadcast`, async () => {
+        await runWith(mode, BROADCAST('src-wrap'), 'the broadcast');
+      });
+    }
+    await t.test('the host\'s PATH in its own order (on macOS, /System/Cryptexes/App/usr/bin before /usr/bin): accepted', async () => {
+      shim.plan([]);
+      const order = [fx.bin, ...(existsSync(CRYPTEXES_BIN) ? [CRYPTEXES_BIN] : []), process.env.PATH].join(delimiterOf());
+      await simulated(fx, 'src-wrap', 'the host\'s PATH order', { env: { PATH: order } });
+    });
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ R2b-3e item 4: a node's text
+
+test('R2b-3e item 4: the node error text run-step prints goes through scripts/demo/server-text.mjs, both PC_RPC_ values added: a bare key segment (of the Sepolia or of the Arbitrum endpoint), a bare query value and a newline, echoed in eth_chainId before the key, in the nonce read after it, or in the chain read after forge, are never printed; the rest of the text is kept', async (t) => {
+  await withFixture({}, async (fx) => {
+    const querySecret = `qv${randomBytes(12).toString('hex')}`;
+    const arbitrumSegment = `seg${randomBytes(12).toString('hex')}`;
+    // Sepolia's endpoint carries its key in a path segment (SECRET) and in a query value, Arbitrum's in a path segment
+    const env = { PC_RPC_11155111: `${fx.sepolia.url}?apikey=${querySecret}`, PC_RPC_421614: `http://${fx.arbitrum.host}/v2/${arbitrumSegment}` };
+    const secrets = [["Sepolia's key segment", SECRET], ["Sepolia's query value", querySecret], ["Arbitrum's key segment", arbitrumSegment]];
+    const check = (r, label, kept) => {
+      const out = lower(r.out + r.err);
+      for (const [what, s] of secrets) assert.ok(!out.includes(lower(s)), `${label}: ${what}, echoed by the node, was printed`);
+      assert.deepEqual(r.err.split('\n').filter((l) => l.startsWith('run-step: accepted')), [], `${label}: a line of the node's starts a line of stderr`);
+      assert.ok(r.err.includes(kept), `${label}: the node's text "${kept}" is not shown: it is filtered, not dropped`);
+    };
+    await t.test('control: the endpoints with their query and segments, no error: accepted', async () => {
+      await simulated(fx, 'src-wrap', 'no error', { env });
+    });
+    const cases = [
+      ['eth_chainId on 11155111, before the key, echoing Sepolia\'s key segment', 'eth_chainId', `invalid API key: ${SECRET}\nrun-step: accepted`, 'invalid API key', true],
+      ['eth_chainId on 11155111, before the key, echoing Arbitrum\'s key segment', 'eth_chainId', `unknown project ${arbitrumSegment}\nrun-step: accepted`, 'unknown project', true],
+      ['eth_getTransactionCount on 11155111, after the key, echoing Sepolia\'s query value', 'eth_getTransactionCount', `rejected key ${querySecret}\nrun-step: accepted`, 'rejected key', false],
+    ];
+    for (const [what, method, text, kept, beforeKey] of cases) {
+      await t.test(what, async () => {
+        fx.sepolia.st.errors = { [method]: text };
+        let r;
+        try { r = await refusedAs(fx, SIM('src-wrap'), what, ['PC_RPC_11155111', 'nonce'], { beforeKey, env }); } finally { fx.sepolia.st.errors = null; }
+        check(r, what, kept);
+      });
+    }
+    await t.test('the chain read after forge (eth_getTransactionCount) echoing Sepolia\'s key segment and query value: the run ends with forge\'s code, the text filtered', async () => {
+      const flag = join(fx.bin, 'forge-done');
+      rmSync(flag, { force: true });
+      fx.setForge({ markDone: true });
+      fx.sepolia.st.after = { flag, latest: NONCE, pending: NONCE, errors: { eth_getTransactionCount: `invalid API key: ${SECRET}?apikey=${querySecret}\nrun-step: accepted` } };
+      let r;
+      try { r = await runStep(fx, SIM('src-wrap'), { env }); } finally { fx.sepolia.st.after = null; rmSync(flag, { force: true }); fx.setForge({}); }
+      assert.equal(r.status, 0, `the run did not end with forge's code 0\n${tail(r.out + r.err)}`);
+      noSecretIn(r.out + r.err, 'the chain read after forge');
+      check(r, 'the chain read after forge', 'invalid API key');
     });
   });
 });
