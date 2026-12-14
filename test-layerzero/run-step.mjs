@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0
 // The key-safe runner: the only way a redeploy step of the neutral-tag corridor generation reaches forge (trust rule F).
 //
 //   ENV_FILE=<key file> PC_STEP_LOG_DIR=<folder> PC_RPC_<chain id>=<url> \

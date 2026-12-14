@@ -15,7 +15,12 @@ export function licenceNeeded(rel) {
   return AGPL;
 }
 
-/** Whether this file is one the gate judges: a Solidity file, or a test file that ships in the public tree. */
+/** Whether this file is a shipped source file whose licence the owner's "Tout AGPL" covers. */
+export function isSource(rel) {
+  return /\.(sol|mjs|ts|tsx|js|py)$/.test(rel);
+}
+
+/** Whether this file must carry its licence line (a missing one is a refusal): Solidity and shipped test files. */
 export function isChecked(rel) {
   if (rel.endsWith('.sol')) return true;
   if (rel.endsWith('.test.mjs') || rel.endsWith('.test.ts')) return true;
@@ -40,12 +45,15 @@ function main() {
   const files = git(['-C', root, 'ls-files', '-z']).stdout.split('\0').filter(Boolean);
   const refusals = [];
   for (const rel of files) {
-    if (!isChecked(rel)) continue;
+    if (!isSource(rel)) continue;
     const need = licenceNeeded(rel);
     const blob = git(['-C', root, 'show', `:${rel}`], { maxBuffer: 1 << 26 });
     const have = spdxOf(blob.stdout);
-    if (have === null) refusals.push(`${rel} missing-SPDX (need ${need})`);
-    else if (have !== need) refusals.push(`${rel} ${have} (need ${need})`);
+    if (have === null) {
+      if (isChecked(rel)) refusals.push(`${rel} missing-SPDX (need ${need})`);
+    } else if (have !== need) {
+      refusals.push(`${rel} ${have} (need ${need})`);
+    }
   }
   for (const r of refusals) console.error(`  REFUS: ${r}`);
   console.log(`check-licence: ${files.length} files, ${refusals.length} refusal(s)`);

@@ -1014,7 +1014,7 @@ test('T11: RECORDED_TEST_SAFE is the address recorded at scripts/wiring/README.m
 test('T12: the module imports nothing and reads no variable: no import, export from, require( or process.', async () => {
   await table();
   const src = read(MODULE_REL);
-  assert.ok(src.startsWith('// SPDX-License-Identifier: MIT'), `${MODULE_REL} opens with the MIT SPDX line`);
+  assert.ok(src.startsWith('// SPDX-License-Identifier: AGPL-3.0'), `${MODULE_REL} opens with the AGPL-3.0 SPDX line`);
   for (const [what, re] of [['an import statement', /^\s*import[\s{*'"]/m], ['a dynamic import', /\bimport\s*\(/], ['import.meta', /\bimport\s*\.\s*meta\b/],
     ['an export from', /\bexport\b[^;]*?\bfrom\s*['"]/], ['require(', /\brequire\s*\(/], ['process.', /\bprocess\s*[.[]/]]) {
     assert.ok(!re.test(src), `${MODULE_REL} holds ${what}`);

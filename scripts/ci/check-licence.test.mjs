@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { licenceNeeded, isChecked, spdxOf } from './check-licence.mjs';
+import { licenceNeeded, isChecked, isSource, spdxOf } from './check-licence.mjs';
 
 test('a Solidity file needs AGPL, a generated zk verifier needs GPL', () => {
   assert.equal(licenceNeeded('scripts/Deploy.s.sol'), 'AGPL-3.0');
@@ -22,6 +22,16 @@ test('the gate judges Solidity files and shipped test files, not app or config s
   assert.equal(isChecked('app/src/prefix.ts'), false);
   assert.equal(isChecked('app/vite.config.ts'), false);
   assert.equal(isChecked('docs/carte/run.js'), false);
+});
+
+test('isSource covers every shipped source file, including non-test scripts, and nothing else', () => {
+  assert.equal(isSource('scripts/with-key.mjs'), true);
+  assert.equal(isSource('test-layerzero/run-step.mjs'), true);
+  assert.equal(isSource('app/src/prefix.ts'), true);
+  assert.equal(isSource('docs/carte/run.js'), true);
+  assert.equal(isSource('vlei/tests/test_presentation.py'), true);
+  assert.equal(isSource('MANIFEST.json'), false);
+  assert.equal(isSource('README.md'), false);
 });
 
 test('spdxOf reads the licence, and returns null when none is declared', () => {

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0
 // run-step's step table (plan R2b-12): the 29 keyed rows of the neutral-tag redeploy runbook, in its order, the six
 // keyless WireLZ check() rows, RECORDED_TEST_SAFE, and the pure functions that turn a row and the recorded sources into
 // what run-step needs before forge starts:
