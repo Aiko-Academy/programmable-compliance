@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0
 // Witness of the corridor's lz: operations (server/src/lz-pass.ts and the route of scenarios.ts), with a FAKE launcher
 // that prints what the real one prints (examples/corridor-fx/live-pass-launcher.mjs and the runner live-pass.mjs).
 // Run: npm test -w server (node --import tsx --test). Nothing reaches a chain.

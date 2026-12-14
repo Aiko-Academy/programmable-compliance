@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0
 // Witness of the map runtime's reducer (carte/reducer.js, an ES module: apps/bank is type module; .js because nginx serves no .mjs type), written before the module. Run:
 //   node --test apps/bank/public/concept/carte/run.test.mjs
 // The events reproduce what the node writes (server/src/index.ts, ligneRun and its callers): eventType DEMO_RUN,

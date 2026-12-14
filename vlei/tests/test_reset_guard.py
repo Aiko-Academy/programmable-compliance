@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0
 # -*- encoding: utf-8 -*-
 """
 The reset guard of ecosystem.sh. A reset deletes the keystores of the test root, so it must name the root it

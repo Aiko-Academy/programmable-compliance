@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0
 // Red tests of R2b-6 that a forge test cannot see (plan section 3 "R2b-6", section 4, section 6 steps 3 to 7, 19, 20, 22):
 //   1. test-layerzero/RedeployBase.sol and test-layerzero/RedeployDest.s.sol carry no envOr anywhere (plan: "a grep
 //      finds no envOr in these files"), and call no removePolicy (comments aside);

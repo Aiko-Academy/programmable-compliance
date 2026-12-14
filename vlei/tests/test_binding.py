@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0
 # -*- encoding: utf-8 -*-
 """Wallet binding: KERI signature by the holder of the OOR, verified against its current key state."""
 import copy

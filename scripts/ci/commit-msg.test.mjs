@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0
 // The commit-msg hook refuses a message carrying anything the surface gate refuses in a line (one rule source:
 // scripts/ci/surface-rules.mjs), and ignores the comment lines and the scissors part git adds to the message file.
 // Needles are built from fragments at run time.

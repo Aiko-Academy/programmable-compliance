@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0
 // Witness of test-layerzero/run-step.mjs, the key-safe runner: the only way a redeploy step reaches forge (trust rule F,
 // plan R2-b, unit R2b-3). Everything it talks to is made by the test:
 //   - the tree is a temporary git repository holding a copy of this worktree's files (tracked, and untracked but not

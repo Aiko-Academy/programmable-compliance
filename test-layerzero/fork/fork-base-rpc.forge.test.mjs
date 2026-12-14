@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0
 // Witness, with the real tools, of what ForkBase (test-layerzero/fork/ForkBase.sol) does with the RPC value of
 // PC_RPC_<chainId> before and while it forks (R2b-5c, items 2, 4 and 6). A fork test cannot read what forge prints,
 // nor start an RPC that answers HTTP 429; this test runs forge against values and a local stub RPC of its own.

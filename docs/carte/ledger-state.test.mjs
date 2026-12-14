@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0
 // Witness of the ledger view's state (carte/ledger-state.js), written before the module: what the 2D map in the agentic
 // layout shows (aiko-academy docs/agentic-demo/design/DIRECTION.md section 5, WORDS.md section 3), derived from the zones
 // the reducer holds, the receipts read and the holder book. Input: the recorded run GMRA-SGBK-FRBK-0003/0004 (mock.js,

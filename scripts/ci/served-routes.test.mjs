@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0
 // Two-sided test of the served-routes witness: a base is required, a service that answers 200 on every route passes,
 // and any non-200 route refuses with the route named. A catch-all server stands in, so the list of routes is not
 // duplicated here. The child is spawned async (never spawnSync, which would block this server's loop). Run:

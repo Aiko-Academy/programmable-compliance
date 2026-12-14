@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0
 // Witness of the holder book (livre.ts), written before the module: the rows each map shows, built from what the service
 // knows (its parties, its wrappers, the node's own book, the SGD rail read in a recorded receipt), never typed.
 import { test } from 'node:test';

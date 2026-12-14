@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0
 // Tests of the vLEI attester against the REAL `VleiAttestationPolicy`, deployed on a local anvil (chain 11155111
 // simulated, nothing goes out to a public network). The KERI verifier and the local witnesses (127.0.0.1:5642-5644) must be running
 // (`vlei/ecosystem.sh up`). The test attachments are written into a temporary folder (VLEI_LIAISONS_DIR) with

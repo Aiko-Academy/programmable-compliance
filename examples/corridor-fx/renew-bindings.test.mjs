@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0
 // Witness of the bindings keeper (renew-bindings.sh) under trust rule C, run in a throwaway git repository with stubs:
 // a fake `osascript` on PATH records each notification, and NODE points at a wrapper that runs the real node for
 // `-e` and stands in for the attester otherwise (it rewrites the binding it is asked to renew). No key, no chain.

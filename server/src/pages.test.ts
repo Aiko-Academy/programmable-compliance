@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0
 // The static pages of the service: the PAGES map must name files that exist in docs/, and nothing may still name the
 // maquettes page dropped at the import (the /concept/ and /flow/ routes answered 404 while the map kept the dated
 // names). Run: npm test -w server.

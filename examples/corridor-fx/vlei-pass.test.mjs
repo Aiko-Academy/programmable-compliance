@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0
 // Deterministic witnesses of the live pass's vLEI integration (no network): the shape of the extended context, read by the
 // policies already in place AND by the vLEI policy, and the decoding of the VleiReliedUpon events compared against the attester's report.
 import test from 'node:test';

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0
 // Witness of the roots drift guard: green on two identical and fresh roots, RED on each defect.
 // Run: node --test examples/corridor-fx/sanctions-roots.test.mjs
 import test from 'node:test';

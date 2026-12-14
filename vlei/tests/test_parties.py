@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0
 # -*- encoding: utf-8 -*-
 """
 Every vLEI party a live pass names has a sheet the export writes (sorties/parties/<party>.json) and a presentation,

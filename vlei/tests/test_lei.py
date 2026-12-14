@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0
 # -*- encoding: utf-8 -*-
 """Fictional LEIs: ISO 17442 check digits and proof of absence from GLEIF (proof file)."""
 import json

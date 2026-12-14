@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0
 // Witness of the key-argv rule of the surface gate: a command line that carries a private key or a mnemonic is
 // readable by every user of the machine (the process list), so no tracked file may show one; keys go through
 // scripts/with-key.mjs. Needles are built from fragments, so this file carries none of the strings it refuses.

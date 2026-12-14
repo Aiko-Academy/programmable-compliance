@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0
 // Witness of the step event adapter (carte/step-event.js; aiko-academy docs/agentic-demo/specs/STEP-EVENT.md, version 1),
 // written before the module. The input is the recorded liquidation of GMRA-SGBK-FRBK-0003/0004 (1 November 2026): the
 // hashes, blocks and receipts read on Hoodi (fixtures/repo-d-0003-0004-receipts.json, 2026-11-23), the book rows of the

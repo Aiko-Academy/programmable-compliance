@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0
 // Witness of examples/corridor-fx/update-tracker-set.mjs (the predecessor pin, the tracker writer, nothing lost) and of
 // `corridor-env.mjs --redeploy`. The chain is a stub JSON-RPC server made by the test (no network); the trackers are
 // copies; a command line runs in a temporary copy of this tree, never on the tracked files.

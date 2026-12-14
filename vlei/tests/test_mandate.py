@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0
 # -*- encoding: utf-8 -*-
 """Transfer Mandate: chain mandat -> OOR -> ... -> root, limits and intent check."""
 from datetime import datetime, timedelta, timezone

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0
 // The ledger drawing (ledger-views.js LDV.ledger) read as a string in node: its texts stay inside their lane. D1 of the live
 // witness of 2026-11-23 12:41 UTC (aiko-academy docs/agentic-demo/JOURNAL.md): a live refusal names four checks and the red
 // line ran past the frame's right edge; the replay's shorter text never showed it. The browser files are loaded as the page

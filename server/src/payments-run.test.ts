@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0
 // Witness of the PC service additions for the payment cases 1A and 1B (aiko-academy docs/agentic-demo/NEXT-pc-other-cases.md
 // step B; specs/STEP-EVENT.md section 3.1, E-PC-2 and E-PC-5), written before the code. A FAKE transfer and stablecoin
 // API stands in for the node and the chain: it writes its evidencing records through the real `noter`, as transfert.ts

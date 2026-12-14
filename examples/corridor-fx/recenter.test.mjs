@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0
 // The pure parts of recenter.mjs: the rates' window, the pool's order and target, the move's direction. No network.
 // Run: node --test examples/corridor-fx/recenter.test.mjs (from the repository root)
 import { test } from 'node:test';

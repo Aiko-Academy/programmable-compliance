@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0
 // The rehearsal rule refuses what only ran on a local chain or a fork (stage 1 of the owner's decision of 2026-12-11:
 // only transactions a reader can find on a public chain stay), and lets tests, fixtures and history through.
 import { test } from 'node:test';

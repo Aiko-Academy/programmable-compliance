@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0
 // Witness of the guard: it must REFUSE a pass the payer cannot wrap (the case of 2026-11-06) and ACCEPT one it can,
 // for the compliant pass (whole amount) and for the other passes (only what wEURX does not cover); and `funds` must
 // mint enough for a compliant pass followed by a return pass.

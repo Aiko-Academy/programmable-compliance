@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0
 // Witness of the LayerZero guard: green on a healthy channel, RED on a stored message and on an alert.
 // Run: node --test examples/corridor-fx/lz-guard.test.mjs
 import test from 'node:test';

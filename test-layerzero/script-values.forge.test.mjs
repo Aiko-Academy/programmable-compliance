@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0
 // Witness, with the real tools, of what a refused redeploy script prints (R2b-5c, item 1). A failed `forge script`
 // prints its trace, and the trace shows the argument of every cheatcode the script calls: forge masks what its env
 // cheatcodes return and the value in their parse errors, nothing else (measured on forge 1.8.5). So a variable read as

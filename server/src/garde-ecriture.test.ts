@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0
 // Witness of the write guard (owner, 2026-11-23: close the PC write routes now, security T01 to T03 of
 // aiko-academy docs/agentic-demo/security/THREATS.md): every route other than GET, HEAD and OPTIONS answers 403 to a
 // caller outside the fleet and the tailnet, under the root and under the mount the environment names, before anything

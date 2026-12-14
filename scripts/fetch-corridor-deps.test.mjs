@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0
 // Witness of scripts/fetch-corridor-deps.mjs: the corridor sources (test-layerzero/) build against third-party code
 // this repository does not carry. The script fetches each pinned dependency into an ignored lib/ folder and proves
 // it is the pinned one: an npm tarball by its sha256, a git checkout by its commit. Fixtures here are local (a

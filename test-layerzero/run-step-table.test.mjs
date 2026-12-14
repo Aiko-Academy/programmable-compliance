@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0
 // Witness of test-layerzero/run-step-table.mjs, run-step's step table (plan R2b-12, unit U1, tests T1 to T13): the 29
 // keyed rows of the runbook, the six keyless check rows, RECORDED_TEST_SAFE, and the pure functions that turn a row and
 // the recorded sources into the exact environment forge is handed, the successors used, the chains read and the chain

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0
 // Two-sided test of the surface gate (check-surface.mjs). Every planted violation must be refused by path or position,
 // line and rule, without the matched text ever reaching the output; every legitimate case must pass. Needles are built
 // from fragments at run time, so this file carries none of the strings the gate refuses.

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0
 # -*- encoding: utf-8 -*-
 """OOR and ECR presentations: valid cases, tampering, root, schemas, LEI, revocation, CLI contract."""
 import json

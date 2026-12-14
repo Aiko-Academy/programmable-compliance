@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0
 // Witness of scripts/check-bytecode-corridor.mjs, which says whether each corridor contract on chain is the code this
 // repository publishes. The chain is a stub JSON-RPC server made by the test (no network, no local chain); the
 // artifacts are a fixture shaped like Foundry's output, so the test needs no build either.

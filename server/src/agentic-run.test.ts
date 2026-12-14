@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0
 // Witness of the PC service additions for the agentic pilot (aiko-academy docs/agentic-demo/specs/STEP-EVENT.md section
 // 3.1, E-PC-1 to E-PC-6; security/TESTS-NEEDED.md TG-03 and TE-07), written before the code. A FAKE repo API stands in
 // for the chain: it writes its evidencing records through the real `noter`, as repo.ts does. Nothing reaches a chain.

@@ -11,10 +11,8 @@ const RACINE = process.cwd();
 const ECRIT_LE = new Date().toISOString().slice(0, 10);
 
 // Les deux verificateurs ZK sont auto-generes depuis les circuits (snarkjs), redistribues en GPL-3.0 ;
-// nos contrats du corridor FX cross-chain restent MIT (notre code permissif) ; tout le reste de notre
-// surface est AGPL-3.0. Les traceurs sont des donnees, pas du code licencie.
+// tout le reste de notre surface est AGPL-3.0. Les traceurs sont des donnees, pas du code licencie.
 const GPL = new Set(['HolderKycGroth16Verifier', 'SanctionsGroth16Verifier']);
-const MIT = new Set(['ComplianceOFTAdapter', 'ArrivalComposerFX', 'PolicyWrapperOZ4', 'VleiAttestationPolicy']);
 
 function sha256(p) { return createHash('sha256').update(readFileSync(p)).digest('hex'); }
 function spdx(p) {
@@ -29,7 +27,7 @@ function lister(dir) {
 const fichiers = {};
 for (const f of lister('abi')) {
   const nom = f.replace(/\.json$/, '');
-  fichiers[`abi/${f}`] = { sha256: sha256(join(RACINE, 'abi', f)), licence: GPL.has(nom) ? 'GPL-3.0' : MIT.has(nom) ? 'MIT' : 'AGPL-3.0' };
+  fichiers[`abi/${f}`] = { sha256: sha256(join(RACINE, 'abi', f)), licence: GPL.has(nom) ? 'GPL-3.0' : 'AGPL-3.0' };
 }
 for (const f of lister('interfaces')) {
   fichiers[`interfaces/${f}`] = { sha256: sha256(join(RACINE, 'interfaces', f)), licence: spdx(join(RACINE, 'interfaces', f)) || 'INCONNU' };
@@ -41,8 +39,8 @@ for (const f of lister('deployments')) {
 const manifest = {
   source: 'Aiko Academy, Programmable Compliance toolkit',
   ecrit_le: ECRIT_LE,
-  note: 'Redistributable exposure surface. Contract ABIs are re-exportable from the published sources and matched by fingerprint; the cross-chain corridor sources are in test-layerzero/, built against third-party code this repository does not carry (pins in scripts/corridor-deps.json, fetched by scripts/fetch-corridor-deps.mjs) and compared with the on-chain bytecode by scripts/check-bytecode-corridor.mjs; trackers are read from the chain; AGPL-3.0, GPL-3.0 or MIT licences only; no BUSL, LZBL or UNLICENSED artefact; no tool trace. ABIs are verified against the deployed bytecode by the RUNBOOK (online step, RPC).',
-  licences_autorisees: ['AGPL-3.0', 'GPL-3.0', 'MIT', 'data'],
+  note: 'Redistributable exposure surface. Contract ABIs are re-exportable from the published sources and matched by fingerprint; the cross-chain corridor sources are in test-layerzero/, built against third-party code this repository does not carry (pins in scripts/corridor-deps.json, fetched by scripts/fetch-corridor-deps.mjs) and compared with the on-chain bytecode by scripts/check-bytecode-corridor.mjs; trackers are read from the chain; AGPL-3.0 or GPL-3.0 licences only; no BUSL, LZBL or UNLICENSED artefact; no tool trace. ABIs are verified against the deployed bytecode by the RUNBOOK (online step, RPC).',
+  licences_autorisees: ['AGPL-3.0', 'GPL-3.0', 'data'],
   fichiers,
 };
 

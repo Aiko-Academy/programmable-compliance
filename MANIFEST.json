@@ -1,17 +1,16 @@
 {
   "source": "Aiko Academy, Programmable Compliance toolkit",
   "ecrit_le": "2026-12-14",
-  "note": "Redistributable exposure surface. Contract ABIs are re-exportable from the published sources and matched by fingerprint; the cross-chain corridor sources are in test-layerzero/, built against third-party code this repository does not carry (pins in scripts/corridor-deps.json, fetched by scripts/fetch-corridor-deps.mjs) and compared with the on-chain bytecode by scripts/check-bytecode-corridor.mjs; trackers are read from the chain; AGPL-3.0, GPL-3.0 or MIT licences only; no BUSL, LZBL or UNLICENSED artefact; no tool trace. ABIs are verified against the deployed bytecode by the RUNBOOK (online step, RPC).",
+  "note": "Redistributable exposure surface. Contract ABIs are re-exportable from the published sources and matched by fingerprint; the cross-chain corridor sources are in test-layerzero/, built against third-party code this repository does not carry (pins in scripts/corridor-deps.json, fetched by scripts/fetch-corridor-deps.mjs) and compared with the on-chain bytecode by scripts/check-bytecode-corridor.mjs; trackers are read from the chain; AGPL-3.0 or GPL-3.0 licences only; no BUSL, LZBL or UNLICENSED artefact; no tool trace. ABIs are verified against the deployed bytecode by the RUNBOOK (online step, RPC).",
   "licences_autorisees": [
     "AGPL-3.0",
     "GPL-3.0",
-    "MIT",
     "data"
   ],
   "fichiers": {
     "abi/ArrivalComposerFX.json": {
       "sha256": "12b633d8578059c621b120a8ce1ef4f0b60e8df936a6914cc09401cc2304756b",
-      "licence": "MIT"
+      "licence": "AGPL-3.0"
     },
     "abi/AttestationValidatorPolicy.json": {
       "sha256": "defce4fec72e1ccd925370f502314c9d5a805bfe1f2583ef99641e56d55b7349",
@@ -23,7 +22,7 @@
     },
     "abi/ComplianceOFTAdapter.json": {
       "sha256": "4109de81ed57284d46847df920ba7b244be02452cc3a0d9735d4d71945603195",
-      "licence": "MIT"
+      "licence": "AGPL-3.0"
     },
     "abi/CredentialRegistry.json": {
       "sha256": "f4e7b07ebb9d5a95ef821a231dff5f0ce99606f158da97bf73d072b8ab0382ba",
@@ -67,7 +66,7 @@
     },
     "abi/PolicyWrapperOZ4.json": {
       "sha256": "8e72d3190f600cd7d6fd5687ba579e2d4a11c02e0e42e54bfe3d9d70c5fd80dc",
-      "licence": "MIT"
+      "licence": "AGPL-3.0"
     },
     "abi/RequiredChecksPolicy.json": {
       "sha256": "649c4b082ab41fa15284bc13caa76f7d77f413e8fa0205ddfca20bc729788a24",
@@ -95,7 +94,7 @@
     },
     "abi/VleiAttestationPolicy.json": {
       "sha256": "263f4d3f5b4f402d07f6dda9c44313e2ea6e146bd73539da073050ed9ff061c0",
-      "licence": "MIT"
+      "licence": "AGPL-3.0"
     },
     "abi/ZkCheckRegistry.json": {
       "sha256": "23d6da83c24dffd85ce7a393771620d8cf6dd8f69139647b0d29e2879282db07",
@@ -106,8 +105,8 @@
       "licence": "AGPL-3.0"
     },
     "interfaces/IComplianceOFTAdapter.sol": {
-      "sha256": "a05446eb1f05c3c0899989308e972943468049b87ed7975c4148155daa6c8d8b",
-      "licence": "MIT"
+      "sha256": "550e3881f9d61fe6b73eac25571233fdcffe734d9a2f95375b2652ddcd067981",
+      "licence": "AGPL-3.0"
     },
     "interfaces/IPolicy.sol": {
       "sha256": "a935d221c7c1b95d52c32c35330957366524a1e5ed4ed07376c56495d853fc2d",

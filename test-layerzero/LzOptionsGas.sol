@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0
 pragma solidity ^0.8.28;
 
 /// @dev Reads the gas carried by LayerZero type 3 options (`OptionsBuilder.newOptions()` then

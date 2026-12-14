@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0
 // Witness of the one reader of a key file by name (`--key-from FILE:NAME`), shared by the sanctions-root keeper and the
 // vLEI attester (the bindings keeper): trust rule C on the file, a private key as the value, and no value in an error.
 // Run: node --test examples/corridor-fx/key-file.test.mjs

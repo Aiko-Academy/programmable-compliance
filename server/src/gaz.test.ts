@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0
 // Gas on the Shared ledger testnet (owner gate 2026-11-23, question tool): the nodes run --min-gas-price=0 and the
 // genesis zeroBaseFee, but eth_gasPrice follows recent traffic (1000 wei at 15:34 UTC, 0 at 18:04 UTC). Signing at the
 // suggestion left the 2C parties' legs pooled for ten days (they hold no coin). A zero-fee ledger's provider is pinned at

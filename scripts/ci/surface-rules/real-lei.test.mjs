@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0
 // Witness of the real-lei rule of the surface gate: an LEI is a real institution's identifier when GLEIF knows it, and
 // this public tree names no institution (owner decision Q1, 2026-12-11: nothing admitted, identifiers included). Any
 // 20-character string whose ISO 17442 check digits are valid is refused, unless the tree records GLEIF's 404 for it

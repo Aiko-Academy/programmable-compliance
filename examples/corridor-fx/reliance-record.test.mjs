@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0
 // Witnesses of the reliance record: it reads the recorded live results, keeps the three roles apart,
 // marks an agent by its mandate, and states what is not carried instead of filling it in.
 import test from 'node:test';

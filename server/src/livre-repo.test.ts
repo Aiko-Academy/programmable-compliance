@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0
 // Witness of the repo holder books (E-PC-3 of aiko-academy docs/agentic-demo/specs/STEP-EVENT.md section 3.1), written
 // before the code: the rows of maps repo-2a to repo-2d are the rows the replay shows (docs/carte/mock-repo.js
 // window.MOCK.books), built from what the service knows (its two wallet sets, its wrappers on both ledgers, the two market

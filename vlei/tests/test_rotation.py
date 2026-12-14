@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0
 # -*- encoding: utf-8 -*-
 """
 Holder key rotation (ACTIVE test, opt-in): a binding signed before rotation must be refused

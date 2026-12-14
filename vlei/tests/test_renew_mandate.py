@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0
 # -*- encoding: utf-8 -*-
 """
 `renew-mandate` reissues the agent's Transfer Mandate alone. These tests read the registry step only (no witness, no

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0
 // Witness of the guard: it must REFUSE a pool of wraps (naming the token) and ACCEPT a pool of base tokens.
 // Run: node --test examples/corridor-fx/pool-base-guard.test.mjs
 import test from 'node:test';

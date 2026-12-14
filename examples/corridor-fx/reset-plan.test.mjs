@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0
 // Temoins du plan de reset (node --test). Sans reseau ni cle reelle : une cle jetable et des etats fabriques.
 import test from 'node:test';
 import assert from 'node:assert/strict';

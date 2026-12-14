@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0
 // node --test examples/corridor-fx/update-tracking-passes.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

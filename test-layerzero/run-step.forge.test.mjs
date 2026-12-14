@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0
 // Witness, with the real tools, of the forge command test-layerzero/run-step.mjs runs for a broadcast, argv for argv
 // (R2b-3e item 2; run-step.test.mjs pins that run-step hands its fake forge this argv, whole and in order):
 //   forge script <script> --sig <function> --sender <address> --force [Sepolia's --legacy --gas-estimate-multiplier 900]
