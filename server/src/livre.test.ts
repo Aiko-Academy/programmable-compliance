@@ -4,6 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { bookRows, INTERNATIONAL, EUROSYSTEM, SGD_TESTNET, type BookSources } from './livre.js';
+import * as livre from './livre.js';
 
 const A = (n: number) => `0x${String(n).padStart(40, '0')}` as const;
 const SRC: BookSources = {
@@ -102,4 +103,21 @@ test('the public gateways: one call per request, so a gateway that refuses batch
     assert.ok(Date.now() - t0 < 5000, 'no retry loop');
     p.destroy();
   } finally { srv.close(); }
+});
+
+// The service reads the corridor's tracer where this tree ships it (the root layout since the cutover), so the deploy's
+// copy is the one read: the demo host kept a stale toolkit/ copy from before the migration, which the service read instead.
+test('corridor: the service reads the tracer this tree ships, with the payer and the payee', () => {
+  const saved = process.env.PC_FX_TRACKER;
+  delete process.env.PC_FX_TRACKER;
+  try {
+    const read = (livre as Record<string, unknown>).corridorSource as (() => BookSources['corridor']) | undefined;
+    assert.equal(typeof read, 'function', 'livre.ts exports corridorSource');
+    const c = read!();
+    assert.ok(c, 'the tracer is found where this tree ships it');
+    assert.match(c!.tracer.parties.addresses.payer ?? '', /^0x[0-9a-fA-F]{40}$/, 'the payer');
+    assert.match(c!.tracer.parties.addresses.beneficiary ?? '', /^0x[0-9a-fA-F]{40}$/, 'the payee');
+  } finally {
+    if (saved !== undefined) process.env.PC_FX_TRACKER = saved;
+  }
 });

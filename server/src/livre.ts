@@ -173,10 +173,11 @@ function provider(chainId: number): JsonRpcProvider {
     return publics.get(chainId)!;
   }
 }
-const TRACER = join(RACINE, 'toolkit', 'test-layerzero', 'deployments-leg', 'fx-corridor.json');
+// the root layout since the cutover: the tracer the deploy ships (a toolkit/ copy left on a host is stale)
+const TRACER = join(RACINE, 'test-layerzero', 'deployments-leg', 'fx-corridor.json');
 /** The corridor's tracer and the payer the host's runner uses: PC_PAYER_KEY names the variable of another key, and only the
  *  ADDRESS that key derives leaves this function, never the key. */
-function corridorSource(): BookSources['corridor'] {
+export function corridorSource(): BookSources['corridor'] {
   let tracer: Tracer;
   try { tracer = JSON.parse(readFileSync(process.env.PC_FX_TRACKER || TRACER, 'utf8')) as Tracer; } catch { return null; }
   let payer: string | null = null;
