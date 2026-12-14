@@ -1,8 +1,7 @@
+import { basePrefix } from './prefix';
 // Le client de l'API du service : meme origine, sous le prefixe de la plateforme derriere nginx ou a la
 // racine en direct. Le prefixe est le premier segment du chemin quand il n'est pas une route de l'app.
-const SEGMENT = window.location.pathname.split('/').filter(Boolean)[0];
-const ROUTES = ['transfer', 'repo', 'stablecoin', 'policy-manager', 'records', 'toolkit'];
-export const BASE = SEGMENT && !ROUTES.includes(SEGMENT) ? `/${SEGMENT}` : '';
+export const BASE = basePrefix();
 
 export async function api<T>(chemin: string, init?: RequestInit): Promise<T> {
   const r = await fetch(`${BASE}${chemin}`, { cache: 'no-store', headers: { 'content-type': 'application/json', ...(init?.headers ?? {}) }, ...init });

@@ -1,6 +1,7 @@
 // Witness of the write guard (owner, 2026-11-23: close the PC write routes now, security T01 to T03 of
 // aiko-academy docs/agentic-demo/security/THREATS.md): every route other than GET, HEAD and OPTIONS answers 403 to a
-// caller outside the fleet and the tailnet, under the root and under /pc-ui/, before anything runs; a repo run can be
+// caller outside the fleet and the tailnet, under the root and under the mount the environment names, before anything
+// runs; a repo run can be
 // bound to its frame id. A FAKE repo API stands in for repo.ts: nothing reaches a chain.
 // Run: npm test -w server (node --import tsx --test).
 import { test, before, after } from 'node:test';
@@ -16,6 +17,10 @@ const TAILNET = '192.0.2.2';
 const OPEN_OLD = 'GMRA-SGBK-FRBK-0003/0004';
 // The guard reads its CIDR list from the environment (fail-closed); the tests address the tailnet TEST-NET-1.
 process.env.PC_WRITE_ALLOWED_NETS = '192.0.2.0/24';
+// The mount the service reads (PC_MOUNT_PREFIXES): a neutral value, so the test proves it mounts what the environment
+// says, not a fixed name. The request paths below derive from this same value.
+process.env.PC_MOUNT_PREFIXES = '/console';
+const MONTAGE = process.env.PC_MOUNT_PREFIXES.split(',').map((s) => s.trim())[0];
 const OPEN_NEW = 'GMRA-SGBK-FRBK-0003/0009';
 const CLOSED = 'GMRA-SGBK-FRBK-0003/0002';
 
@@ -80,7 +85,8 @@ before(async () => {
   const app = express();
   app.use(express.json());
   app.use(gardeEcriture);
-  for (const p of ['/', '/pc-ui']) { app.use(p, fake); app.use(p, scenarios); }
+  const MONTAGES = ['', ...(process.env.PC_MOUNT_PREFIXES?.split(',').map((s) => s.trim()).filter(Boolean) ?? [])];
+  for (const p of MONTAGES) { app.use(p || '/', fake); app.use(p || '/', scenarios); }
   await new Promise<void>((ok) => { server = app.listen(0, '127.0.0.1', () => ok()); });
   const port = (server.address() as AddressInfo).port;
   process.env.PORT = String(port);
@@ -101,10 +107,10 @@ async function settled() {
   throw new Error('run did not end');
 }
 
-test('mounted: a public POST to a run, under the root and under /pc-ui/, is refused and starts no run', async () => {
+test('mounted: a public POST to a run, under the root and under the env mount, is refused and starts no run', async () => {
   repos = [repo(OPEN_NEW, 'open'), repo(OPEN_OLD, 'open')];
   const before = ((await (await fetch(base + '/api/run')).json()) as { runs: unknown[] }).runs.length;
-  for (const p of ['/api/run/repo:liquidate', '/pc-ui/api/run/repo:liquidate', '/api/run/repo:price-down']) {
+  for (const p of ['/api/run/repo:liquidate', `${MONTAGE}/api/run/repo:liquidate`, '/api/run/repo:price-down']) {
     const r = await post(p, {}, PUBLIC);
     assert.equal(r.status, 403, p);
   }
@@ -114,8 +120,17 @@ test('mounted: a public POST to a run, under the root and under /pc-ui/, is refu
 });
 
 test('mounted: a public POST to the repo API itself is refused', async () => {
-  for (const p of ['/api/repo', '/pc-ui/api/repo']) assert.equal((await post(p, { variant: 'D' }, PUBLIC)).status, 403, p);
+  for (const p of ['/api/repo', `${MONTAGE}/api/repo`]) assert.equal((await post(p, { variant: 'D' }, PUBLIC)).status, 403, p);
   assert.deepEqual(writes, []);
+});
+
+test('the env mount reaches the router: a tailnet POST under the env prefix acts', async () => {
+  repos = [repo(OPEN_NEW, 'open'), repo(OPEN_OLD, 'open')]; acted.length = 0;
+  const r = await post(`${MONTAGE}/api/run/repo:liquidate`, { id: OPEN_OLD }, TAILNET);
+  assert.equal(r.status, 202);
+  const run = await settled();
+  assert.equal(run.ok, true);
+  assert.deepEqual(acted, [`liquidate ${OPEN_OLD}`]);
 });
 
 test('a liquidation bound to its frame id acts on that frame, not on the newest open one', async () => {

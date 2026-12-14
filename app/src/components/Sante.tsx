@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { basePrefix } from '../prefix';
 
 type Mesure = { ok: boolean; bloc?: number; detail?: string };
 export type Sante = { etat: string; service: string; version: string; pack: string; noeud: Mesure; hoodi: Mesure; sharedLedger: Mesure; date: string };
@@ -8,8 +9,7 @@ export function useSante() {
   const [s, setS] = useState<Sante | null>(null);
   const [erreur, setErreur] = useState<string>('');
   useEffect(() => {
-    const SEGMENT = window.location.pathname.split('/').filter(Boolean)[0];
-    const base = SEGMENT && !['transfer', 'repo', 'stablecoin', 'policy-manager', 'records', 'toolkit'].includes(SEGMENT) ? `/${SEGMENT}` : '';
+    const base = basePrefix();
     fetch(`${base}/health`, { cache: 'no-store' })
       .then(async (r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); setS((await r.json()) as Sante); })
       .catch((e: unknown) => setErreur(e instanceof Error ? e.message : String(e)));
