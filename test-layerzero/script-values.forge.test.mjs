@@ -47,7 +47,7 @@
 //    (a byte 0xff printed once each).
 //
 // R2b-5e adds, measured on forge 1.8.5 before that unit (2026-12-12):
-// 5. PoseVlei's two hand-run functions, poser() and retirer(), are retired: they broadcast without SIGNER, check no
+// 5. PoseVlei's two hand-run functions, place() and withdraw(), are retired: they broadcast without SIGNER, check no
 //    chain, put their bytes32 values on chain and carry French names into a public tree, and no procedure calls them
 //    (searched: this tree and the private predecessor's scripts, documents, runbooks, vLEI folder and renew
 //    procedures). Measured before: `forge inspect` listed both among the compiled script's functions, and `forge script
@@ -568,14 +568,14 @@ test('a refused redeploy script prints the value of no variable: a 64-hex marker
     // ── R2b-5e item 5: PoseVlei's two hand-run functions are retired ────────────────────────────────────────────────
     // The compiled script, read the way test-layerzero/run-step-table.test.mjs reads it (forge inspect
     // methodIdentifiers), and forge's own refusal of a function the script does not implement.
-    await t.test('R2b-5e: the compiled PoseVlei lists deployPolicy() and configurePolicy(), and neither poser() nor retirer()', async () => {
+    await t.test('R2b-5e: the compiled PoseVlei lists deployPolicy() and configurePolicy(), and neither place() nor withdraw()', async () => {
       const r = await runRaw(forge, ['inspect', POSE_VLEI, 'methodIdentifiers', '--json'], { cwd: ROOT, env: scriptEnv(url, {}) });
       assert.equal(r.status, 0, `forge inspect ${POSE_VLEI} methodIdentifiers ran`);
       const methods = Object.keys(JSON.parse(r.out.toString('utf8')));
       for (const kept of ['deployPolicy()', 'configurePolicy()']) {
         assert.ok(methods.includes(kept), `control: the compiled PoseVlei lists ${kept} (it lists ${methods.join(', ')})`);
       }
-      const left = methods.filter((m) => m === 'poser()' || m === 'retirer()');
+      const left = methods.filter((m) => m === 'place()' || m === 'withdraw()');
       assert.deepEqual(left, [], `the compiled PoseVlei still lists ${left.join(' and ')}`);
     });
     await t.test('control: forge refuses --sig of a function PoseVlei never had as not implemented, and deployPolicy() reaches the script', async () => {
@@ -586,7 +586,7 @@ test('a refused redeploy script prints the value of no variable: a 64-hex marker
       assert.notEqual(present.status, 0, 'control: deployPolicy() with no variable is refused');
       assert.match(errorLines(present.out), /PoseVlei: [^\n]*SIGNER/, `control: deployPolicy() is found and refuses SIGNER itself: ${errorLines(present.out) || present.out.slice(-800)}`);
     });
-    for (const retired of ['poser()', 'retirer()']) {
+    for (const retired of ['place()', 'withdraw()']) {
       await t.test(`R2b-5e: forge refuses --sig ${retired} on PoseVlei as a function the script does not implement`, async () => {
         const r = await script(POSE_VLEI, retired, {});
         assert.notEqual(r.status, 0, `${retired} is refused`);

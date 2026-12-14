@@ -13,7 +13,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import rule, { checkDigitsValid, allowed, allowedFrom } from './real-lei.mjs';
 
-const RACINE = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const f = (...p) => p.join('');
 const refused = (line, rel = 'x.sol') => rule.line.some((r) => r.test(line, rel));
 
@@ -48,7 +48,7 @@ test('the demonstration LEIs whose GLEIF absence the tree records pass, and so d
   for (const lei of ['DEMO00FIFRPAYER00119', 'DEMO00FISG1BENEF0172', 'DEMO00QVITESTPC00183', 'DEMO00FISG2XXXXXXX81']) {
     assert.ok(!refused(`"lei": "${lei}"`), lei);
   }
-  const proof = JSON.parse(readFileSync(join(RACINE, 'vlei', 'sorties', 'preuve-lei-absents-gleif.json'), 'utf8'));
+  const proof = JSON.parse(readFileSync(join(ROOT, 'vlei', 'sorties', 'preuve-lei-absents-gleif.json'), 'utf8'));
   assert.ok(!refused(`control ${proof.positiveControl.lei}`), 'the positive control of the absence proof');
   assert.ok(allowed().size >= 5);
 });
@@ -77,6 +77,6 @@ test('the positive control allowed is GLEIF\'s own LEI only, and an absence coun
   const s = allowedFrom({ positiveControl: { lei: other }, fictionalLeis: [{ lei: UNPROVEN[1], absentFromGleif: true, httpStatus: 200 }] },
     { leis: [{ lei: UNPROVEN[2], httpStatus: 200 }] });
   for (const x of UNPROVEN) assert.ok(!s.has(x), x);
-  const g = JSON.parse(readFileSync(join(RACINE, 'vlei', 'sorties', 'preuve-lei-absents-gleif.json'), 'utf8')).positiveControl.lei;
+  const g = JSON.parse(readFileSync(join(ROOT, 'vlei', 'sorties', 'preuve-lei-absents-gleif.json'), 'utf8')).positiveControl.lei;
   assert.ok(allowedFrom({ positiveControl: { lei: g } }, null).has(g));
 });

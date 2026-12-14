@@ -1,19 +1,19 @@
 #!/usr/bin/env node
-// Calibrer le pool EURX/SGDX du corridor FX comme un vrai pool EURC/USDC : prix de REFERENCE, bande
-// SERREE, liquidite fournie par les LP USUELS (LP1, LP2), pas un self-mint du deployeur. Calque la
-// methode maison (fee concentre, LP1+LP2), adaptee a la
-// paire EURX/SGDX sur Arbitrum Sepolia (TokenRep de demo a 18 decimales).
+// Calibrate the FX corridor's EURX/SGDX pool like a real EURC/USDC pool: REFERENCE price, TIGHT
+// band, liquidity provided by the USUAL LPs (LP1, LP2), not a deployer self-mint. Mirrors the
+// house method (concentrated fee, LP1+LP2), adapted to the
+// EURX/SGDX pair on Arbitrum Sepolia (demo TokenRep at 18 decimals).
 //
-// Approche DETERMINISTE : on cree un pool NEUF au palier 0,01 % (le plus serre, microstructure EURC/USDC)
-// et on l'INITIALISE directement au prix de reference (pas de swap de recalage), puis LP1 et LP2 posent
-// chacun une position CONCENTREE de +/- 100 bps autour du mid. Le composeur FX sera redeploye sur ce pool
-// (palier immutable) par la suite.
+// DETERMINISTIC approach: we create a FRESH pool at the 0.01 % step (the tightest, EURC/USDC microstructure)
+// and INITIALISE it directly at the reference price (no re-anchoring swap), then LP1 and LP2 each place
+// a CONCENTRATED position of +/- 100 bps around the mid. The FX composer is then redeployed on this pool
+// (immutable step) afterwards.
 //
-// Prix de REFERENCE EUR/SGD : triangule par l'USD depuis une table de taux de reference d'aout 2026 :
+// REFERENCE EUR/SGD price: triangulated through the USD from an August 2026 reference rate table:
 // EUR->USD 1.1600672375 x USD->SGD 1.2671290000.
 //
-//   LP keys (LP1_PRIVATE_KEY, LP2_PRIVATE_KEY), ARBITRUM_SEPOLIA_RPC_URL et DEPLOYER_PRIVATE_KEY : lus dans
-//   l'environnement, sources par NOM, jamais affiches.
+//   LP keys (LP1_PRIVATE_KEY, LP2_PRIVATE_KEY), ARBITRUM_SEPOLIA_RPC_URL and DEPLOYER_PRIVATE_KEY: read from
+//   the environment, sourced by NAME, never printed.
 
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -35,9 +35,9 @@ const EURX = '0x939731bADd5c55070f563CD0a5293e835586C91F';
 const SGDX = '0x48660bd73791264d1ced1b3451e313a85d58c15b';
 const NPM = '0x6b2937Bde17889EDCf8fbD8dE31C3C2a70Bc4d65';
 const QUOTER = '0x2779a0CC1c3e0E44D2542EC3e79e3864Ae93Ef0B';
-const FEE = 100;            // 0,01 % : palier le plus serre, microstructure EURC/USDC
+const FEE = 100;            // 0.01 % : the tightest step, EURC/USDC microstructure
 const TICK_SPACING = 1;
-const BAND_BPS = 100;       // +/- 100 bps, comme la calibration maison
+const BAND_BPS = 100;       // +/- 100 bps, like the house calibration
 const Q96 = 2n ** 96n;
 
 // Reference USD-pivot (the table of August 2026)
@@ -45,10 +45,10 @@ const EUR_USD = 1.1600672375;
 const USD_SGD = 1.2671290000;
 const REF_SGD_PER_EUR = EUR_USD * USD_SGD;          // 1.4699548386
 
-// token0 = SGDX (adresse basse), token1 = EURX : prix pool = token1/token0 = EURX/SGDX = EUR par SGD
+// token0 = SGDX (lower address), token1 = EURX : pool price = token1/token0 = EURX/SGDX = EUR per SGD
 const token0 = SGDX.toLowerCase() < EURX.toLowerCase() ? SGDX : EURX;
 const token1 = token0 === SGDX ? EURX : SGDX;
-const poolPrice = token0 === SGDX ? 1 / REF_SGD_PER_EUR : REF_SGD_PER_EUR; // EUR par SGD
+const poolPrice = token0 === SGDX ? 1 / REF_SGD_PER_EUR : REF_SGD_PER_EUR; // EUR per SGD
 
 const ERC20 = [
   'function balanceOf(address) view returns (uint256)',
@@ -65,17 +65,17 @@ const QUOTER_ABI = ['function quoteExactInputSingle((address tokenIn,address tok
 const FACTORY_ABI = ['function getPool(address,address,uint24) view returns (address)'];
 
 const log = (m) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${m}`);
-const sqrtBig = (x) => { // racine entiere babylonienne sur bigint
+const sqrtBig = (x) => { // integer babylonian square root on bigint
   if (x < 0n) throw new Error('neg'); if (x < 2n) return x;
   let z = x, y = (x + 1n) / 2n;
   while (y < z) { z = y; y = (x / y + y) / 2n; }
   return z;
 };
 
-const provider = fournisseur('arbitrum');   // liste de repli ; envois par txutil (delai qui echoue, jamais d'attente pendue)
+const provider = fournisseur('arbitrum');   // fallback list ; sends by txutil (a delay that fails, never a pending wait)
 const deployer = new Wallet(DEPLOYER_KEY, provider);
 
-// sqrtPriceX96 = sqrt(poolPrice) * 2^96, calcule en entier : sqrt(poolPrice * 2^192)
+// sqrtPriceX96 = sqrt(poolPrice) * 2^96, computed in integers: sqrt(poolPrice * 2^192)
 const priceX192 = BigInt(Math.round(poolPrice * 1e12)) * (2n ** 192n) / (10n ** 12n);
 const sqrtPriceX96 = sqrtBig(priceX192);
 const midTick = Math.round(Math.log(poolPrice) / Math.log(1.0001));
@@ -83,12 +83,12 @@ const snap = (t) => Math.round(t / TICK_SPACING) * TICK_SPACING;
 const tickLower = snap(midTick) - BAND_BPS;
 const tickUpper = snap(midTick) + BAND_BPS;
 
-const AMT = 50_000n * 10n ** 18n; // dotation par LP et par jeton (large devant la demo)
+const AMT = 50_000n * 10n ** 18n; // funding per LP and per token (large before the demo)
 
 async function main() {
-  // ── garde : le pool est en jetons de base, AVANT toute creation, frappe ou position ──
-  // 1. la paire visee (EURX, SGDX) n'est faite d'aucun wrap (underlying() lu sur la chaine + wraps du traceur) ;
-  // 2. si un pool existe deja a ce palier, ses token0/token1 relus sur la chaine le sont aussi.
+  // ── guard : the pool is in base tokens, BEFORE any creation, mint or position ──
+  // 1. the targeted pair (EURX, SGDX) is made of no wrap (underlying() read on the chain + the tracker's wraps);
+  // 2. if a pool already exists at this step, its token0/token1 re-read on the chain are too.
   const tr = JSON.parse(readFileSync(join(toolkit, 'test-layerzero', 'deployments-leg', 'fx-corridor.json'), 'utf8'));
   const wrapsConnus = [tr.destination.contracts.wEURX_reception_PolicyWrapper, tr.destination.contracts.wSGDX_delivery_PolicyWrapper];
   await garantirPaireEnJetonsDeBase({ provider, tokenA: token0, tokenB: token1, wrapsConnus });
@@ -96,42 +96,42 @@ async function main() {
   if (poolExistant !== '0x0000000000000000000000000000000000000000') {
     await garantirPoolEnJetonsDeBase({ provider, pool: poolExistant, wrapsConnus });
   }
-  log('garde pool en jetons de base : OK (paire et pool existant)');
+  log('guard pool in base tokens : OK (pair and existing pool)');
 
-  log(`reference EUR/SGD = ${REF_SGD_PER_EUR.toFixed(10)} SGD/EUR  (prix pool EURX/SGDX = ${poolPrice.toFixed(10)})`);
+  log(`reference EUR/SGD = ${REF_SGD_PER_EUR.toFixed(10)} SGD/EUR  (EURX/SGDX pool price = ${poolPrice.toFixed(10)})`);
   log(`token0=${token0}  token1=${token1}  fee=${FEE}  sqrtPriceX96=${sqrtPriceX96}`);
-  log(`bande concentree : [${tickLower}, ${tickUpper}]  (mid ${snap(midTick)}, +/-${BAND_BPS} bps)`);
-  log(`deployeur ${deployer.address}`);
+  log(`concentrated band : [${tickLower}, ${tickUpper}]  (mid ${snap(midTick)}, +/-${BAND_BPS} bps)`);
+  log(`deployer ${deployer.address}`);
 
-  // 1. creer + initialiser le pool neuf au prix de reference
+  // 1. create + initialise the fresh pool at the reference price
   const npmD = new Contract(NPM, NPM_ABI, deployer);
-  log('creation + initialisation du pool fee 0,01 % au prix de reference...');
+  log('creation + initialisation of the 0.01 % fee pool at the reference price...');
   await appeler(deployer, 'arbitrum', npmD, 'createAndInitializePoolIfNecessary', [token0, token1, FEE, sqrtPriceX96], { gasLimit: 5_000_000n });
-  // adresse du pool
+  // pool address
   const factory = new Contract('0x248AB79Bbb9bC29bB72f7Cd42F17e054Fc40188e', FACTORY_ABI, provider);
   const pool = await factory.getPool(token0, token1, FEE);
-  log(`pool EURX/SGDX (0,01 %) = ${pool}`);
+  log(`EURX/SGDX pool (0.01 %) = ${pool}`);
   const poolC = new Contract(pool, POOL_ABI, provider);
   const s0 = await poolC.slot0();
-  log(`  tick initial = ${s0[1]}  (mid vise ${snap(midTick)})`);
+  log(`  initial tick = ${s0[1]}  (targeted mid ${snap(midTick)})`);
 
-  // 2. LP1 et LP2 posent chacun une position concentree
+  // 2. LP1 and LP2 each place a concentrated position
   const eurxD = new Contract(EURX, ERC20, deployer);
   const sgdxD = new Contract(SGDX, ERC20, deployer);
   for (const lp of LP_KEYS) {
     const wallet = new Wallet(lp.key, provider);
     log(`${lp.label} ${wallet.address}`);
-    // gaz : doter en ETH si bas
+    // gas : fund in ETH if low
     const eth = await provider.getBalance(wallet.address);
     if (eth < parseEther('0.01')) {
-      log(`  dotation gaz 0.02 ETH (solde ${formatEther(eth)})...`);
-      await envoyer(deployer, 'arbitrum', { to: wallet.address, value: parseEther('0.02') }, { libelle: 'dotation en gaz', gasLimit: 100_000n });
+      log(`  gas funding 0.02 ETH (balance ${formatEther(eth)})...`);
+      await envoyer(deployer, 'arbitrum', { to: wallet.address, value: parseEther('0.02') }, { libelle: 'gas funding', gasLimit: 100_000n });
     }
-    // jetons de demo : le deployeur frappe EURX+SGDX au LP (mint public du TokenRep)
-    log(`  frappe ${formatUnits(AMT, 18)} EURX + ${formatUnits(AMT, 18)} SGDX au ${lp.label}...`);
+    // demo tokens : the deployer mints EURX+SGDX to the LP (public mint of the TokenRep)
+    log(`  mint ${formatUnits(AMT, 18)} EURX + ${formatUnits(AMT, 18)} SGDX to ${lp.label}...`);
     await appeler(deployer, 'arbitrum', eurxD, 'mint', [wallet.address, AMT]);
     await appeler(deployer, 'arbitrum', sgdxD, 'mint', [wallet.address, AMT]);
-    // approbations + mint de la position concentree (signe par le LP)
+    // approvals + mint of the concentrated position (signed by the LP)
     const eurxL = new Contract(EURX, ERC20, wallet);
     const sgdxL = new Contract(SGDX, ERC20, wallet);
     await appeler(wallet, 'arbitrum', eurxL, 'approve', [NPM, AMT]);
@@ -143,20 +143,20 @@ async function main() {
       amount0Desired: AMT, amount1Desired: AMT, amount0Min: 0n, amount1Min: 0n,
       recipient: wallet.address, deadline,
     }], { gasLimit: 1_000_000n });
-    log(`  position posee (tx ${rc.hash})`);
+    log(`  position placed (tx ${rc.hash})`);
   }
 
-  // 3. etat final + cotation de reference
+  // 3. final state + reference quote
   const L = await poolC.liquidity();
-  log(`liquidite du pool apres LP1+LP2 = ${L}`);
+  log(`pool liquidity after LP1+LP2 = ${L}`);
   const quoter = new Contract(QUOTER, QUOTER_ABI, provider);
   const q = await quoter.quoteExactInputSingle.staticCall({
     tokenIn: EURX, tokenOut: SGDX, amountIn: 50n * 10n ** 18n, fee: FEE, sqrtPriceLimitX96: 0n,
   });
   const out = q[0];
   const applied = Number(formatUnits(out, 18)) / 50;
-  log(`cotation 50 EURX -> ${formatUnits(out, 18)} SGDX  (taux applique ${applied.toFixed(6)} SGD/EUR, reference ${REF_SGD_PER_EUR.toFixed(6)})`);
-  log(`ecart a la reference : ${((applied / REF_SGD_PER_EUR - 1) * 1e4).toFixed(2)} bps`);
+  log(`quote 50 EURX -> ${formatUnits(out, 18)} SGDX  (applied rate ${applied.toFixed(6)} SGD/EUR, reference ${REF_SGD_PER_EUR.toFixed(6)})`);
+  log(`gap to the reference : ${((applied / REF_SGD_PER_EUR - 1) * 1e4).toFixed(2)} bps`);
 
   console.log('\nPOOL_FX_100=' + pool);
 }

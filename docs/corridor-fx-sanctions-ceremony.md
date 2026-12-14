@@ -1,16 +1,16 @@
-# Corridor FX : cérémonie du circuit de sanctions
+# Corridor FX : the sanctions circuit ceremony
 
-Interne (atelier). Cérémonie du 2026-10-18, entre 04:19 et 04:22 (heure de Paris). C'est un SETUP DE DÉMONSTRATION. Rien ici n'est de production.
+Internal (workshop). Ceremony of 2026-10-18, between 04:19 and 04:22 (Paris time). It is a DEMONSTRATION SETUP. Nothing here is production.
 
 ## 1. Nature
 
-Groth16 exige une mise en place de confiance propre à chaque circuit. Ici, c'est l'outil multi-contributeurs de gnark (phase 1 puis phase 2), avec une balise publique après chaque phase. Si un seul contributeur de chaque phase a détruit son aléa, personne ne peut forger une preuve pour un énoncé faux.
+Groth16 requires a trusted setup specific to each circuit. Here it is gnark's multi-contributor tool (phase 1 then phase 2), with a public beacon after each phase. If a single contributor of each phase destroyed its randomness, no one can forge a proof for a false statement.
 
-Limite à lire avant tout : les trois contributeurs sont trois machines du même propriétaire, pilotées par une seule session depuis le MacBook. La cérémonie démontre le mécanisme et fait tomber l'hypothèse d'une machine unique, elle n'apporte pas l'indépendance de trois personnes. Quiconque contrôlerait les trois machines et la session pourrait en principe forger des preuves. Pour une confiance réelle, il faudrait des contributeurs indépendants.
+Limit to read first: the three contributors are three machines of the same owner, driven by a single session from the MacBook. The ceremony demonstrates the mechanism and drops the single-machine assumption, it does not bring the independence of three people. Whoever controlled the three machines and the session could in principle forge proofs. For real trust, independent contributors would be needed.
 
-## 2. Contributeurs
+## 2. Contributors
 
-| Phase | Ordre | Contributeur | Heure UTC | Empreinte SHA-256 du fichier |
+| Phase | Order | Contributor | UTC time | SHA-256 fingerprint of the file |
 |---|---|---|---|---|
 | 1 | 1 | MacBook-Pro-Uy | 02:19:48 | e13982cbb668777f615e91faf9512b4d7cb498e7c0629944f66e677c6f4fa10e |
 | 1 | 2 | mac-mini-aiko (the machine) | 02:20:00 | a897adde19b862898c91291e6aa74bf0ac608fd1625710bfb40070ed77b17920 |
@@ -19,46 +19,46 @@ Limite à lire avant tout : les trois contributeurs sont trois machines du même
 | 2 | 2 | mac-mini-aiko (the machine) | 02:21:22 | 3c8a34e18f5b6a4de72987d59ca73efb498f06174761069018253cb3127092ee |
 | 2 | 3 | DGX Spark (spark-cd1b) | 02:21:32 | 63b9e3e5d19657e46d8a39fd98d5a3df137b47e45d92c21407b2e39996fbf3c0 |
 
-## 3. Balises publiques
+## 3. Public beacons
 
-| Phase | Balise |
+| Phase | Beacon |
 |---|---|
-| 1 | drand, chaîne par défaut, tour 6561967, aléa cefb007b8599062640ea12855c53fa0bdd86236a734002dbcc3b6744eb5e0722 |
-| 2 | drand, chaîne par défaut, tour 6561969, aléa bb24daf1bcb475f5f35c93f0e691f7fa82eee72167688dc01102c51112f527cb |
+| 1 | drand, default chain, round 6561967, randomness cefb007b8599062640ea12855c53fa0bdd86236a734002dbcc3b6744eb5e0722 |
+| 2 | drand, default chain, round 6561969, randomness bb24daf1bcb475f5f35c93f0e691f7fa82eee72167688dc01102c51112f527cb |
 
-Chaque balise a été lue après la dernière contribution de sa phase. Elle se relit sur `https://api.drand.sh/public/<tour>`.
+Each beacon was read after the last contribution of its phase. It re-reads on `https://api.drand.sh/public/<round>`.
 
-## 4. Qui détient quoi
+## 4. Who holds what
 
-| Objet | Détenteur | Où |
+| Object | Holder | Where |
 |---|---|---|
-| Aléa de chaque contribution (toxic waste) | personne : il n'a existé que dans la mémoire du processus de la machine, sans fichier, et a disparu à sa sortie | aucun |
-| Clé de preuve `pk.bin` (3 610 953 octets, SHA-256 bb196b32d1d9d06e965840d37ffdb8ddf9cbe7d4a42142e78083a79c2a9530d2) | le MacBook, mode 0600 | `~/.aiko-ceremonies/sanctions-v1/pk/`, HORS dépôt |
-| Fichiers de contribution des phases 1 et 2 (6,3 Mo et 1,6 Mo), journal | le MacBook | `~/.aiko-ceremonies/sanctions-v1/d/`, hors dépôt. Ils ne contiennent aucun secret et peuvent être publiés pour que d'autres rejouent la vérification. |
-| Dossiers de travail du mini et du Spark | effacés en fin de passe | relu : `~/.aiko-ceremonie-sanctions` absent des deux machines |
-| Clé de vérification, `verifier.sol`, manifeste | le dépôt | `zk/sanctions/ceremonie-sortie/` |
+| Randomness of each contribution (toxic waste) | nobody: it existed only in the memory of the machine's process, without a file, and vanished at its exit | none |
+| Proof key `pk.bin` (3 610 953 bytes, SHA-256 bb196b32d1d9d06e965840d37ffdb8ddf9cbe7d4a42142e78083a79c2a9530d2) | the MacBook, mode 0600 | `~/.aiko-ceremonies/sanctions-v1/pk/`, OUTSIDE the repository |
+| Contribution files of phases 1 and 2 (6.3 MB and 1.6 MB), journal | the MacBook | `~/.aiko-ceremonies/sanctions-v1/d/`, outside the repository. They hold no secret and can be published so others replay the verification. |
+| Working folders of the mini and the Spark | erased at the end of the pass | re-read: `~/.aiko-ceremonie-sanctions` absent from both machines |
+| Verification key, `verifier.sol`, manifest | the repository | `zk/sanctions/ceremonie-sortie/` |
 
-Jamais de clé de preuve ni d'aléa dans git.
+Never a proof key nor randomness in git.
 
-## 5. Empreintes publiées
+## 5. Published fingerprints
 
-| Objet | SHA-256 |
+| Object | SHA-256 |
 |---|---|
-| Système de contraintes compilé (`ccsSha256`) | 0f7a1a10bc0e0fd18d0f02c410753626bbe4bf01f4f8ab782545fe3ba8513e66 |
-| Clé de vérification `vk.bin` | 602f39683b11a623de16e7062666ba5bc7bca5d5a1e026d6b55859be66e52599 |
-| `verifier.sol` généré | bd615771b6d43b558a68d6a6f8e22ad74cb1e8692594e01952d74065efeaf7ba |
-| Binaire de cérémonie darwin arm64 (MacBook, mini) | ab5a0f8eba1f0f47fb29e7d5263ad342a191f8269275250b5ebba3008b00cec1 |
-| Binaire de cérémonie linux arm64 (Spark) | ca0431fb2f04ef83e5aeaad052b2f61d4fd021588398bed0c08c39691ccd9e0a |
-| Code du vérificateur déployé (codehash), identique sur Sepolia et Arbitrum Sepolia | 0xbda38b3cc03ba8266402c883b0b873de32c0cfe1fc41bcb8885cc348ab56bb20 |
+| Compiled constraint system (`ccsSha256`) | 0f7a1a10bc0e0fd18d0f02c410753626bbe4bf01f4f8ab782545fe3ba8513e66 |
+| Verification key `vk.bin` | 602f39683b11a623de16e7062666ba5bc7bca5d5a1e026d6b55859be66e52599 |
+| Generated `verifier.sol` | bd615771b6d43b558a68d6a6f8e22ad74cb1e8692594e01952d74065efeaf7ba |
+| Ceremony binary darwin arm64 (MacBook, mini) | ab5a0f8eba1f0f47fb29e7d5263ad342a191f8269275250b5ebba3008b00cec1 |
+| Ceremony binary linux arm64 (Spark) | ca0431fb2f04ef83e5aeaad052b2f61d4fd021588398bed0c08c39691ccd9e0a |
+| Deployed verifier code (codehash), identical on Sepolia and Arbitrum Sepolia | 0xbda38b3cc03ba8266402c883b0b873de32c0cfe1fc41bcb8885cc348ab56bb20 |
 
-Les binaires sont compilés par `ceremonie.sh` depuis `zk/sanctions/cmd/ceremonie`. L'outil `prouver-sanctions` refuse de prouver si le circuit qu'il compile n'a pas l'empreinte `ccsSha256` du manifeste.
+The binaries are compiled by `ceremonie.sh` from `zk/sanctions/cmd/ceremonie`. The `prove-sanctions` tool refuses to prove if the circuit it compiles does not carry the manifest's `ccsSha256` fingerprint.
 
-## 6. Vérification
+## 6. Verification
 
-Chaque contribution de phase 1 et de phase 2 porte sa preuve de connaissance, vérifiée par `VerifyPhase1` et `VerifyPhase2` de gnark au moment du scellement ; un fichier altéré fait échouer le scellement. Mesuré sur une cérémonie d'essai (un bit changé) : phase 1, `pairing mismatch` ; phase 2, `point decompression failed`. Pour rejouer : reprendre les fichiers de contribution et le journal, relancer `ceremonie commons` puis `ceremonie sceller` avec les mêmes balises, comparer `vk.bin` à l'empreinte ci-dessus.
+Each phase 1 and phase 2 contribution carries its proof of knowledge, verified by gnark's `VerifyPhase1` and `VerifyPhase2` at sealing time; an altered file makes the sealing fail. Measured on a trial ceremony (one bit changed): phase 1, `pairing mismatch`; phase 2, `point decompression failed`. To replay: take back the contribution files and the journal, run again `ceremonie commons` then `ceremonie sceller` with the same beacons, compare `vk.bin` to the fingerprint above.
 
-Non fait : le rejeu par une seconde machine indépendante n'a pas été exécuté.
+Not done: the replay by a second independent machine was not executed.
 
-## 7. Ce que cette cérémonie ne prétend pas
+## 7. What this ceremony does not claim
 
-Ni production, ni indépendance des contributeurs, ni audit. Toute remise en service avec de vrais enjeux impose une nouvelle cérémonie avec des contributeurs indépendants, et un nouveau vérificateur.
+Neither production, nor independence of the contributors, nor audit. Any return to service with real stakes imposes a new ceremony with independent contributors, and a new verifier.

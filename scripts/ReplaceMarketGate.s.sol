@@ -80,6 +80,6 @@ contract ReplaceMarketGate is Script {
         string memory json = vm.serializeAddress(j, "MarketGate", address(gate));
         vm.writeJson(json, path);
         console.log("new gate", address(gate));
-        console.log("ecrit", path);
+        console.log("written", path);
     }
 }

@@ -179,7 +179,7 @@ test('shown(): a bare word of R1\'s shapes is named as typed: kebab (src-unknown
   const forty = kebab(40);
   const env40 = envName(40);
   assert.equal(env40.length, 40, 'fixture: an environment name of 40 characters');
-  for (const word of ['src-unknown', '--bogus', '--exectue', '-x', 'dest-wrap-sgd', 'redeploy', '--reprise', 'a', forty, `--${forty}`, `-${forty}`,
+  for (const word of ['src-unknown', '--bogus', '--exectue', '-x', 'dest-wrap-sgd', 'redeploy', '--resume', 'a', forty, `--${forty}`, `-${forty}`,
     'RETURN_RECEIVER', 'EXTRA_TWO', 'EXTRA_2', 'A_1', 'MODEL_WRAP_SGD', env40]) {
     named(shown, word, `the bare word ${word.length} characters long`);
   }

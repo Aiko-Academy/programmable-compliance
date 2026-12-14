@@ -40,7 +40,7 @@ test('every route answering 200 passes', async () => {
   const r = await run([`http://127.0.0.1:${s.address().port}`]);
   s.closeAllConnections(); s.close();
   assert.equal(r.status, 0, r.out);
-  assert.match(r.out, /routes sous/);
+  assert.match(r.out, /routes under/);
 });
 
 test('a non-200 route refuses and names it', async () => {

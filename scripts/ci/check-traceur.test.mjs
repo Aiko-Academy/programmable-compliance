@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0
-// Chaque regle du garde se prouve sur une entree FAUSSE : node --test scripts/ci/check-traceur.test.mjs
+// Each guard rule is proved on a FALSE input: node --test scripts/ci/check-traceur.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -8,80 +8,80 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
-import { controlerPasses, adressesInconnues } from './check-traceur.mjs';
+import { checkPasses, unknownAddresses } from './check-traceur.mjs';
 
 const H = '0x' + 'a'.repeat(64);
-const refusee = () => ({
+const refusedPass = () => ({
   outcome: 'refused',
   legs: [{ chainId: 11155111, phase: 'expect_revert', tx: H, expected_revert: { error: 'E', selector: 's', policy: 'p', contains: 'c' } }],
 });
-const traceur = (p) => ({ demonstration_passes: { note: 'x', not_played: ['y'], p } });
+const tracker = (p) => ({ demonstration_passes: { note: 'x', not_played: ['y'], p } });
 
-test('une passe conforme ne donne aucun refus', () => {
-  assert.deepEqual(controlerPasses(traceur(refusee())), []);
-  assert.deepEqual(controlerPasses(traceur({ outcome: 'settled', legs: [{ chainId: 421614, phase: 'lock', tx: H }] })), []);
+test('a compliant pass gives no refusal', () => {
+  assert.deepEqual(checkPasses(tracker(refusedPass())), []);
+  assert.deepEqual(checkPasses(tracker({ outcome: 'settled', legs: [{ chainId: 421614, phase: 'lock', tx: H }] })), []);
 });
-test('issue inconnue', () => {
-  const p = refusee(); p.outcome = 'maybe';
-  assert.match(controlerPasses(traceur(p))[0], /issue inconnue/);
+test('unknown outcome', () => {
+  const p = refusedPass(); p.outcome = 'maybe';
+  assert.match(checkPasses(tracker(p))[0], /unknown outcome/);
 });
-test('hash trop court, majuscules, chaine etrangere', () => {
-  for (const [champ, v, motif] of [['tx', '0x' + 'a'.repeat(63), /hash/], ['tx', '0x' + 'A'.repeat(64), /hash/], ['chainId', 1, /hors du corridor/]]) {
-    const p = refusee(); p.legs[0][champ] = v;
-    assert.match(controlerPasses(traceur(p)).join('|'), motif);
+test('hash too short, uppercase, foreign chain', () => {
+  for (const [field, v, pattern] of [['tx', '0x' + 'a'.repeat(63), /hash/], ['tx', '0x' + 'A'.repeat(64), /hash/], ['chainId', 1, /outside the corridor/]]) {
+    const p = refusedPass(); p.legs[0][field] = v;
+    assert.match(checkPasses(tracker(p)).join('|'), pattern);
   }
 });
-test('expect_revert sans expected_revert, ou champ vide', () => {
-  let p = refusee(); delete p.legs[0].expected_revert;
-  assert.match(controlerPasses(traceur(p)).join('|'), /expected_revert absent/);
-  p = refusee(); p.legs[0].expected_revert.contains = '';
-  assert.match(controlerPasses(traceur(p)).join('|'), /contains absent ou vide/);
+test('expect_revert without expected_revert, or empty field', () => {
+  let p = refusedPass(); delete p.legs[0].expected_revert;
+  assert.match(checkPasses(tracker(p)).join('|'), /expected_revert absent/);
+  p = refusedPass(); p.legs[0].expected_revert.contains = '';
+  assert.match(checkPasses(tracker(p)).join('|'), /contains absent or empty/);
 });
-test('selector present mais vide', () => {
-  const p = refusee(); p.legs[0].expected_revert.selector = '';
-  assert.match(controlerPasses(traceur(p)).join('|'), /selector present mais vide/);
+test('selector present but empty', () => {
+  const p = refusedPass(); p.legs[0].expected_revert.selector = '';
+  assert.match(checkPasses(tracker(p)).join('|'), /selector present but empty/);
 });
-test('refus sans jambe expect_revert', () => {
-  const p = refusee(); p.legs[0].phase = 'lock';
-  assert.match(controlerPasses(traceur(p)).join('|'), /sans jambe expect_revert/);
+test('refusal with no expect_revert leg', () => {
+  const p = refusedPass(); p.legs[0].phase = 'lock';
+  assert.match(checkPasses(tracker(p)).join('|'), /refusal with no expect_revert leg/);
 });
-test('passe sans jambe', () => {
-  assert.match(controlerPasses(traceur({ outcome: 'settled', legs: [] }))[0], /aucune jambe/);
+test('pass with no leg', () => {
+  assert.match(checkPasses(tracker({ outcome: 'settled', legs: [] }))[0], /no leg/);
 });
-test('adresse du RUNBOOK absente du traceur', () => {
+test('an address in the RUNBOOK absent from the tracker', () => {
   const a = '0x' + '1'.repeat(40), b = '0x' + '2'.repeat(40);
-  assert.deepEqual(adressesInconnues({ 'RUNBOOK.md': `voir ${a}` }, [`{"x":"${a.toUpperCase().replace('0X', '0x')}"}`]), []);
-  assert.match(adressesInconnues({ 'RUNBOOK.md': `voir ${b}` }, [`{"x":"${a}"}`])[0], /RUNBOOK.md/);
+  assert.deepEqual(unknownAddresses({ 'RUNBOOK.md': `see ${a}` }, [`{"x":"${a.toUpperCase().replace('0X', '0x')}"}`]), []);
+  assert.match(unknownAddresses({ 'RUNBOOK.md': `see ${b}` }, [`{"x":"${a}"}`])[0], /RUNBOOK.md/);
 });
 
-// Refus sans transaction (vlei_refusals_without_transaction) et controle de contrepartie (counterparty_check).
-const sansTx = () => ({
-  name: 'r1', outcome: 'refused', transaction_emitted: false, reason: 'raison', read_only_evidence: ['runFor : PolicyRejected'],
+// Refusal without transaction (vlei_refusals_without_transaction) and counterparty check (counterparty_check).
+const withoutTx = () => ({
+  name: 'r1', outcome: 'refused', transaction_emitted: false, reason: 'reason', read_only_evidence: ['runFor : PolicyRejected'],
 });
-const avecSansTx = (...r) => ({ demonstration_passes: { note: 'x', vlei_refusals_without_transaction: r } });
-test('un refus sans transaction conforme ne donne aucun refus', () => {
-  assert.deepEqual(controlerPasses(avecSansTx(sansTx())), []);
+const withRefusals = (...r) => ({ demonstration_passes: { note: 'x', vlei_refusals_without_transaction: r } });
+test('a compliant refusal without transaction gives no refusal', () => {
+  assert.deepEqual(checkPasses(withRefusals(withoutTx())), []);
 });
-test('refus sans transaction : liste attendue, issue, transaction_emitted, jambe, hash, raison, temoin, doublon', () => {
-  assert.match(controlerPasses({ demonstration_passes: { vlei_refusals_without_transaction: {} } }).join('|'), /une liste est attendue/);
-  for (const [muter, motif] of [
-    [(r) => { r.outcome = 'settled'; }, /seul refused/],
+test('refusal without transaction: expected list, outcome, transaction_emitted, leg, hash, reason, witness, duplicate', () => {
+  assert.match(checkPasses({ demonstration_passes: { vlei_refusals_without_transaction: {} } }).join('|'), /a list is expected/);
+  for (const [mutate, pattern] of [
+    [(r) => { r.outcome = 'settled'; }, /only refused is admitted/],
     [(r) => { r.transaction_emitted = true; }, /transaction_emitted/],
     [(r) => { delete r.transaction_emitted; }, /transaction_emitted/],
-    [(r) => { r.legs = []; }, /ni jambe ni tx/],
-    [(r) => { r.tx = H; }, /ni jambe ni tx/],
-    [(r) => { r.read_only_evidence = [`voir ${H}`]; }, /hash de 32 octets/],
+    [(r) => { r.legs = []; }, /neither leg nor tx/],
+    [(r) => { r.tx = H; }, /neither leg nor tx/],
+    [(r) => { r.read_only_evidence = [`see ${H}`]; }, /32-byte hash/],
     [(r) => { r.reason = ''; }, /reason absent/],
     [(r) => { r.read_only_evidence = []; }, /read_only_evidence/],
     [(r) => { delete r.name; }, /name absent/],
   ]) {
-    const r = sansTx(); muter(r);
-    assert.match(controlerPasses(avecSansTx(r)).join('|'), motif);
+    const r = withoutTx(); mutate(r);
+    assert.match(checkPasses(withRefusals(r)).join('|'), pattern);
   }
-  assert.match(controlerPasses(avecSansTx(sansTx(), sansTx())).join('|'), /name en double/);
+  assert.match(checkPasses(withRefusals(withoutTx(), withoutTx())).join('|'), /duplicate name/);
 });
 const H2 = '0x' + 'b'.repeat(64);
-const reglee = () => ({
+const settled = () => ({
   outcome: 'settled',
   legs: [{ chainId: 11155111, phase: 'lock', tx: H }, { chainId: 421614, phase: 'swap+deliver', tx: H2 }],
   counterparty_check: {
@@ -89,18 +89,18 @@ const reglee = () => ({
     beneficiary: { wallet: '0x2', lei_presented: 'L2', lei_expected: 'L2', role: 1, verifiedAt: '2026-10-22T00:59:27Z', relied_upon: { chainId: 421614, tx: H2, policy: 'q' } },
   },
 });
-test('controle de contrepartie conforme, puis chaque champ fausse', () => {
-  assert.deepEqual(controlerPasses(traceur(reglee())), []);
-  for (const [muter, motif] of [
+test('a compliant counterparty check, then each field broken', () => {
+  assert.deepEqual(checkPasses(tracker(settled())), []);
+  for (const [mutate, pattern] of [
     [(p) => { p.counterparty_check.payer.lei_expected = ''; }, /lei_expected absent/],
-    [(p) => { p.counterparty_check.payer.role = 'OOR'; }, /role entier/],
+    [(p) => { p.counterparty_check.payer.role = 'OOR'; }, /integer role expected/],
     [(p) => { p.counterparty_check.beneficiary.verifiedAt = '22/10/2026'; }, /verifiedAt/],
-    [(p) => { p.counterparty_check.beneficiary.relied_upon.tx = H; }, /aucune jambe de la passe sur la chaine 421614/],
-    [(p) => { p.counterparty_check.payer.relied_upon.chainId = 1; }, /relied_upon sans chaine/],
-    [(p) => { p.counterparty_check = {}; }, /sans payer ni beneficiary/],
+    [(p) => { p.counterparty_check.beneficiary.relied_upon.tx = H; }, /no leg of the pass on chain 421614/],
+    [(p) => { p.counterparty_check.payer.relied_upon.chainId = 1; }, /relied_upon with no corridor chain/],
+    [(p) => { p.counterparty_check = {}; }, /neither payer nor beneficiary/],
   ]) {
-    const p = reglee(); muter(p);
-    assert.match(controlerPasses(traceur(p)).join('|'), motif);
+    const p = settled(); mutate(p);
+    assert.match(checkPasses(tracker(p)).join('|'), pattern);
   }
 });
 

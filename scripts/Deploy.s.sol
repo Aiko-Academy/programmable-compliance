@@ -94,6 +94,6 @@ contract Deploy is Script {
         string memory out = vm.serializeAddress(j, "AttestationValidatorPolicy", address(c.validator));
         string memory path = string.concat("deployments/", vm.toString(block.chainid), ".json");
         vm.writeJson(out, path);
-        console.log("ecrit", path);
+        console.log("written", path);
     }
 }

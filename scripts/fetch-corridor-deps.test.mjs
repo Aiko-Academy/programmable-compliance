@@ -13,9 +13,9 @@ import { tmpdir } from 'node:os';
 import { join, dirname, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const RACINE = join(dirname(fileURLToPath(import.meta.url)), '..');
-const SCRIPT = join(RACINE, 'scripts', 'fetch-corridor-deps.mjs');
-const PINS = join(RACINE, 'scripts', 'corridor-deps.json');
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const SCRIPT = join(ROOT, 'scripts', 'fetch-corridor-deps.mjs');
+const PINS = join(ROOT, 'scripts', 'corridor-deps.json');
 
 const sha256 = (f) => createHash('sha256').update(readFileSync(f)).digest('hex');
 // The tree digest the pins record (documented in scripts/corridor-deps.json): sha256 of the sorted lines
@@ -79,14 +79,14 @@ function fixture() {
   return { d, proj, tgz, repo, commit, sideCommit, pins, pinsFile, cleanup: () => rmSync(d, { recursive: true, force: true }) };
 }
 
-function lancer(args, env = {}) {
-  return spawnSync(process.execPath, [SCRIPT, ...args], { cwd: RACINE, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', ...env } });
+function run(args, env = {}) {
+  return spawnSync(process.execPath, [SCRIPT, ...args], { cwd: ROOT, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', ...env } });
 }
 
 test('fetches each pinned dependency into its lib/ folder and proves it is the pinned one', () => {
   const f = fixture();
   try {
-    const r = lancer(['--pins', f.pinsFile, '--root', f.proj]);
+    const r = run(['--pins', f.pinsFile, '--root', f.proj]);
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.ok(existsSync(join(f.proj, 'lib', 'thing', 'contracts', 'Thing.sol')), 'the tarball is unpacked without its package/ prefix');
     assert.equal(git(join(f.proj, 'lib', 'repo'), 'rev-parse', 'HEAD'), f.commit, 'the checkout is the pinned commit, not the latest');
@@ -99,10 +99,10 @@ test('fetches each pinned dependency into its lib/ folder and proves it is the p
 test('a second run needs no source: a dependency already at its pin is kept', () => {
   const f = fixture();
   try {
-    assert.equal(lancer(['--pins', f.pinsFile, '--root', f.proj]).status, 0);
+    assert.equal(run(['--pins', f.pinsFile, '--root', f.proj]).status, 0);
     rmSync(f.tgz);
     rmSync(f.repo, { recursive: true, force: true });
-    const r = lancer(['--pins', f.pinsFile, '--root', f.proj]);
+    const r = run(['--pins', f.pinsFile, '--root', f.proj]);
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.match(r.stdout, /already at its pin/);
   } finally { f.cleanup(); }
@@ -113,7 +113,7 @@ test('a tarball whose sha256 differs from the pin is refused and leaves nothing 
   try {
     const bad = { dependencies: [{ ...f.pins.dependencies[0], sha256: '0'.repeat(64) }] };
     writeFileSync(f.pinsFile, JSON.stringify(bad));
-    const r = lancer(['--pins', f.pinsFile, '--root', f.proj]);
+    const r = run(['--pins', f.pinsFile, '--root', f.proj]);
     assert.notEqual(r.status, 0);
     assert.match(r.stderr, /sha256/);
     assert.match(r.stderr, new RegExp(f.pins.dependencies[0].sha256), 'the refusal names the hash it measured');
@@ -126,7 +126,7 @@ test('a git pin that cannot be fetched is refused and leaves nothing behind', ()
   try {
     const bad = { dependencies: [{ ...f.pins.dependencies[1], commit: 'f'.repeat(40) }] };
     writeFileSync(f.pinsFile, JSON.stringify(bad));
-    const r = lancer(['--pins', f.pinsFile, '--root', f.proj]);
+    const r = run(['--pins', f.pinsFile, '--root', f.proj]);
     assert.notEqual(r.status, 0);
     assert.ok(!existsSync(join(f.proj, 'lib', 'repo')));
   } finally { f.cleanup(); }
@@ -137,7 +137,7 @@ test('a folder already present at another content is refused, never overwritten'
   try {
     mkdirSync(join(f.proj, 'lib', 'thing'), { recursive: true });
     writeFileSync(join(f.proj, 'lib', 'thing', 'mine.txt'), 'kept\n');
-    const r = lancer(['--pins', f.pinsFile, '--root', f.proj]);
+    const r = run(['--pins', f.pinsFile, '--root', f.proj]);
     assert.notEqual(r.status, 0);
     assert.match(r.stderr, /lib\/thing/);
     assert.equal(readFileSync(join(f.proj, 'lib', 'thing', 'mine.txt'), 'utf8'), 'kept\n');
@@ -147,15 +147,15 @@ test('a folder already present at another content is refused, never overwritten'
 test('--check reads without fetching: missing fails, fetched passes, a moved checkout fails', () => {
   const f = fixture();
   try {
-    const before = lancer(['--pins', f.pinsFile, '--root', f.proj, '--check']);
+    const before = run(['--pins', f.pinsFile, '--root', f.proj, '--check']);
     assert.notEqual(before.status, 0);
     assert.match(before.stderr, /missing/);
     assert.ok(!existsSync(join(f.proj, 'lib', 'thing')), '--check fetches nothing');
-    assert.equal(lancer(['--pins', f.pinsFile, '--root', f.proj]).status, 0);
-    assert.equal(lancer(['--pins', f.pinsFile, '--root', f.proj, '--check']).status, 0);
+    assert.equal(run(['--pins', f.pinsFile, '--root', f.proj]).status, 0);
+    assert.equal(run(['--pins', f.pinsFile, '--root', f.proj, '--check']).status, 0);
     git(join(f.proj, 'lib', 'repo'), 'fetch', '-q', 'origin', 'HEAD');
     git(join(f.proj, 'lib', 'repo'), '-c', 'advice.detachedHead=false', 'checkout', '-q', 'FETCH_HEAD');
-    const moved = lancer(['--pins', f.pinsFile, '--root', f.proj, '--check']);
+    const moved = run(['--pins', f.pinsFile, '--root', f.proj, '--check']);
     assert.notEqual(moved.status, 0);
     assert.match(moved.stderr, /repo/);
   } finally { f.cleanup(); }
@@ -166,7 +166,7 @@ test('a pin whose destination leaves lib/ is refused before anything is written'
   try {
     for (const dest of ['../outside', 'lib/../outside', '/tmp/outside', 'contracts/x', 'lib']) {
       writeFileSync(f.pinsFile, JSON.stringify({ dependencies: [{ ...f.pins.dependencies[0], dest }] }));
-      const r = lancer(['--pins', f.pinsFile, '--root', f.proj]);
+      const r = run(['--pins', f.pinsFile, '--root', f.proj]);
       assert.notEqual(r.status, 0, `dest ${dest} must be refused`);
       assert.match(r.stderr, /dest/);
     }
@@ -187,11 +187,11 @@ test('the repository pins exactly what the corridor build needs, and git ignores
   assert.equal(byDest['lib/layerzero-v2'].ref, 'main', 'the pin must be proved an ancestor of the upstream main branch');
   for (const d of ['lib/oz4', 'lib/solidity-bytes-utils']) assert.match(byDest[d].tree ?? '', /^[0-9a-f]{64}$/, `${d} pins its unpacked tree`);
   for (const p of pins) {
-    const r = spawnSync('git', ['check-ignore', '-q', `${p.dest}/x.sol`], { cwd: RACINE });
+    const r = spawnSync('git', ['check-ignore', '-q', `${p.dest}/x.sol`], { cwd: ROOT });
     assert.equal(r.status, 0, `${p.dest} must be ignored by git`);
   }
   for (const out of ['out-lz/x.json', 'cache-lz/x.json']) {
-    assert.equal(spawnSync('git', ['check-ignore', '-q', out], { cwd: RACINE }).status, 0, `${out} must be ignored`);
+    assert.equal(spawnSync('git', ['check-ignore', '-q', out], { cwd: ROOT }).status, 0, `${out} must be ignored`);
   }
 });
 
@@ -199,7 +199,7 @@ test('a pin over plain http is refused before any download', () => {
   const f = fixture();
   try {
     writeFileSync(f.pinsFile, JSON.stringify({ dependencies: [{ ...f.pins.dependencies[0], url: 'http://registry.example.invalid/x.tgz' }] }));
-    const r = lancer(['--pins', f.pinsFile, '--root', f.proj]);
+    const r = run(['--pins', f.pinsFile, '--root', f.proj]);
     assert.notEqual(r.status, 0);
     assert.match(r.stderr, /https/);
     assert.ok(!existsSync(join(f.proj, 'lib', 'thing')));
@@ -211,21 +211,21 @@ test('an unpacked tree that differs from its pinned digest is refused, at fetch 
   try {
     const bad = { dependencies: [{ ...f.pins.dependencies[0], tree: 'a'.repeat(64) }] };
     writeFileSync(f.pinsFile, JSON.stringify(bad));
-    const r = lancer(['--pins', f.pinsFile, '--root', f.proj]);
+    const r = run(['--pins', f.pinsFile, '--root', f.proj]);
     assert.notEqual(r.status, 0);
     assert.match(r.stderr, /tree/);
     assert.ok(!existsSync(join(f.proj, 'lib', 'thing')));
     // a fetched folder edited later, its marker rewritten to match: --check and a second run still refuse
     writeFileSync(f.pinsFile, JSON.stringify(f.pins));
-    assert.equal(lancer(['--pins', f.pinsFile, '--root', f.proj]).status, 0);
+    assert.equal(run(['--pins', f.pinsFile, '--root', f.proj]).status, 0);
     const file = join(f.proj, 'lib', 'thing', 'contracts', 'Thing.sol');
     writeFileSync(file, readFileSync(file, 'utf8') + '// changed\n');
     const m = join(f.proj, 'lib', 'thing', '.pin.json');
     const marker = JSON.parse(readFileSync(m, 'utf8'));
     marker.tree = treeOf(join(f.proj, 'lib', 'thing'));
     writeFileSync(m, JSON.stringify(marker));
-    assert.notEqual(lancer(['--pins', f.pinsFile, '--root', f.proj, '--check']).status, 0);
-    assert.notEqual(lancer(['--pins', f.pinsFile, '--root', f.proj]).status, 0);
+    assert.notEqual(run(['--pins', f.pinsFile, '--root', f.proj, '--check']).status, 0);
+    assert.notEqual(run(['--pins', f.pinsFile, '--root', f.proj]).status, 0);
   } finally { f.cleanup(); }
 });
 
@@ -233,12 +233,12 @@ test('a destination git tracks is refused: tracked third-party code is never vou
   const f = fixture();
   try {
     git(f.proj, 'init', '-q');
-    assert.equal(lancer(['--pins', f.pinsFile, '--root', f.proj]).status, 0);
+    assert.equal(run(['--pins', f.pinsFile, '--root', f.proj]).status, 0);
     git(f.proj, 'add', '-f', 'lib/thing/contracts/Thing.sol');
-    const r = lancer(['--pins', f.pinsFile, '--root', f.proj, '--check']);
+    const r = run(['--pins', f.pinsFile, '--root', f.proj, '--check']);
     assert.notEqual(r.status, 0);
     assert.match(r.stderr, /tracked/);
-    assert.notEqual(lancer(['--pins', f.pinsFile, '--root', f.proj]).status, 0);
+    assert.notEqual(run(['--pins', f.pinsFile, '--root', f.proj]).status, 0);
   } finally { f.cleanup(); }
 });
 
@@ -246,7 +246,7 @@ test('a pinned commit that is not on the named upstream branch is refused', () =
   const f = fixture();
   try {
     writeFileSync(f.pinsFile, JSON.stringify({ dependencies: [{ ...f.pins.dependencies[1], commit: f.sideCommit }] }));
-    const r = lancer(['--pins', f.pinsFile, '--root', f.proj]);
+    const r = run(['--pins', f.pinsFile, '--root', f.proj]);
     assert.notEqual(r.status, 0);
     assert.match(r.stderr, /main/);
     assert.ok(!existsSync(join(f.proj, 'lib', 'repo')));
@@ -264,7 +264,7 @@ test('git variables of the caller (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE) never
     git(other, 'add', 'a.txt');
     git(other, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'a');
     const before = git(other, 'rev-parse', 'HEAD');
-    const r = lancer(['--pins', f.pinsFile, '--root', f.proj], { GIT_DIR: join(other, '.git'), GIT_WORK_TREE: other, GIT_INDEX_FILE: join(other, '.git', 'index') });
+    const r = run(['--pins', f.pinsFile, '--root', f.proj], { GIT_DIR: join(other, '.git'), GIT_WORK_TREE: other, GIT_INDEX_FILE: join(other, '.git', 'index') });
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.equal(git(other, 'rev-parse', 'HEAD'), before);
     assert.equal(git(join(f.proj, 'lib', 'repo'), 'rev-parse', 'HEAD'), f.commit);
@@ -277,7 +277,7 @@ test('git settings passed by a parent (git -c, GIT_CONFIG_COUNT) never steer the
     // a parent's url rewrite would send the fetch elsewhere (here: to a folder that does not exist)
     const elsewhere = pathToFileURL(join(f.d, 'nowhere')).href + '/';
     const rewrite = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `url.${elsewhere}.insteadOf`, GIT_CONFIG_VALUE_0: f.pins.dependencies[1].url };
-    const r = lancer(['--pins', f.pinsFile, '--root', f.proj], rewrite);
+    const r = run(['--pins', f.pinsFile, '--root', f.proj], rewrite);
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.equal(git(join(f.proj, 'lib', 'repo'), 'rev-parse', 'HEAD'), f.commit);
   } finally { f.cleanup(); }
@@ -309,11 +309,11 @@ test('--check starts no git inside a nested gitlink of a git dependency, and ask
     git(f.repo, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'a nested gitlink');
     const commit = git(f.repo, 'rev-parse', 'HEAD');
     writeFileSync(f.pinsFile, JSON.stringify({ dependencies: [{ ...f.pins.dependencies[1], commit }] }));
-    const fetched = lancer(['--pins', f.pinsFile, '--root', f.proj]);
+    const fetched = run(['--pins', f.pinsFile, '--root', f.proj]);
     assert.equal(fetched.status, 0, fetched.stdout + fetched.stderr);
     const dest = join(f.proj, 'lib', 'repo');
     assert.deepEqual(readdirSync(join(dest, 'lib', 'n')), [], 'fixture: the nested gitlink folder of the checkout is not empty');
-    const control = lancer(['--pins', f.pinsFile, '--root', f.proj, '--check']);
+    const control = run(['--pins', f.pinsFile, '--root', f.proj, '--check']);
     assert.equal(control.status, 0, `the checkout at its pin, nothing planted: ${control.stdout}${control.stderr}`);
     const status = () => spawnSync('git', ['status', '--porcelain', '--ignored'], { cwd: dest, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_OPTIONAL_LOCKS: '0' } });
     // the plant, as an account that can write the nested folder would write it after a check
@@ -324,7 +324,7 @@ test('--check starts no git inside a nested gitlink of a git dependency, and ask
     assert.equal(seen.stdout, '', 'fixture: git status in the checkout lists the planted nested gitlink');
     assert.ok(runs().length > 0, 'fixture: git status in the checkout does not run the filter planted through its nested gitlink, so the case witnesses nothing');
     rmSync(marker, { force: true });
-    lancer(['--pins', f.pinsFile, '--root', f.proj, '--check']);
+    run(['--pins', f.pinsFile, '--root', f.proj, '--check']);
     assert.deepEqual(runs(), [], `--check ran the filter that the .git file planted in lib/repo/lib/n names (${runs().length} time(s)): its git status started a child in the nested gitlink`);
     rmSync(join(dest, 'lib', 'n', '.git'));
     rmSync(join(dest, 'lib', 'n', 'README.md'));
@@ -334,10 +334,10 @@ test('--check starts no git inside a nested gitlink of a git dependency, and ask
     assert.equal(seen.status, 0, `fixture: git status in the checkout failed: ${seen.stderr}`);
     assert.ok(runs().length > 0, 'fixture: git status in the checkout does not run the core.fsmonitor of its own config, so the case witnesses nothing');
     rmSync(marker, { force: true });
-    lancer(['--pins', f.pinsFile, '--root', f.proj, '--check']);
+    run(['--pins', f.pinsFile, '--root', f.proj, '--check']);
     assert.deepEqual(runs(), [], `--check ran the core.fsmonitor of the checkout's own config (${runs().length} time(s)): its git status runs without core.fsmonitor=false`);
     git(dest, 'config', '--unset', 'core.fsmonitor');
-    const back = lancer(['--pins', f.pinsFile, '--root', f.proj, '--check']);
+    const back = run(['--pins', f.pinsFile, '--root', f.proj, '--check']);
     assert.equal(back.status, 0, `every plant removed: ${back.stdout}${back.stderr}`);
   } finally { f.cleanup(); }
 });
@@ -390,7 +390,7 @@ test('an unknown argument is named through shown() (R2b-2h): a key typed or expa
     for (const [what, drawArg] of UNKNOWN_SECRETS) {
       for (const [where, argsOf] of [['alone', (a) => ['--pins', f.pinsFile, '--root', f.proj, a]], ['after --check', (a) => ['--check', a]]]) {
         const [arg, value] = drawArg();
-        const r = lancer(argsOf(arg));
+        const r = run(argsOf(arg));
         const out = `${r.stdout}${r.stderr}`;
         assert.equal(r.status, 2, `${what}, ${where}: exit 2 (stderr: ${veiled(r.stderr, value)})`);
         assert.match(r.stderr, /unknown argument/, `${what}, ${where}: the refusal says the argument is unknown (stderr: ${veiled(r.stderr, value)})`);
@@ -401,7 +401,7 @@ test('an unknown argument is named through shown() (R2b-2h): a key typed or expa
         assert.ok(!existsSync(join(f.proj, 'lib')), `${what}, ${where}: nothing fetched`);
       }
     }
-    const bogus = lancer(['--pins', f.pinsFile, '--root', f.proj, '--bogus']);
+    const bogus = run(['--pins', f.pinsFile, '--root', f.proj, '--bogus']);
     assert.equal(bogus.status, 2, `control: --bogus, exit 2 (stderr: ${bogus.stderr})`);
     assert.ok(bogus.stderr.includes('--bogus'), `control: --bogus is named whole (stderr: ${bogus.stderr})`);
     assert.ok(!existsSync(join(f.proj, 'lib')), 'control: nothing fetched');
@@ -410,7 +410,7 @@ test('an unknown argument is named through shown() (R2b-2h): a key typed or expa
 
 test('an empty argument is named as "" (R2b-2h, ruling 4): exit 2, "unknown argument" and "" said, nothing withheld', () => {
   for (const args of [[''], ['--check', '']]) {
-    const r = lancer(args);
+    const r = run(args);
     assert.equal(r.status, 2, `${JSON.stringify(args)}: exit 2 (stderr: ${r.stderr})`);
     assert.match(r.stderr, /unknown argument/, `${JSON.stringify(args)}: the refusal says the argument is unknown (stderr: ${r.stderr})`);
     assert.ok(r.stderr.includes('""'), `${JSON.stringify(args)}: the empty argument is named as "" (stderr: ${r.stderr})`);
@@ -680,7 +680,7 @@ test('R2b-3d item 4 (S2, QC): every git call of --check runs with run-step\'s al
   const f = fixture();
   try {
     git(f.proj, 'init', '-q');
-    assert.equal(lancer(['--pins', f.pinsFile, '--root', f.proj]).status, 0, 'fixture: the fetch failed');
+    assert.equal(run(['--pins', f.pinsFile, '--root', f.proj]).status, 0, 'fixture: the fetch failed');
     writeFileSync(decoysOf(f).GIT_CONFIG_GLOBAL, '[fixture]\n\tnote = the caller\'s global configuration\n');
     const monitorLog = join(f.d, 'fsmonitor.log');
     const monitor = join(f.d, 'fsmonitor');
@@ -692,7 +692,7 @@ test('R2b-3d item 4 (S2, QC): every git call of --check runs with run-step\'s al
     assert.ok(monitorRuns() > 0, 'fixture: git ls-files does not run the core.fsmonitor of the project\'s config, so the case witnesses nothing');
     rmSync(monitorLog, { force: true });
     const calls = envRecordingGit(join(f.d, 'git-shim'), join(f.d, 'git-calls.log'));
-    const r = lancer(['--pins', f.pinsFile, '--root', f.proj, '--check'], { ...decoysOf(f), PATH: `${join(f.d, 'git-shim')}:${process.env.PATH}` });
+    const r = run(['--pins', f.pinsFile, '--root', f.proj, '--check'], { ...decoysOf(f), PATH: `${join(f.d, 'git-shim')}:${process.env.PATH}` });
     assert.equal(r.status, 0, `--check with the dependencies at their pins: ${r.stdout}${r.stderr}`);
     eachCall(calls(), '--check', { strict: true });
     assert.equal(monitorRuns(), 0, `the core.fsmonitor of the project's own config ran ${monitorRuns()} time(s) under --check`);
@@ -704,7 +704,7 @@ test('R2b-3d item 4 (S2): fetching, every git call runs without the caller\'s va
   try {
     writeFileSync(decoysOf(f).GIT_CONFIG_GLOBAL, '[fixture]\n\tnote = the caller\'s global configuration\n');
     const calls = envRecordingGit(join(f.d, 'git-shim'), join(f.d, 'git-calls.log'));
-    const r = lancer(['--pins', f.pinsFile, '--root', f.proj], { ...decoysOf(f), PATH: `${join(f.d, 'git-shim')}:${process.env.PATH}` });
+    const r = run(['--pins', f.pinsFile, '--root', f.proj], { ...decoysOf(f), PATH: `${join(f.d, 'git-shim')}:${process.env.PATH}` });
     assert.equal(r.status, 0, `the fetch: ${r.stdout}${r.stderr}`);
     assert.equal(git(join(f.proj, 'lib', 'repo'), 'rev-parse', 'HEAD'), f.commit, 'the checkout is not the pinned commit');
     eachCall(calls(), 'fetching', { strict: false });

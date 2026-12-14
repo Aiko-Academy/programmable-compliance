@@ -45,7 +45,7 @@ import { randomBytes } from 'node:crypto';
 import { getAddress, getCreateAddress, id, JsonRpcProvider } from 'ethers';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const RACINE = join(HERE, '..', '..');
+const ROOT = join(HERE, '..', '..');
 const TRACKER_REL = join('test-layerzero', 'deployments-leg', 'fx-corridor.json');
 // The tracker these tests start from: a frozen copy of the private tracker as it stood when the predecessors were pinned,
 // before the redeployment recorded any successor. The live tracker moves with every redeploy step and its data commit, so the
@@ -1004,16 +1004,16 @@ function chmodDirs(d) {
 function treeCopy({ pin = false } = {}) {
   const d = mkdtempSync(join(tmpdir(), 'r2b1-tree-'));
   const only = (src) => lstatSync(src).isDirectory() || /\.(mjs|json)$/.test(src);
-  cpSync(join(RACINE, 'examples', 'corridor-fx'), join(d, 'examples', 'corridor-fx'), { recursive: true, filter: only });
-  cpSync(join(RACINE, 'scripts'), join(d, 'scripts'), { recursive: true, filter: only });
-  cpSync(join(RACINE, 'deployments'), join(d, 'deployments'), { recursive: true, filter: only });
+  cpSync(join(ROOT, 'examples', 'corridor-fx'), join(d, 'examples', 'corridor-fx'), { recursive: true, filter: only });
+  cpSync(join(ROOT, 'scripts'), join(d, 'scripts'), { recursive: true, filter: only });
+  cpSync(join(ROOT, 'deployments'), join(d, 'deployments'), { recursive: true, filter: only });
   mkdirSync(join(d, 'test-layerzero', 'deployments-leg'), { recursive: true });
   copyFileSync(TRACKER_FIXTURE, join(d, TRACKER_REL)); // the frozen tracker, never the live one
-  copyFileSync(join(RACINE, 'package.json'), join(d, 'package.json'));
+  copyFileSync(join(ROOT, 'package.json'), join(d, 'package.json'));
   writeFileSync(join(d, '.gitignore'), 'node_modules\n');
   if (pin) writeFileSync(join(d, PIN_REL), JSON.stringify(pin, null, 2) + '\n');
   chmodDirs(d);
-  symlinkSync(join(RACINE, 'node_modules'), join(d, 'node_modules'));
+  symlinkSync(join(ROOT, 'node_modules'), join(d, 'node_modules'));
   git(d, 'init', '-q', '-b', 'main');
   git(d, 'remote', 'add', 'origin', 'https://github.com/Aiko-Academy/programmable-compliance.git');
   git(d, 'add', '.gitignore', 'package.json', 'examples', 'scripts', 'deployments', 'test-layerzero');
@@ -1336,13 +1336,13 @@ test('corridor-env --redeploy refuses a pinned value that is not an address, nam
   }
 });
 
-test('corridor-env refuses an unknown flag (the plan\'s old --reprise among them), names it, and exports nothing', () => {
+test('corridor-env refuses an unknown flag (the plan\'s old --resume among them), names it, and exports nothing', () => {
   // A caller following the plan's old wording would otherwise get the tracker's exports and exit 0, without a MODEL_ or
   // NEW_ variable, and eval "$(...)" would run on with the wrong set. The flag is refused wherever it stands, after
   // --extra included.
   const forms = [
-    ['--reprise'], ['--reprise', '--redeploy'], ['--redeploy', '--reprise'],
-    ['--extra', `RETURN_RECEIVER=${addr()}`, '--reprise'], ['--redeploy', '--no-such-flag'],
+    ['--resume'], ['--resume', '--redeploy'], ['--redeploy', '--resume'],
+    ['--extra', `RETURN_RECEIVER=${addr()}`, '--resume'], ['--redeploy', '--no-such-flag'],
   ];
   const tree = treeCopy({ pin: pinFixture() });
   try {
@@ -1571,7 +1571,7 @@ for (const [what, nameOf, valueOf] of NOT_AN_ADDRESS) {
 const TRACKER_NOT_AN_ADDRESS = [
   ['RETURN_RECEIVER written as a sentence around its address (the shape of a superseded entry)', 'RETURN_RECEIVER',
     (t) => { t.source.contracts.RETURN_RECEIVER = `${t.source.contracts.RETURN_RECEIVER} (bound to the current composer)`; }],
-  ['PAYER carrying a command substitution', 'PAYER', (t) => { t.parties.adresses.payeur = '$(echo injected)'; }],
+  ['PAYER carrying a command substitution', 'PAYER', (t) => { t.parties.addresses.payer = '$(echo injected)'; }],
   ['LZ_ENDPOINT_V2 followed by a newline and a second export', 'LZ_ENDPOINT_V2', (t) => { t.lzEndpointV2 = `${t.lzEndpointV2}\nexport PATH=/nowhere`; }],
   ['COMPOSER_ARBITRUM_FX one hex digit short', 'COMPOSER_ARBITRUM_FX',
     (t) => { t.destination.contracts.COMPOSER_ARBITRUM_FX = t.destination.contracts.COMPOSER_ARBITRUM_FX.slice(0, 41); }],
@@ -1730,7 +1730,7 @@ test('control: after --extra, a variable name holding a 64-hex value is refused,
 // refusal with whatever the shell held (stale .env values included), and `set -e` does not stop it. The header shows
 // the form that stops on a refusal, and no longer the other.
 test('corridor-env\'s header shows the usage out=$(node examples/corridor-fx/corridor-env.mjs ...) && eval "$out", not eval "$(node ...)"', () => {
-  const src = readFileSync(join(RACINE, 'examples', 'corridor-fx', 'corridor-env.mjs'), 'utf8').split('\n');
+  const src = readFileSync(join(ROOT, 'examples', 'corridor-fx', 'corridor-env.mjs'), 'utf8').split('\n');
   const header = src.slice(0, src.findIndex((l) => !/^(#!|\/\/)/.test(l))).join('\n');
   assert.ok(header.length > 0, 'corridor-env.mjs opens with a comment header');
   assert.match(header, /out=\$\(node examples\/corridor-fx\/corridor-env\.mjs\b[^)\n]*\) && eval "\$out"/,

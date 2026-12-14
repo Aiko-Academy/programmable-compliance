@@ -33,7 +33,7 @@ h1{font-size:18px;margin:0;font-weight:600}
 <div class="wrap">
 <header>
   <h1>PC · Transaction Flow</h1>
-  <div class="ref"><span id="kind" class="chip"></span><b id="ref">…</b><span id="statut" class="chip"></span></div>
+  <div class="ref"><span id="kind" class="chip"></span><b id="ref">…</b><span id="status" class="chip"></span></div>
   <span id="lu" class="live">reading the service…</span>
 </header>
 <div class="cadre"><div class="flow" id="flow"></div><svg class="liens" id="liens"></svg>
@@ -41,12 +41,12 @@ h1{font-size:18px;margin:0;font-weight:600}
 <section class="temoins"><h3>Witnesses</h3><ul id="temoins"></ul></section>
 </div>
 <script>
-// LE PARCOURS D'UNE TRANSACTION (methode d'Appia, reprise le 15 septembre au soir) : une bande par acteur, un pas
-// numerote, et un pas ne s'allume que par son TEMOIN, lu sur le service (un evidencing record, une Compliance
-// Attestation, une jambe reglee et son hash) ; sans temoin il reste gris, un refus est rouge. La page ne devine
-// rien : elle relit l'operation toutes les cinq secondes tant qu'elle n'est pas terminee.
+// THE JOURNEY OF A TRANSACTION (Appia method, resumed on the evening of 15 September): one band per actor, one
+// numbered step, and a step only lights up by its WITNESS, read on the service (an evidencing record, a Compliance
+// Attestation, a settled leg and its hash); without a witness it stays grey, a refusal is red. The page guesses
+// nothing: it rereads the operation every five seconds until it is done.
 const Q=new URLSearchParams(location.search);const REF=Q.get('ref')||'';const KIND=Q.get('kind')||(REF.startsWith('GMRA')?'repo':'transfer');
-const RACINE=location.pathname.replace(/flow\/?$/,'');
+const ROOT=location.pathname.replace(/flow\/?$/,'');
 const APPIA='https://appia.shared-ledger.eu/ecms-ui/';
 const CHAINE={560048:'Hoodi',6565:'Shared Ledger'};
 const court=(x)=>x&&x.length>14?`${x.slice(0,10)}…${x.slice(-6)}`:(x||'');
@@ -73,7 +73,7 @@ const PAS={
     {a:'Bridges',t:'wSGD released · Singapore FI',w:()=>tLeg(jambe(t,'unwrap-sgd'),'burnt on Hoodi, released on the Shared Ledger')},
     {a:'RTGS (T2, SGD Testnet)',t:'Cash Transfers · End-to-End ID = UETR',w:()=>t.status==='settled'?{ok:true,noeuds:[h('a',{href:`${APPIA}rtgs/`,target:'_blank',rel:'noopener',text:'T2'}),' · ',h('a',{href:`${APPIA}meps/`,target:'_blank',rel:'noopener',text:'SGD Testnet'})]}:null},
     {a:'Singapore FI',t:'Beneficiary credited',w:()=>t.status==='settled'?{ok:true,noeuds:[h('span',{class:'muted',text:`${nombre(t.amount)} ${t.symbol}`})]}:null},
-    {a:'Evidencing records',t:'Records of the transaction',w:()=>(t.records||[]).length?{ok:true,noeuds:[h('a',{href:`${RACINE}records?id=${encodeURIComponent(t.id)}`,target:'_blank',rel:'noopener',text:`${t.records.length} records`})]}:null},
+    {a:'Evidencing records',t:'Records of the transaction',w:()=>(t.records||[]).length?{ok:true,noeuds:[h('a',{href:`${ROOT}records?id=${encodeURIComponent(t.id)}`,target:'_blank',rel:'noopener',text:`${t.records.length} records`})]}:null},
   ],
   repo:(r)=>{const emprunteur=r.variant==='B'?'Singapore FI':'French FI',preteur=r.variant==='B'?'French FI':'Singapore FI';return [
     {a:emprunteur,t:'Transaction Envelope · GMRA frame',w:()=>{const x=rec(r,'envelope-construction');return x?{ok:true,at:x.time,noeuds:[h('span',{class:'mono',text:x.id}),h('span',{class:'muted',text:` · ${nombre(r.cash.amount)} ${r.cash.symbol} against ${nombre(r.collateral.quantity,0)} ${r.collateral.symbol}`})]}:null;}},
@@ -92,7 +92,7 @@ const PAS={
     {a:'Liquidator',t:'Liquidation refused · unidentified liquidator',w:()=>{const x=rec(r,'liquidation-not-submitted');return x?{ko:true,at:x.time,noeuds:[h('span',{class:'mono',text:x.id})]}:null;}},
     {a:'Policy Wrappers (Hoodi)',t:`Liquidation · cash at discount → ${preteur}`,w:()=>tLeg(jambe(r,'liquidation','liquidation-cash'))},
     {a:'Policy Wrappers (Hoodi)',t:'Liquidation · collateral → liquidator',w:()=>tLeg(jambe(r,'liquidation','liquidation-collateral'))},
-    {a:'Evidencing records',t:'Records of the operation',w:()=>(r.records||[]).length?{ok:true,noeuds:[h('a',{href:`${RACINE}records?id=${encodeURIComponent(r.id)}`,target:'_blank',rel:'noopener',text:`${r.records.length} records`})]}:null},
+    {a:'Evidencing records',t:'Records of the operation',w:()=>(r.records||[]).length?{ok:true,noeuds:[h('a',{href:`${ROOT}records?id=${encodeURIComponent(r.id)}`,target:'_blank',rel:'noopener',text:`${r.records.length} records`})]}:null},
   ];},
 };
 const ACTEURS={transfer:['French FI','Compliance Rules Engine','Identity Manager','Policy Manager','Policy Wrappers (Hoodi)','Bridges','Shared Ledger','RTGS (T2, SGD Testnet)','Singapore FI','Evidencing records'],
@@ -112,7 +112,7 @@ function rendre(){
   });
   requestAnimationFrame(()=>lier(cartes));
 }
-// Les liaisons entre pas consecutifs, tracees apres la mise en page : du bord droit d'une carte au bord gauche de la suivante.
+// The links between consecutive steps, drawn after the layout: from the right edge of one card to the left edge of the next.
 function lier(cartes){
   const svg=document.getElementById('liens');const cadre=svg.parentElement;const flow=document.getElementById('flow');
   svg.setAttribute('width',flow.scrollWidth);svg.setAttribute('height',flow.scrollHeight);svg.style.width=flow.scrollWidth+'px';svg.style.height=flow.scrollHeight+'px';svg.textContent='';
@@ -124,11 +124,11 @@ function lier(cartes){
 async function lire(){
   const lu=document.getElementById('lu');
   try{
-    const r=await fetch(`${RACINE}api/${KIND==='repo'?'repo':'transfer'}/${encodeURIComponent(REF)}`,{cache:'no-store'});
+    const r=await fetch(`${ROOT}api/${KIND==='repo'?'repo':'transfer'}/${encodeURIComponent(REF)}`,{cache:'no-store'});
     if(!r.ok){lu.textContent=`${KIND} ${REF}: not found on the service`;lu.className='live ko';return;}
     op=await r.json();
     document.getElementById('kind').textContent=KIND==='repo'?`repo ${op.variant}`:'fund transfer';document.getElementById('ref').textContent=KIND==='repo'?`${op.id} · UETR ${op.uetr}`:`UETR ${op.id}`;
-    const st=document.getElementById('statut');st.textContent=op.status.toUpperCase();st.className='chip '+(['settled','open','closed','liquidated','evaluated'].includes(op.status)?'ok':['refused','rejected'].includes(op.status)?'ko':'');
+    const st=document.getElementById('status');st.textContent=op.status.toUpperCase();st.className='chip '+(['settled','open','closed','liquidated','evaluated'].includes(op.status)?'ok':['refused','rejected'].includes(op.status)?'ko':'');
     rendre();
     const fini=TERMINAL[KIND].includes(op.status);
     lu.textContent=`${fini?'final':'live'} · read ${new Date().toISOString().slice(11,19)} UTC`;lu.className='live ok';

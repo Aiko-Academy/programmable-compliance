@@ -11,22 +11,22 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const ICI = dirname(fileURLToPath(import.meta.url));
-const RACINE = join(ICI, '..', '..');
+const HERE = dirname(fileURLToPath(import.meta.url));
+const ROOT = join(HERE, '..', '..');
 const BINDINGS = [['fi-fr-payeur', 11155111], ['fi-fr-agent-mandate', 11155111], ['fi-sg1-beneficiaire', 421614]];
 const DAY = 86400;
 
-function depot({ daysLeft = 20 } = {}) {
+function repo({ daysLeft = 20 } = {}) {
   const t = mkdtempSync(join(tmpdir(), 'renew-bindings-'));
   const git = (...a) => spawnSync('git', ['-C', t, ...a], { encoding: 'utf8' });
   git('init', '-q');
   git('config', 'user.name', 'Test'); git('config', 'user.email', 'test@example.invalid');
   git('config', 'core.hooksPath', '/dev/null'); git('config', 'commit.gpgsign', 'false');
   mkdirSync(join(t, 'examples', 'corridor-fx'), { recursive: true });
-  copyFileSync(join(ICI, 'renew-bindings.sh'), join(t, 'examples', 'corridor-fx', 'renew-bindings.sh'));
-  copyFileSync(join(RACINE, '.gitignore'), join(t, '.gitignore'));
+  copyFileSync(join(HERE, 'renew-bindings.sh'), join(t, 'examples', 'corridor-fx', 'renew-bindings.sh'));
+  copyFileSync(join(ROOT, '.gitignore'), join(t, '.gitignore'));
   mkdirSync(join(t, 'vlei', 'sorties', 'liaisons'), { recursive: true });
-  copyFileSync(join(RACINE, 'vlei', '.gitignore'), join(t, 'vlei', '.gitignore'));
+  copyFileSync(join(ROOT, 'vlei', '.gitignore'), join(t, 'vlei', '.gitignore'));
   const until = Math.floor(Date.now() / 1000) + daysLeft * DAY + 3600;
   for (const [p, c] of BINDINGS) {
     writeFileSync(join(t, 'vlei', 'sorties', 'liaisons', `${p}-${c}.json`), JSON.stringify({ statement: { validUntil: String(until) } }) + '\n');
@@ -53,7 +53,7 @@ function depot({ daysLeft = 20 } = {}) {
   return { t, git, bin, cleanup: () => rmSync(t, { recursive: true, force: true }) };
 }
 
-function lancer(d, args = [], env = {}) {
+function run(d, args = [], env = {}) {
   return spawnSync('bash', [join(d.t, 'examples', 'corridor-fx', 'renew-bindings.sh'), ...args], {
     encoding: 'utf8',
     env: { PATH: `${d.bin}:/usr/bin:/bin:/usr/sbin:/sbin`, HOME: d.t, NODE: join(d.bin, 'node'), LOG: join(d.t, '.log'), ...env },
@@ -63,9 +63,9 @@ const notified = (d) => existsSync(join(d.t, '.notified'));
 const attesterCalled = (d) => existsSync(join(d.t, '.attester'));
 
 test('--check on a sound setup reads the days left and refuses nothing', () => {
-  const d = depot();
+  const d = repo();
   try {
-    const r = lancer(d, ['--check']);
+    const r = run(d, ['--check']);
     assert.equal(r.status, 0, r.stderr);
     assert.equal(r.stdout.split('\n').filter((l) => / days left$/.test(l)).length, 3);
     assert.ok(!notified(d));
@@ -73,45 +73,45 @@ test('--check on a sound setup reads the days left and refuses nothing', () => {
 });
 
 test('--check applies the key-file and state rules: a refusal exits 2, is logged and notified', () => {
-  for (const defaut of ['env-mode', 'etat-mode', 'env-not-ignored', 'etat-link']) {
-    const d = depot();
+  for (const fault of ['env-mode', 'state-mode', 'env-not-ignored', 'state-link']) {
+    const d = repo();
     try {
       let env = {};
-      if (defaut === 'env-mode') chmodSync(join(d.t, '.env.local'), 0o644);
-      if (defaut === 'etat-mode') chmodSync(join(d.t, 'vlei', '.etat'), 0o755);
-      if (defaut === 'env-not-ignored') {
+      if (fault === 'env-mode') chmodSync(join(d.t, '.env.local'), 0o644);
+      if (fault === 'state-mode') chmodSync(join(d.t, 'vlei', '.etat'), 0o755);
+      if (fault === 'env-not-ignored') {
         writeFileSync(join(d.t, 'keys.txt'), 'DUMMY=1\n'); chmodSync(join(d.t, 'keys.txt'), 0o600);
         env = { ENV_FILE: join(d.t, 'keys.txt') };
       }
-      if (defaut === 'etat-link') {
+      if (fault === 'state-link') {
         rmSync(join(d.t, 'vlei', '.etat'), { recursive: true });
         mkdirSync(join(d.t, 'elsewhere'), { mode: 0o700 });
         spawnSync('ln', ['-s', join(d.t, 'elsewhere'), join(d.t, 'vlei', '.etat')]);
       }
-      const r = lancer(d, ['--check'], env);
-      assert.equal(r.status, 2, `${defaut}: ${r.stdout}${r.stderr}`);
-      assert.match(readFileSync(join(d.t, '.log'), 'utf8'), /refused/, defaut);
-      assert.ok(notified(d), `${defaut}: no notification`);
+      const r = run(d, ['--check'], env);
+      assert.equal(r.status, 2, `${fault}: ${r.stdout}${r.stderr}`);
+      assert.match(readFileSync(join(d.t, '.log'), 'utf8'), /refused/, fault);
+      assert.ok(notified(d), `${fault}: no notification`);
     } finally { d.cleanup(); }
   }
 });
 
 test('a key file outside the tree passes the ignore rule (it can never be committed here)', () => {
-  const d = depot();
-  const ailleurs = mkdtempSync(join(tmpdir(), 'renew-bindings-key-'));
+  const d = repo();
+  const elsewhere = mkdtempSync(join(tmpdir(), 'renew-bindings-key-'));
   try {
-    writeFileSync(join(ailleurs, 'keys'), 'DUMMY=1\n'); chmodSync(join(ailleurs, 'keys'), 0o600);
-    const r = lancer(d, ['--check'], { ENV_FILE: join(ailleurs, 'keys') });
+    writeFileSync(join(elsewhere, 'keys'), 'DUMMY=1\n'); chmodSync(join(elsewhere, 'keys'), 0o600);
+    const r = run(d, ['--check'], { ENV_FILE: join(elsewhere, 'keys') });
     assert.equal(r.status, 0, r.stderr);
-  } finally { d.cleanup(); rmSync(ailleurs, { recursive: true, force: true }); }
+  } finally { d.cleanup(); rmSync(elsewhere, { recursive: true, force: true }); }
 });
 
 test('anything else staged stops the keeper before it renews a binding', () => {
-  const d = depot({ daysLeft: 2 });
+  const d = repo({ daysLeft: 2 });
   try {
     writeFileSync(join(d.t, 'README.md'), 'changed\n');
     d.git('add', 'README.md');
-    const r = lancer(d);
+    const r = run(d);
     assert.equal(r.status, 2, r.stdout + r.stderr);
     assert.ok(!attesterCalled(d), 'the attester ran although the keeper had to stop');
     assert.ok(notified(d));
@@ -119,14 +119,14 @@ test('anything else staged stops the keeper before it renews a binding', () => {
 });
 
 test('--force renews the three bindings and commits exactly them', () => {
-  const d = depot();
+  const d = repo();
   try {
-    const avant = d.git('rev-parse', 'HEAD').stdout.trim();
-    const r = lancer(d, ['--force']);
+    const before = d.git('rev-parse', 'HEAD').stdout.trim();
+    const r = run(d, ['--force']);
     assert.equal(r.status, 0, r.stdout + r.stderr + readFileSync(join(d.t, '.log'), 'utf8'));
-    const apres = d.git('rev-parse', 'HEAD').stdout.trim();
-    assert.notEqual(apres, avant);
-    const files = d.git('diff', '--name-only', avant, apres).stdout.trim().split('\n').sort();
+    const after = d.git('rev-parse', 'HEAD').stdout.trim();
+    assert.notEqual(after, before);
+    const files = d.git('diff', '--name-only', before, after).stdout.trim().split('\n').sort();
     assert.deepEqual(files, BINDINGS.map(([p, c]) => `vlei/sorties/liaisons/${p}-${c}.json`).sort());
     assert.ok(!notified(d));
   } finally { d.cleanup(); }

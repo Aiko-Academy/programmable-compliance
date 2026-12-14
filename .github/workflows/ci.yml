@@ -51,7 +51,7 @@ jobs:
       - name: Offline gates
         env:
           SURFACE_BASELINE_REF: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha }}
-        run: node scripts/ci/tous.mjs --rapide
+        run: node scripts/ci/all.mjs --fast
 
   # The cross-chain corridor (test-layerzero/): its third-party code is fetched at its pins and proved (sha256 for the
   # npm tarballs, the commit for LayerZero-v2), then built and tested under its own profile.

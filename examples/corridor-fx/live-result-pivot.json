@@ -2,7 +2,7 @@
   "previous_generation": "PREVIOUS GENERATION (2026-10-16, 50 EURX, older contracts) : do not use as a result of the current corridor ; see live-result.json and the other 1000 EURX files",
   "mode": "live",
   "pass": "route 1 (USD pivot), forced by --force-route 1 to play the pivot the market does not choose in the calibrated state",
-  "mesure": "2026-10-16 19:56 to 19:59 UTC",
+  "measured": "2026-10-16 19:56 to 19:59 UTC",
   "decision_agent": {
     "at": "2026-10-16T19:55:49.805Z",
     "amountIn": "50000000000000000000",
@@ -17,13 +17,13 @@
         "route": 0,
         "out": "73487979888076206395",
         "gas": 73686,
-        "erreur": null
+        "error": null
       },
       {
         "route": 1,
         "out": "73482562504227286022",
         "gas": 182719,
-        "erreur": null
+        "error": null
       }
     ]
   },
@@ -36,7 +36,7 @@
     {
       "chainId": 421614,
       "tx": "0xa50443a423e95a01faaddc5e98e8d71e9cff79975f4cd541e680ef1e4b8eb682",
-      "phase": "swap-pivot-et-deliver"
+      "phase": "swap-pivot-and-deliver"
     }
   ],
   "composer": "0xd10E2bE83F8dAEb25d568E8f850Ec95222DE5511",

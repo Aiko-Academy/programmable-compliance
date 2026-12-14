@@ -1,6 +1,6 @@
-// The corridor map as a conference projection (PC-pc prompt 21, owner 2026-11-16 19:41 UTC: « encore plus visuelle et claire
-// à projeter lors d'une conférence, avec une évolution dynamique et interactive, le résultat des changements de balance au fur
-// et à mesure et des liens vers les bloc explorer »). One screen inside the platform's frame: a « now » line, the pass's six
+// The corridor map as a conference projection (PC-pc prompt 21, owner 2026-11-16 19:41 UTC: "even more visual and clear to
+// project at a conference, with a dynamic and interactive evolution, the result of the balance changes as they go and links
+// to the block explorers"). One screen inside the platform's frame: a "now" line, the pass's six
 // stages lit as the service's lines and the receipts arrive, the drawing, the transactions in the order they land with their
 // explorer links, the balances that move at each receipt, a QR code of the latest transaction. Shows only what the launcher or
 // the chain said, with its time. The pure decisions are exported for run.test.mjs; mountProjection draws them.

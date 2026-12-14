@@ -25,7 +25,7 @@ contract RequiredChecksKind2Test is Test {
         return abi.encode(items);
     }
 
-    function test_un_item_de_preuve_zk_ne_tient_pas_lieu_d_attestation_signee() public {
+    function test_a_zk_proof_item_does_not_stand_for_a_signed_attestation() public {
         vm.expectRevert(
             abi.encodeWithSelector(
                 AtelierRequiredChecksPolicy.PolicyRejected.selector, "RequiredChecksPolicy: missing required check sanctions-screening"
@@ -34,7 +34,7 @@ contract RequiredChecksKind2Test is Test {
         pol.run(address(0), SUBJECT, bytes4(0), new bytes[](0), _ctx(2, "sanctions-screening"));
     }
 
-    function test_un_item_signe_au_bon_code_satisfait_toujours_le_controle() public view {
+    function test_a_signed_item_at_the_right_code_always_satisfies_the_check() public view {
         pol.run(address(0), SUBJECT, bytes4(0), new bytes[](0), _ctx(0, "sanctions-screening"));
     }
 }

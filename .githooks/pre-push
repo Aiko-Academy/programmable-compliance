@@ -22,4 +22,4 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   fi
   SURFACE_TREE="$local_sha" SURFACE_RANGE="$range" SURFACE_BASELINE_REF="$base" node scripts/ci/check-surface.mjs </dev/null
 done
-node scripts/ci/tous.mjs --rapide </dev/null
+node scripts/ci/all.mjs --fast </dev/null

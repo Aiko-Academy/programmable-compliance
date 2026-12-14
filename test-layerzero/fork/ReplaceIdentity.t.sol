@@ -109,14 +109,14 @@ abstract contract ReplaceIdentityShared is ForkBase {
             p.name = "fi-fr-payeur";
             p.identityRegistry = predecessor(SEPOLIA, "IDS_SRC");
             p.kybRegistry = predecessor(SEPOLIA, "CREDS_SRC");
-            p.trackerAccount = vm.parseJsonAddress(tracker, ".parties.adresses.payeur");
-            p.otherPartyAccount = vm.parseJsonAddress(tracker, ".parties.adresses.beneficiaire");
+            p.trackerAccount = vm.parseJsonAddress(tracker, ".parties.addresses.payer");
+            p.otherPartyAccount = vm.parseJsonAddress(tracker, ".parties.addresses.beneficiary");
         } else if (chainId == ARBITRUM_SEPOLIA) {
             p.name = "fi-sg1-beneficiaire";
             p.identityRegistry = predecessor(ARBITRUM_SEPOLIA, "IDS_DST");
             p.kybRegistry = predecessor(ARBITRUM_SEPOLIA, "CREDS_DST");
-            p.trackerAccount = vm.parseJsonAddress(tracker, ".parties.adresses.beneficiaire");
-            p.otherPartyAccount = vm.parseJsonAddress(tracker, ".parties.adresses.payeur");
+            p.trackerAccount = vm.parseJsonAddress(tracker, ".parties.addresses.beneficiary");
+            p.otherPartyAccount = vm.parseJsonAddress(tracker, ".parties.addresses.payer");
         } else {
             revert(string.concat("no party for chain ", vm.toString(chainId)));
         }

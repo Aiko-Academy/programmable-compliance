@@ -1,26 +1,26 @@
 #!/usr/bin/env node
-// Remet les balances du corridor FX a leur point de depart, pour rejouer une demo testnet propre.
-// Ne vise QUE le vivant testnet : en dev, anvil repart frais a chaque run (rien a reinitialiser).
+// Puts the FX corridor balances back to their starting point, to replay a clean testnet demo.
+// Targets ONLY the live testnet : in dev, anvil restarts fresh on each run (nothing to reset).
 //
-//   --dry (DEFAUT) : lecture seule, imprime les balances avant et le PLAN, n'ecrit rien.
-//   --execute      : diffuse les gestes de remise a zero (testnet de demo ; simuler d'abord = lancer sans --execute).
+//   --dry (DEFAULT) : read-only, prints the balances before and the PLAN, writes nothing.
+//   --execute       : broadcasts the reset actions (demo testnet ; simulate first = run without --execute).
 //
-// Adresses lues du traceur `test-layerzero/deployments-leg/fx-corridor.json` (source unique), payeur et
-// beneficiaire compris (`parties.adresses`) : jamais d'une variable d'environnement (FR_VASP_ADDRESS et BENEFICIARY
-// de .env sont perimees). Clefs sourcees par NOM (DEPLOYER_PRIVATE_KEY, BANK_FR_PRIVATE_KEY, BANK_SG1_PRIVATE_KEY),
-// jamais imprimees ; une clef qui ne derive pas de l'adresse du traceur fait REFUSER le script.
+// Addresses read from the tracker `test-layerzero/deployments-leg/fx-corridor.json` (single source), payer and
+// beneficiary included (`parties.addresses`) : never from an environment variable (FR_VASP_ADDRESS and BENEFICIARY
+// of .env are stale). Keys sourced by NAME (DEPLOYER_PRIVATE_KEY, BANK_FR_PRIVATE_KEY, BANK_SG1_PRIVATE_KEY),
+// never printed ; a key that does not derive from the tracker's address makes the script REFUSE.
 //
-// Point de depart restaure (la logique est dans reset-plan.mjs, testee) :
-//   1. payeur (BANK FR, Sepolia)       : EMBALLE a hauteur du montant de demo (mint de l'EURX manquant, puis approve et
-//      depositFor par la clef du payeur) : il est pret a envoyer ;
-//   2. reserve d'arrivee (Arbitrum)    : EURX ramene au montant de prefinance (les deux routes relachent depuis elle) ;
-//   3. beneficiaire (BANK SG1, Arbitrum) : wSGDX ramene a 0 par withdrawTo (clef du beneficiaire), apres dotation
-//      MINIMALE en gaz natif si besoin (il n'a pas d'ETH sur Arbitrum) ; sans la clef, on le DIT et la demo se lit en DELTA ;
-//   4. composeur : USDX et wEURX en transit LUS (un reste est signale, jamais efface) ;
-//   5. trois pools (direct, EURX/USDX, SGDX/USDX) : derive au prix de reference, seuil commun ; au-dela, renvoi vers
-//      calibrate.mjs ou calibrate-pivot.mjs (on ne reprice pas en silence).
+// Starting point restored (the logic is in reset-plan.mjs, tested) :
+//   1. payer (BANK FR, Sepolia)          : WRAPPED up to the demo amount (mint of the missing EURX, then approve and
+//      depositFor by the payer's key) : it is ready to send ;
+//   2. arrival reserve (Arbitrum)       : EURX brought back to the pre-funding amount (both routes release from it) ;
+//   3. beneficiary (BANK SG1, Arbitrum) : wSGDX brought back to 0 by withdrawTo (beneficiary's key), after a MINIMAL
+//      native gas funding if needed (it has no ETH on Arbitrum) ; without the key, we SAY SO and the demo reads as a DELTA ;
+//   4. composer : USDX and wEURX in transit READ (a remainder is reported, never erased) ;
+//   5. three pools (direct, EURX/USDX, SGDX/USDX) : drift from the reference price, common threshold ; beyond it, point to
+//      calibrate.mjs or calibrate-pivot.mjs (we do not reprice silently).
 //
-//   RPC : liste de repli (txutil.mjs) ; envois en legacy sur Sepolia, gaz explicite, delai qui ECHOUE.
+//   RPC : fallback list (txutil.mjs) ; legacy sends on Sepolia, explicit gas, a delay that FAILS.
 
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -28,7 +28,7 @@ import { fileURLToPath } from 'node:url';
 import { Wallet, Contract, formatUnits, formatEther, parseUnits, solidityPacked } from 'ethers';
 import { garantirPoolEnJetonsDeBase } from './pool-base-guard.mjs';
 import { fournisseur, avecEssais, appeler, envoyer } from './txutil.mjs';
-import { planifier, verifierCle, ETH_DOTATION_BENEFICIAIRE } from './reset-plan.mjs';
+import { plan, verifyKey, BENEFICIARY_ETH_DOTATION } from './reset-plan.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const toolkit = join(here, '..', '..');
@@ -36,12 +36,12 @@ const DRY = !process.argv.includes('--execute');
 
 const tr = JSON.parse(readFileSync(join(toolkit, 'test-layerzero', 'deployments-leg', 'fx-corridor.json'), 'utf8'));
 const s = tr.source.contracts, d = tr.destination.contracts;
-const PAYEUR = tr.parties.adresses.payeur;
-const BENEF = tr.parties.adresses.beneficiaire;
+const PAYER = tr.parties.addresses.payer;
+const BENEF = tr.parties.addresses.beneficiary;
 const REF = tr.reference_fx;
 
-const MONTANT = parseUnits('1000', 18);    // montant de demo EURX (= prefinance reserve), 1000 depuis la decision du proprietaire du 2026-10-18 (50 avant)
-const FEE = 100;                           // palier 0,01 % des trois pools
+const AMOUNT = parseUnits('1000', 18);    // demo EURX amount (= reserve pre-funding), 1000 since the owner's decision of 2026-10-18 (50 before)
+const FEE = 100;                          // 0.01 % step of the three pools
 
 const ERC20 = ['function balanceOf(address) view returns (uint256)', 'function mint(address,uint256)', 'function approve(address,uint256) returns (bool)'];
 const WRAP = ['function balanceOf(address) view returns (uint256)', 'function withdrawTo(address,uint256) returns (bool)', 'function depositFor(address,uint256) returns (bool)'];
@@ -53,24 +53,24 @@ const sep = fournisseur('sepolia');
 const arb = fournisseur('arbitrum');
 const f = (x) => formatUnits(x, 18);
 const log = (m) => console.log(m);
-const maintenant = () => new Date().toISOString();
+const now = () => new Date().toISOString();
 
-/** Derive en bps du taux obtenu (sortie / entree) contre la reference. Lecture par le quoter, sans ecriture. */
-async function derive(quoter, tokenIn, tokenOut, entree, reference) {
+/** Drift in bps of the obtained rate (output / input) against the reference. Read by the quoter, without writing. */
+async function drift(quoter, tokenIn, tokenOut, input, reference) {
   try {
-    const q = await avecEssais(() => quoter.quoteExactInputSingle.staticCall({ tokenIn, tokenOut, amountIn: entree, fee: FEE, sqrtPriceLimitX96: 0n }), { libelle: 'cotation' });
-    const taux = Number(f(q[0])) / Number(f(entree));
-    return { bps: (taux / reference - 1) * 1e4, sortie: q[0], taux };
-  } catch (e) { return { bps: null, sortie: null, taux: null, erreur: e.message }; }
+    const q = await avecEssais(() => quoter.quoteExactInputSingle.staticCall({ tokenIn, tokenOut, amountIn: input, fee: FEE, sqrtPriceLimitX96: 0n }), { libelle: 'quote' });
+    const rate = Number(f(q[0])) / Number(f(input));
+    return { bps: (rate / reference - 1) * 1e4, output: q[0], rate };
+  } catch (e) { return { bps: null, output: null, rate: null, error: e.message }; }
 }
 
 async function main() {
-  if (!process.env.DEPLOYER_PRIVATE_KEY) throw new Error('DEPLOYER_PRIVATE_KEY absente de l\'environnement (sourcer le .env.local de la racine du depot)');
-  // Les clefs derivent de l'adresse du traceur, ou on refuse (avant toute lecture de plan ou ecriture).
-  const clePayeur = process.env.BANK_FR_PRIVATE_KEY || '';
-  const cleBenef = process.env.BANK_SG1_PRIVATE_KEY || process.env.BENEFICIARY_PRIVATE_KEY || '';
-  verifierCle(clePayeur, PAYEUR, 'le payeur (BANK FR)');
-  verifierCle(cleBenef, BENEF, 'le beneficiaire (BANK SG1)');
+  if (!process.env.DEPLOYER_PRIVATE_KEY) throw new Error('DEPLOYER_PRIVATE_KEY absent from the environment (source the .env.local of the repository root)');
+  // The keys derive from the tracker's address, or we refuse (before any plan read or write).
+  const payerKey = process.env.BANK_FR_PRIVATE_KEY || '';
+  const benefKey = process.env.BANK_SG1_PRIVATE_KEY || process.env.BENEFICIARY_PRIVATE_KEY || '';
+  verifyKey(payerKey, PAYER, 'the payer (BANK FR)');
+  verifyKey(benefKey, BENEF, 'the beneficiary (BANK SG1)');
 
   const deployerSep = new Wallet(process.env.DEPLOYER_PRIVATE_KEY, sep);
   const deployerArb = new Wallet(process.env.DEPLOYER_PRIVATE_KEY, arb);
@@ -82,84 +82,84 @@ async function main() {
   const usdx = d.USDX_pivot_TokenRep ? new Contract(d.USDX_pivot_TokenRep, ERC20, arb) : null;
   const quoter = new Contract(tr.destination.uniswapV3Canonical.QuoterV2, QUOTER_ABI, arb);
 
-  log(`== corridor FX : reset ${DRY ? '(--dry, lecture seule)' : '(--execute, DIFFUSION)'} ==`);
-  log(`  mesure du ${maintenant()}  payeur ${PAYEUR}  beneficiaire ${BENEF}`);
+  log(`== FX corridor : reset ${DRY ? '(--dry, read-only)' : '(--execute, BROADCAST)'} ==`);
+  log(`  measured on ${now()}  payer ${PAYER}  beneficiary ${BENEF}`);
 
-  // garde : chaque pool est en jetons de base, lue sur la chaine, AVANT tout plan ou ecriture.
+  // guard : each pool is in base tokens, read on the chain, BEFORE any plan or write.
   const wraps = [d.wEURX_reception_PolicyWrapper, d.wSGDX_delivery_PolicyWrapper];
   const pools = [['direct', d.pool_EURX_SGDX], ['EURX/USDX', d.pool_EURX_USDX_fee100], ['SGDX/USDX', d.pool_SGDX_USDX_fee100]].filter(([, p]) => p);
-  for (const [nom, pool] of pools) {
-    const jetons = await avecEssais(() => garantirPoolEnJetonsDeBase({ provider: arb, pool, wrapsConnus: wraps }), { libelle: `garde ${nom}` });
-    log(`  garde pool ${nom} en jetons de base : ${jetons.map((j) => `${j.role}=${j.symbol}`).join(', ')}  (OK)`);
+  for (const [name, pool] of pools) {
+    const tokens = await avecEssais(() => garantirPoolEnJetonsDeBase({ provider: arb, pool, wrapsConnus: wraps }), { libelle: `guard ${name}` });
+    log(`  guard pool ${name} in base tokens : ${tokens.map((j) => `${j.role}=${j.symbol}`).join(', ')}  (OK)`);
   }
 
-  // ── etat AVANT ──
-  const lire = (fn, libelle) => avecEssais(fn, { libelle });
+  // ── state BEFORE ──
+  const read = (fn, libelle) => avecEssais(fn, { libelle });
   const e = {
-    montant: MONTANT,
-    payerEur: await lire(() => eurxSrc.balanceOf(PAYEUR), 'EURX payeur'),
-    payerWEur: await lire(() => weurxSrc.balanceOf(PAYEUR), 'wEURX payeur'),
-    payerEth: await lire(() => sep.getBalance(PAYEUR), 'ETH payeur'),
-    reserveEur: await lire(() => eurxDst.balanceOf(d.RECV_ADAPTER_EUR), 'EURX reserve'),
-    benefWSgd: await lire(() => wsgd.balanceOf(BENEF), 'wSGDX beneficiaire'),
-    benefEth: await lire(() => arb.getBalance(BENEF), 'ETH beneficiaire'),
-    composerUsdx: usdx ? await lire(() => usdx.balanceOf(d.COMPOSER_ARBITRUM_FX), 'USDX composeur') : 0n,
-    composerWEur: await lire(() => weurxDst.balanceOf(d.COMPOSER_ARBITRUM_FX), 'wEURX composeur'),
-    deployeurEth: await lire(() => arb.getBalance(deployerArb.address), 'ETH deployeur'),
-    cleBeneficiaire: cleBenef || null, clePayeur: clePayeur || null,
+    amount: AMOUNT,
+    payerEur: await read(() => eurxSrc.balanceOf(PAYER), 'EURX payer'),
+    payerWEur: await read(() => weurxSrc.balanceOf(PAYER), 'wEURX payer'),
+    payerEth: await read(() => sep.getBalance(PAYER), 'ETH payer'),
+    reserveEur: await read(() => eurxDst.balanceOf(d.RECV_ADAPTER_EUR), 'EURX reserve'),
+    benefWSgd: await read(() => wsgd.balanceOf(BENEF), 'wSGDX beneficiary'),
+    benefEth: await read(() => arb.getBalance(BENEF), 'ETH beneficiary'),
+    composerUsdx: usdx ? await read(() => usdx.balanceOf(d.COMPOSER_ARBITRUM_FX), 'USDX composer') : 0n,
+    composerWEur: await read(() => weurxDst.balanceOf(d.COMPOSER_ARBITRUM_FX), 'wEURX composer'),
+    deployerEth: await read(() => arb.getBalance(deployerArb.address), 'ETH deployer'),
+    beneficiaryKey: benefKey || null, payerKey: payerKey || null,
   };
-  const direct = await derive(quoter, d.EURX_reception_TokenRep, d.SGDX_delivery_TokenRep, MONTANT, REF.sgd_per_eur);
-  const eurUsd = d.pool_EURX_USDX_fee100 ? await derive(quoter, d.EURX_reception_TokenRep, d.USDX_pivot_TokenRep, MONTANT, REF.eur_usd) : { bps: null };
-  const usdSgd = d.pool_SGDX_USDX_fee100 ? await derive(quoter, d.USDX_pivot_TokenRep, d.SGDX_delivery_TokenRep, parseUnits('58', 18), REF.usd_sgd) : { bps: null };
-  e.derives = { direct: direct.bps, eurUsd: eurUsd.bps, usdSgd: usdSgd.bps };
+  const direct = await drift(quoter, d.EURX_reception_TokenRep, d.SGDX_delivery_TokenRep, AMOUNT, REF.sgd_per_eur);
+  const eurUsd = d.pool_EURX_USDX_fee100 ? await drift(quoter, d.EURX_reception_TokenRep, d.USDX_pivot_TokenRep, AMOUNT, REF.eur_usd) : { bps: null };
+  const usdSgd = d.pool_SGDX_USDX_fee100 ? await drift(quoter, d.USDX_pivot_TokenRep, d.SGDX_delivery_TokenRep, parseUnits('58', 18), REF.usd_sgd) : { bps: null };
+  e.drifts = { direct: direct.bps, eurUsd: eurUsd.bps, usdSgd: usdSgd.bps };
 
   const before = {
-    payerEURX: f(e.payerEur), payerwEURX: f(e.payerWEur), reserveEURX: f(e.reserveEur), beneficiaireWSGDX: f(e.benefWSgd),
-    beneficiaireETH: formatEther(e.benefEth), composeurUSDX: f(e.composerUsdx), composeurwEURX: f(e.composerWEur),
+    payerEURX: f(e.payerEur), payerwEURX: f(e.payerWEur), reserveEURX: f(e.reserveEur), beneficiaryWSGDX: f(e.benefWSgd),
+    beneficiaryETH: formatEther(e.benefEth), composerUSDX: f(e.composerUsdx), composerwEURX: f(e.composerWEur),
   };
-  log('\n-- balances AVANT --');
-  log(`  payeur        EURX ${before.payerEURX}  wEURX ${before.payerwEURX}  (Sepolia)`);
-  log(`  reserve       EURX ${before.reserveEURX}  (Arbitrum, RECV_ADAPTER_EUR)`);
-  log(`  beneficiaire  wSGDX ${before.beneficiaireWSGDX}  ETH ${before.beneficiaireETH}  (Arbitrum)`);
-  log(`  composeur     USDX ${before.composeurUSDX}  wEURX en transit ${before.composeurwEURX}`);
-  log(`  pools         direct ${direct.bps?.toFixed(3)} bps, EURX/USDX ${eurUsd.bps?.toFixed(3)} bps, SGDX/USDX ${usdSgd.bps?.toFixed(3)} bps vs reference`);
+  log('\n-- balances BEFORE --');
+  log(`  payer        EURX ${before.payerEURX}  wEURX ${before.payerwEURX}  (Sepolia)`);
+  log(`  reserve      EURX ${before.reserveEURX}  (Arbitrum, RECV_ADAPTER_EUR)`);
+  log(`  beneficiary  wSGDX ${before.beneficiaryWSGDX}  ETH ${before.beneficiaryETH}  (Arbitrum)`);
+  log(`  composer     USDX ${before.composerUSDX}  wEURX in transit ${before.composerwEURX}`);
+  log(`  pools        direct ${direct.bps?.toFixed(3)} bps, EURX/USDX ${eurUsd.bps?.toFixed(3)} bps, SGDX/USDX ${usdSgd.bps?.toFixed(3)} bps vs reference`);
 
-  const plan = planifier(e);
+  const planResult = plan(e);
   log('\n-- plan --');
-  for (const et of plan.etapes) log(`  ${et.id.padEnd(20)} ${et.geste}${et.quantite ? ' ' + f(et.quantite) : ''}`);
+  for (const st of planResult.steps) log(`  ${st.id.padEnd(20)} ${st.action}${st.quantity ? ' ' + f(st.quantity) : ''}`);
 
   // ── execution ──
   const txs = [];
-  const ecrit = async (chainId, phase, recuPromesse) => { const r = await recuPromesse; txs.push({ chainId, tx: r.hash, phase }); log(`  ${phase}  tx ${r.hash}`); };
+  const write = async (chainId, phase, receiptPromise) => { const r = await receiptPromise; txs.push({ chainId, tx: r.hash, phase }); log(`  ${phase}  tx ${r.hash}`); };
   if (!DRY) {
     log('\n-- execution --');
-    for (const et of plan.etapes) {
-      if (et.geste === 'rien' || et.geste === 'impossible') continue;
-      if (et.id === 'payeur-eurx') await ecrit(11155111, 'refund-payer-eurx', appeler(deployerSep, 'sepolia', eurxSrc, 'mint', [PAYEUR, et.quantite], { libelle: 'mint EURX payeur' }));
-      else if (et.id === 'payeur-emballage') {
-        // approve puis depositFor, par la clef du payeur : le wEURX se frappe chez le payeur lui-meme.
-        const payeurSep = new Wallet(clePayeur, sep);
-        await ecrit(11155111, 'approve-payer-eurx', appeler(payeurSep, 'sepolia', new Contract(s.EURX_TokenRep, ERC20, sep), 'approve', [s.wEURX_PolicyWrapper, et.quantite], { libelle: 'approve EURX au wrapper' }));
-        await ecrit(11155111, 'wrap-payer-eurx', appeler(payeurSep, 'sepolia', new Contract(s.wEURX_PolicyWrapper, WRAP, sep), 'depositFor', [PAYEUR, et.quantite], { libelle: 'depositFor wEURX payeur', gasLimit: 800_000n }));
+    for (const st of planResult.steps) {
+      if (st.action === 'nothing' || st.action === 'impossible') continue;
+      if (st.id === 'payer-eurx') await write(11155111, 'refund-payer-eurx', appeler(deployerSep, 'sepolia', eurxSrc, 'mint', [PAYER, st.quantity], { libelle: 'mint EURX payer' }));
+      else if (st.id === 'payer-wrap') {
+        // approve then depositFor, by the payer's key : the wEURX mints at the payer itself.
+        const payerSep = new Wallet(payerKey, sep);
+        await write(11155111, 'approve-payer-eurx', appeler(payerSep, 'sepolia', new Contract(s.EURX_TokenRep, ERC20, sep), 'approve', [s.wEURX_PolicyWrapper, st.quantity], { libelle: 'approve EURX to the wrapper' }));
+        await write(11155111, 'wrap-payer-eurx', appeler(payerSep, 'sepolia', new Contract(s.wEURX_PolicyWrapper, WRAP, sep), 'depositFor', [PAYER, st.quantity], { libelle: 'depositFor wEURX payer', gasLimit: 800_000n }));
       }
-      else if (et.id === 'reserve-eurx') await ecrit(421614, 'refund-reserve-eurx', appeler(deployerArb, 'arbitrum', eurxDst, 'mint', [d.RECV_ADAPTER_EUR, et.quantite], { libelle: 'mint EURX reserve' }));
-      else if (et.id === 'beneficiaire-gaz') await ecrit(421614, 'fund-beneficiary-gas', envoyer(deployerArb, 'arbitrum', { to: BENEF, value: ETH_DOTATION_BENEFICIAIRE }, { libelle: 'dotation en gaz du beneficiaire', gasLimit: 100_000n }));
-      else if (et.id === 'beneficiaire-wsgdx') await ecrit(421614, 'zero-beneficiary-wsgdx', appeler(new Wallet(cleBenef, arb), 'arbitrum', new Contract(d.wSGDX_delivery_PolicyWrapper, WRAP, arb), 'withdrawTo', [BENEF, et.quantite], { libelle: 'withdrawTo wSGDX beneficiaire' }));
+      else if (st.id === 'reserve-eurx') await write(421614, 'refund-reserve-eurx', appeler(deployerArb, 'arbitrum', eurxDst, 'mint', [d.RECV_ADAPTER_EUR, st.quantity], { libelle: 'mint EURX reserve' }));
+      else if (st.id === 'beneficiary-gas') await write(421614, 'fund-beneficiary-gas', envoyer(deployerArb, 'arbitrum', { to: BENEF, value: BENEFICIARY_ETH_DOTATION }, { libelle: 'gas funding of the beneficiary', gasLimit: 100_000n }));
+      else if (st.id === 'beneficiary-wsgdx') await write(421614, 'zero-beneficiary-wsgdx', appeler(new Wallet(benefKey, arb), 'arbitrum', new Contract(d.wSGDX_delivery_PolicyWrapper, WRAP, arb), 'withdrawTo', [BENEF, st.quantity], { libelle: 'withdrawTo wSGDX beneficiary' }));
     }
   }
 
-  // ── etat APRES (relu si execute) ──
+  // ── state AFTER (re-read if executed) ──
   const after = DRY ? before : {
-    payerEURX: f(await lire(() => eurxSrc.balanceOf(PAYEUR), 'EURX payeur')), payerwEURX: f(await lire(() => weurxSrc.balanceOf(PAYEUR), 'wEURX payeur')),
-    reserveEURX: f(await lire(() => eurxDst.balanceOf(d.RECV_ADAPTER_EUR), 'EURX reserve')), beneficiaireWSGDX: f(await lire(() => wsgd.balanceOf(BENEF), 'wSGDX beneficiaire')),
-    beneficiaireETH: formatEther(await lire(() => arb.getBalance(BENEF), 'ETH beneficiaire')),
-    composeurUSDX: before.composeurUSDX, composeurwEURX: before.composeurwEURX,
+    payerEURX: f(await read(() => eurxSrc.balanceOf(PAYER), 'EURX payer')), payerwEURX: f(await read(() => weurxSrc.balanceOf(PAYER), 'wEURX payer')),
+    reserveEURX: f(await read(() => eurxDst.balanceOf(d.RECV_ADAPTER_EUR), 'EURX reserve')), beneficiaryWSGDX: f(await read(() => wsgd.balanceOf(BENEF), 'wSGDX beneficiary')),
+    beneficiaryETH: formatEther(await read(() => arb.getBalance(BENEF), 'ETH beneficiary')),
+    composerUSDX: before.composerUSDX, composerwEURX: before.composerwEURX,
   };
-  if (!DRY) log(`\n-- balances APRES (mesure du ${maintenant()}) --\n  ${JSON.stringify(after)}`);
-  if (plan.avertissements.length) { log('\n-- avertissements --'); for (const w of plan.avertissements) log(`  ! ${w}`); }
+  if (!DRY) log(`\n-- balances AFTER (measured on ${now()}) --\n  ${JSON.stringify(after)}`);
+  if (planResult.warnings.length) { log('\n-- warnings --'); for (const w of planResult.warnings) log(`  ! ${w}`); }
 
-  const pool = { direct: direct.bps, eurUsd: eurUsd.bps, usdSgd: usdSgd.bps, quoteDirect50: direct.sortie === null ? null : f(direct.sortie), reference: REF };
-  console.log('\nPC_FX_RESET=' + JSON.stringify({ at: maintenant(), mode: DRY ? 'dry' : 'live', before, after, pool, txs, warnings: plan.avertissements }));
+  const pool = { direct: direct.bps, eurUsd: eurUsd.bps, usdSgd: usdSgd.bps, quoteDirect50: direct.output === null ? null : f(direct.output), reference: REF };
+  console.log('\nPC_FX_RESET=' + JSON.stringify({ at: now(), mode: DRY ? 'dry' : 'live', before, after, pool, txs, warnings: planResult.warnings }));
 }
 
 main().catch((e) => { console.error('Fatal:', e.message || e); process.exit(1); });

@@ -30,8 +30,8 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { Wallet } from 'ethers';
 
-const RACINE = join(dirname(fileURLToPath(import.meta.url)), '..');
-const WITH_KEY = join(RACINE, 'scripts', 'with-key.mjs');
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const WITH_KEY = join(ROOT, 'scripts', 'with-key.mjs');
 const KEY_NAME = 'WITNESS_SIGNER_PRIVATE_KEY';
 const LOCAL_CHAIN_ID = 31337;
 const SOLC_VERSION = '0.8.28';
@@ -54,7 +54,7 @@ function tool(name) {
 /** The solc run-step hands forge: under `home` where svm installs it, its sha256 the one test-layerzero/solc-pin.json
  *  records for this platform. Its physical path. */
 function pinnedSolc(home) {
-  const record = JSON.parse(readFileSync(join(RACINE, 'test-layerzero', 'solc-pin.json'), 'utf8')).solc?.[PLATFORM];
+  const record = JSON.parse(readFileSync(join(ROOT, 'test-layerzero', 'solc-pin.json'), 'utf8')).solc?.[PLATFORM];
   assert.ok(record?.version === SOLC_VERSION && /^[0-9a-f]{64}$/.test(record?.sha256 ?? ''), `test-layerzero/solc-pin.json records no solc ${SOLC_VERSION} for ${PLATFORM}`);
   const svm = existsSync(join(home, '.svm')) ? join(home, '.svm') : SVM_DATA && join(home, ...SVM_DATA);
   const file = svm && join(svm, SOLC_VERSION, `solc-${SOLC_VERSION}`);
@@ -261,7 +261,7 @@ test('forge, run as run-step runs it for a broadcast (its argv whole, --use <the
     });
 
     // the runner this witness stands for hands forge its RPC the same way
-    const runStep = join(RACINE, 'test-layerzero', 'run-step.mjs');
+    const runStep = join(ROOT, 'test-layerzero', 'run-step.mjs');
     assert.ok(existsSync(runStep), 'test-layerzero/run-step.mjs is absent: the mechanism above has no runner yet');
     assert.ok(readFileSync(runStep, 'utf8').includes('FOUNDRY_ETH_RPC_URL'), 'run-step.mjs does not hand forge its RPC in FOUNDRY_ETH_RPC_URL');
   } finally {

@@ -13,7 +13,7 @@ import {GnarkSanctionsAdapter, ISanctionsVerifier} from "./GnarkSanctionsAdapter
 /// @notice Real proofs, real verifier, arrival leg: the wSGDX transfer that the composer (the Onchain FX
 ///         Provider) makes to the beneficiary, two lists (SAN01 public, SAN02 private to the beneficiary's institution),
 ///         two parties each, range binding. Fixtures: `zk/sanctions/fixtures-arrival.sh`.
-contract ZkSanctionsArriveeTest is Test {
+contract ZkSanctionsArrivalTest is Test {
     address internal constant MANAGER = address(0xAA);
     address internal constant PUB_PUBLISHER = address(0xBB);
     address internal constant FI_SG = address(0xF1); // the beneficiary's institution, publisher of its private list
@@ -100,13 +100,13 @@ contract ZkSanctionsArriveeTest is Test {
         return pol.run(address(0), WSGD, bytes4(0), _params(COMPOSER, amount), ctx);
     }
 
-    function _refus(string memory reason) internal {
+    function _refusal(string memory reason) internal {
         vm.expectRevert(abi.encodeWithSelector(IPolicy.PolicyRejected.selector, reason));
     }
 
     string internal constant P = "ZkSanctionsArrivalPolicy: ";
 
-    function test_quatre_vraies_preuves_passent_et_le_gaz_est_dit() public {
+    function test_four_real_proofs_pass_and_the_gas_is_reported() public {
         _stage();
         bytes memory ctx = _ctx(_four());
         uint256 g = gasleft();
@@ -115,132 +115,132 @@ contract ZkSanctionsArriveeTest is Test {
         assertEq(uint8(r), uint8(IPolicy.PolicyResult.Continue));
     }
 
-    function test_le_pre_controle_runFor_rend_le_meme_verdict_sans_declaration() public view {
+    function test_the_runFor_precheck_returns_the_same_verdict_without_declaration() public view {
         assertEq(
             uint8(pol.runFor(WSGD, ORIG, BENEF, AMOUNT, _ctx(_four()))), uint8(IPolicy.PolicyResult.Continue)
         );
     }
 
-    function test_sans_donneur_d_ordre_declare_refuse() public {
-        _refus(string.concat(P, "originator not declared by the provider"));
+    function test_without_a_declared_originator_refuses() public {
+        _refusal(string.concat(P, "originator not declared by the provider"));
         _run(_ctx(_four()), AMOUNT);
     }
 
-    function test_seul_le_composeur_declare_le_donneur_d_ordre() public {
+    function test_only_the_composer_declares_the_originator() public {
         vm.expectRevert(AtelierZkSanctionsArrivalPolicy.NotComposer.selector);
         pol.stageOriginator(WSGD, ORIG);
     }
 
-    function test_un_transfert_dont_le_from_n_est_pas_le_composeur_n_est_pas_son_objet() public view {
+    function test_a_transfer_whose_from_is_not_the_composer_is_not_its_subject() public view {
         assertEq(
             uint8(pol.run(address(0), WSGD, bytes4(0), _params(address(0x99), AMOUNT), hex"")), uint8(IPolicy.PolicyResult.Continue)
         );
     }
 
-    function test_montant_hors_de_la_fourchette_attestee_est_refuse() public {
+    function test_an_amount_outside_the_attested_range_is_refused() public {
         _stage();
         bytes memory ctx = _ctx(_four());
-        _refus(string.concat(P, "amount outside the attested range"));
+        _refusal(string.concat(P, "amount outside the attested range"));
         _run(ctx, MAX + 1);
     }
 
-    function test_montant_sous_la_fourchette_est_refuse() public {
+    function test_an_amount_below_the_range_is_refused() public {
         _stage();
         bytes memory ctx = _ctx(_four());
-        _refus(string.concat(P, "amount outside the attested range"));
+        _refusal(string.concat(P, "amount outside the attested range"));
         _run(ctx, MIN - 1);
     }
 
-    function test_preuve_publique_altere_nomme_SAN01() public {
+    function test_an_altered_public_proof_names_SAN01() public {
         _stage();
         ComplianceTypes.AttestationItem[] memory z = _four();
         z[1].r = bytes32(uint256(z[1].r) ^ 1);
         bytes memory ctx = _ctx(z);
-        _refus(string.concat(P, "SAN01 sanctions proof is not valid for this transfer"));
+        _refusal(string.concat(P, "SAN01 sanctions proof is not valid for this transfer"));
         _run(ctx, AMOUNT);
     }
 
-    function test_preuve_privee_altere_nomme_SAN02() public {
+    function test_an_altered_private_proof_names_SAN02() public {
         _stage();
         ComplianceTypes.AttestationItem[] memory z = _four();
         z[3].r = bytes32(uint256(z[3].r) ^ 1);
         bytes memory ctx = _ctx(z);
-        _refus(string.concat(P, "SAN02 sanctions proof is not valid for this transfer"));
+        _refusal(string.concat(P, "SAN02 sanctions proof is not valid for this transfer"));
         _run(ctx, AMOUNT);
     }
 
-    function test_donneur_d_ordre_declare_different_de_celui_des_preuves_est_refuse() public {
+    function test_an_originator_declared_different_from_the_one_of_the_proofs_is_refused() public {
         vm.prank(COMPOSER);
         pol.stageOriginator(WSGD, address(0xA2));
         bytes memory ctx = _ctx(_four());
-        _refus(string.concat(P, "SAN01 sanctions proof is not valid for this transfer"));
+        _refusal(string.concat(P, "SAN01 sanctions proof is not valid for this transfer"));
         _run(ctx, AMOUNT);
     }
 
-    function test_preuves_du_donneur_et_du_beneficiaire_echangees_sont_refusees() public {
+    function test_proofs_of_the_originator_and_the_beneficiary_swapped_are_refused() public {
         _stage();
         ComplianceTypes.AttestationItem[] memory z = _four();
         (z[0], z[1]) = (z[1], z[0]);
         bytes memory ctx = _ctx(z);
-        _refus(string.concat(P, "SAN01 sanctions proof is not valid for this transfer"));
+        _refusal(string.concat(P, "SAN01 sanctions proof is not valid for this transfer"));
         _run(ctx, AMOUNT);
     }
 
-    function test_listes_dans_le_mauvais_ordre_sont_refusees() public {
+    function test_lists_in_the_wrong_order_are_refused() public {
         _stage();
         ComplianceTypes.AttestationItem[] memory z = _four();
         (z[0], z[2]) = (z[2], z[0]);
         (z[1], z[3]) = (z[3], z[1]);
         bytes memory ctx = _ctx(z);
-        _refus(string.concat(P, "SAN01 sanctions proof is not valid for this transfer"));
+        _refusal(string.concat(P, "SAN01 sanctions proof is not valid for this transfer"));
         _run(ctx, AMOUNT);
     }
 
-    function test_deux_preuves_au_lieu_de_quatre_sont_refusees() public {
+    function test_two_proofs_instead_of_four_are_refused() public {
         _stage();
         ComplianceTypes.AttestationItem[] memory z = new ComplianceTypes.AttestationItem[](2);
         z[0] = _zk("arrival-pub-orderer.json");
         z[1] = _zk("arrival-pub-beneficiary.json");
         bytes memory ctx = _ctx(z);
-        _refus(string.concat(P, "no sanctions proof supplied"));
+        _refusal(string.concat(P, "no sanctions proof supplied"));
         _run(ctx, AMOUNT);
     }
 
-    function test_sans_attestation_de_fourchette_refuse() public {
+    function test_without_a_range_attestation_refuses() public {
         _stage();
         ComplianceTypes.AttestationItem[] memory z = _four();
-        _refus(string.concat(P, "no range attestation supplied"));
+        _refusal(string.concat(P, "no range attestation supplied"));
         pol.run(address(0), WSGD, bytes4(0), _params(COMPOSER, AMOUNT), abi.encode(z));
     }
 
-    function test_racine_privee_perimee_nomme_SAN02() public {
+    function test_a_stale_private_root_names_SAN02() public {
         _stage();
         bytes memory ctx = _ctx(_four());
         vm.warp(block.timestamp + 24 hours + 1);
         vm.prank(PUB_PUBLISHER);
         pubReg.publish(pubList, vm.parseJsonBytes32(vm.readFile(string.concat(DIR, "root.json")), ".racine"), 2); // the public one stays fresh
-        _refus(string.concat(P, "SAN02 sanctions root is stale"));
+        _refusal(string.concat(P, "SAN02 sanctions root is stale"));
         _run(ctx, AMOUNT);
     }
 
-    function test_la_liste_privee_ne_se_publie_que_par_l_institution_du_beneficiaire() public {
+    function test_the_private_list_publishes_only_through_the_beneficiarys_institution() public {
         vm.warp(block.timestamp + 2 hours);
         vm.prank(PUB_PUBLISHER); // the publisher of the public list has no right over the private list
         vm.expectRevert(abi.encodeWithSelector(SanctionsRootRegistry.NotPublisher.selector, PUB_PUBLISHER));
         privReg.publish(privList, keccak256("x"), 2);
     }
 
-    function test_racine_privee_remplacee_invalide_la_preuve() public {
+    function test_a_replaced_private_root_invalidates_the_proof() public {
         _stage();
         bytes memory ctx = _ctx(_four());
         vm.warp(block.timestamp + 2 hours);
         vm.prank(FI_SG);
         privReg.publish(privList, keccak256("updated private list"), 2);
-        _refus(string.concat(P, "SAN02 sanctions proof is not valid for this transfer"));
+        _refusal(string.concat(P, "SAN02 sanctions proof is not valid for this transfer"));
         _run(ctx, AMOUNT);
     }
 
-    function test_rejeu_apres_consommation_est_refuse_et_la_declaration_est_effacee() public {
+    function test_replay_after_consumption_is_refused_and_the_declaration_is_cleared() public {
         _stage();
         bytes memory ctx = _ctx(_four());
         vm.prank(MANAGER);
@@ -248,43 +248,43 @@ contract ZkSanctionsArriveeTest is Test {
         assertEq(pol.stagedOriginator(WSGD), address(0));
         // a new declaration by the same orderer for the same uetr: single use
         _stage();
-        _refus(string.concat(P, "proof already used"));
+        _refusal(string.concat(P, "proof already used"));
         _run(ctx, AMOUNT);
     }
 
-    function test_seul_le_gestionnaire_consomme() public {
+    function test_only_the_manager_consumes() public {
         vm.expectRevert(AtelierZkSanctionsArrivalPolicy.Unauthorized.selector);
         pol.postRun(address(0), WSGD, bytes4(0), _params(COMPOSER, AMOUNT), _ctx(_four()));
     }
 
-    function test_une_liste_non_configuree_ne_laisse_rien_passer() public {
+    function test_an_unconfigured_list_lets_nothing_pass() public {
         pol.setConfig(WSGD, COMPOSER); // clears the lists
         _stage();
-        _refus(string.concat(P, "no list configured"));
+        _refusal(string.concat(P, "no list configured"));
         _run(_ctx(_four()), AMOUNT);
     }
 
-    function test_changer_de_composeur_garde_les_listes_et_retire_les_droits_de_l_ancien() public {
-        address nouveau = address(0xC1);
-        pol.setComposer(WSGD, nouveau);
+    function test_changing_the_composer_keeps_the_lists_and_removes_the_former_ones_rights() public {
+        address replacement = address(0xC1);
+        pol.setComposer(WSGD, replacement);
         assertEq(pol.listsOf(WSGD).length, 2);
         vm.prank(COMPOSER);
         vm.expectRevert(AtelierZkSanctionsArrivalPolicy.NotComposer.selector);
         pol.stageOriginator(WSGD, ORIG);
-        vm.prank(nouveau);
+        vm.prank(replacement);
         pol.stageOriginator(WSGD, ORIG);
         vm.prank(address(0x77));
         vm.expectRevert(AtelierZkSanctionsArrivalPolicy.NotOwner.selector);
         pol.setComposer(WSGD, address(0x77));
     }
 
-    function test_un_item_kind_2_au_mauvais_code_n_est_pas_pris_pour_une_preuve() public {
+    function test_a_kind_2_item_with_the_wrong_code_is_not_taken_for_a_proof() public {
         _stage();
         ComplianceTypes.AttestationItem[] memory z = _four();
         z[0].sig.checkCode = "sanctions-screening"; // the code of the signed attestation, usurped
         bytes memory ctx = _ctx(z);
         // the item is ignored: the three remaining ones shift by one rank, the first proof no longer verifies
-        _refus(string.concat(P, "SAN01 sanctions proof is not valid for this transfer"));
+        _refusal(string.concat(P, "SAN01 sanctions proof is not valid for this transfer"));
         _run(ctx, AMOUNT);
     }
 }

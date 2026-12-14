@@ -16,7 +16,7 @@ test('a generated verifier under another ceremony path is also GPL', () => {
 test('the gate judges Solidity files and shipped test files, not app or config sources', () => {
   assert.equal(isChecked('scripts/Deploy.s.sol'), true);
   assert.equal(isChecked('scripts/ci/served-routes.test.mjs'), true);
-  assert.equal(isChecked('server/src/garde-ecriture.test.ts'), true);
+  assert.equal(isChecked('server/src/pages.test.ts'), true);
   assert.equal(isChecked('vlei/tests/test_presentation.py'), true);
   assert.equal(isChecked('scripts/with-key.mjs'), false);
   assert.equal(isChecked('app/src/prefix.ts'), false);

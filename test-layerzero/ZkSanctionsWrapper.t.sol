@@ -118,7 +118,7 @@ contract ZkSanctionsWrapperTest is Test {
         return pol.run(address(0), subject, bytes4(0), _params(from, to, amount), ctx);
     }
 
-    function _refus(string memory reason) internal {
+    function _refusal(string memory reason) internal {
         vm.expectRevert(abi.encodeWithSelector(IPolicy.PolicyRejected.selector, reason));
     }
 
@@ -128,7 +128,7 @@ contract ZkSanctionsWrapperTest is Test {
 
     // ── direct transfer between two institutions (the reference design's case) ────────────────────────
 
-    function test_direct_deux_preuves_passent_et_le_gaz_est_dit() public {
+    function test_direct_two_proofs_pass_and_the_gas_is_reported() public {
         _cfg(WDIR, false, false);
         bytes memory ctx = _direct();
         uint256 g = gasleft();
@@ -137,60 +137,60 @@ contract ZkSanctionsWrapperTest is Test {
         assertEq(uint8(r), uint8(IPolicy.PolicyResult.Continue));
     }
 
-    function test_direct_preuve_alteree_nomme_la_liste() public {
+    function test_direct_an_altered_proof_names_the_list() public {
         _cfg(WDIR, false, false);
         ComplianceTypes.AttestationItem[] memory z = _two("wrapper-direct-from.json", "wrapper-direct-to.json");
         z[1].r = bytes32(uint256(z[1].r) ^ 1);
-        _refus(string.concat(P, "SAN01 sanctions proof is not valid for this transfer"));
+        _refusal(string.concat(P, "SAN01 sanctions proof is not valid for this transfer"));
         _run(WDIR, A1, B1, AMOUNT, _ctx(z, false));
     }
 
-    function test_direct_autre_montant_est_refuse() public {
+    function test_direct_another_amount_is_refused() public {
         _cfg(WDIR, false, false);
         bytes memory ctx = _direct();
-        _refus(string.concat(P, "SAN01 sanctions proof is not valid for this transfer"));
+        _refusal(string.concat(P, "SAN01 sanctions proof is not valid for this transfer"));
         _run(WDIR, A1, B1, AMOUNT + 1, ctx);
     }
 
-    function test_direct_autre_beneficiaire_est_refuse() public {
+    function test_direct_another_beneficiary_is_refused() public {
         _cfg(WDIR, false, false);
         bytes memory ctx = _direct();
-        _refus(string.concat(P, "SAN01 sanctions proof is not valid for this transfer"));
+        _refusal(string.concat(P, "SAN01 sanctions proof is not valid for this transfer"));
         _run(WDIR, A1, address(0xB2), AMOUNT, ctx);
     }
 
-    function test_direct_preuves_du_from_et_du_to_echangees_sont_refusees() public {
+    function test_direct_proofs_of_the_from_and_to_swapped_are_refused() public {
         _cfg(WDIR, false, false);
         bytes memory ctx = _ctx(_two("wrapper-direct-to.json", "wrapper-direct-from.json"), false);
-        _refus(string.concat(P, "SAN01 sanctions proof is not valid for this transfer"));
+        _refusal(string.concat(P, "SAN01 sanctions proof is not valid for this transfer"));
         _run(WDIR, A1, B1, AMOUNT, ctx);
     }
 
-    function test_direct_une_preuve_ne_suffit_pas_quand_les_deux_parties_sont_a_cribler() public {
+    function test_direct_one_proof_is_not_enough_when_both_parties_must_be_screened() public {
         _cfg(WDIR, false, false);
         bytes memory ctx = _ctx(_one("wrapper-direct-from.json"), false);
-        _refus(string.concat(P, "no sanctions proof supplied"));
+        _refusal(string.concat(P, "no sanctions proof supplied"));
         _run(WDIR, A1, B1, AMOUNT, ctx);
     }
 
-    function test_direct_autre_chaine_est_refuse() public {
+    function test_direct_another_chain_is_refused() public {
         _cfg(WDIR, false, false);
         bytes memory ctx = _direct();
         vm.chainId(11155111);
-        _refus(string.concat(P, "SAN01 sanctions proof is not valid for this transfer"));
+        _refusal(string.concat(P, "SAN01 sanctions proof is not valid for this transfer"));
         _run(WDIR, A1, B1, AMOUNT, ctx);
     }
 
-    function test_direct_rejeu_apres_consommation_est_refuse() public {
+    function test_direct_replay_after_consumption_is_refused() public {
         _cfg(WDIR, false, false);
         bytes memory ctx = _direct();
         vm.prank(MANAGER);
         pol.postRun(address(0), WDIR, bytes4(0), _params(A1, B1, AMOUNT), ctx);
-        _refus(string.concat(P, "proof already used"));
+        _refusal(string.concat(P, "proof already used"));
         _run(WDIR, A1, B1, AMOUNT, ctx);
     }
 
-    function test_runFor_rend_le_meme_verdict_que_run() public {
+    function test_runFor_returns_the_same_verdict_as_run() public {
         _cfg(WDIR, false, false);
         assertEq(uint8(pol.runFor(WDIR, A1, B1, AMOUNT, _direct())), uint8(IPolicy.PolicyResult.Continue));
         vm.expectRevert(abi.encodeWithSelector(IPolicy.PolicyRejected.selector, string.concat(P, "SAN01 sanctions proof is not valid for this transfer")));
@@ -199,7 +199,7 @@ contract ZkSanctionsWrapperTest is Test {
 
     // ── source leg: the to is the rail's adapter, a conduit ──────────────────────────────────────────
 
-    function test_source_une_seule_preuve_celle_du_payeur_quand_l_adaptateur_est_un_conduit() public {
+    function test_source_a_single_proof_the_payers_when_the_adapter_is_a_conduit() public {
         _cfg(WSRC, false, false);
         pol.setConduit(WSRC, ADAPTER, true);
         bytes memory ctx = _ctx(_one("wrapper-source-from.json"), false);
@@ -209,24 +209,24 @@ contract ZkSanctionsWrapperTest is Test {
         assertEq(uint8(r), uint8(IPolicy.PolicyResult.Continue));
     }
 
-    function test_source_sans_declarer_le_conduit_l_adaptateur_est_crible_comme_une_partie() public {
+    function test_source_without_declaring_the_conduit_the_adapter_is_screened_as_a_party() public {
         _cfg(WSRC, false, false); // the adapter is not declared a conduit: two proofs are due
         bytes memory ctx = _ctx(_one("wrapper-source-from.json"), false);
-        _refus(string.concat(P, "no sanctions proof supplied"));
+        _refusal(string.concat(P, "no sanctions proof supplied"));
         _run(WSRC, A1, ADAPTER, AMOUNT, ctx);
     }
 
-    function test_source_la_preuve_du_payeur_ne_vaut_pas_pour_un_autre_payeur() public {
+    function test_source_the_payers_proof_does_not_hold_for_another_payer() public {
         _cfg(WSRC, false, false);
         pol.setConduit(WSRC, ADAPTER, true);
         bytes memory ctx = _ctx(_one("wrapper-source-from.json"), false);
-        _refus(string.concat(P, "SAN01 sanctions proof is not valid for this transfer"));
+        _refusal(string.concat(P, "SAN01 sanctions proof is not valid for this transfer"));
         _run(WSRC, address(0xA2), ADAPTER, AMOUNT, ctx);
     }
 
     // ── arrival leg: the from is the composer, a conduit; amount in a range ───────────────────────────
 
-    function test_arrivee_une_seule_preuve_celle_du_beneficiaire_quand_le_composeur_est_un_conduit() public {
+    function test_arrival_a_single_proof_the_beneficiarys_when_the_composer_is_a_conduit() public {
         _cfg(WARR, true, false);
         pol.setConduit(WARR, COMPOSER, true);
         bytes memory ctx = _ctx(_one("wrapper-arrival-to.json"), true);
@@ -236,33 +236,33 @@ contract ZkSanctionsWrapperTest is Test {
         assertEq(uint8(r), uint8(IPolicy.PolicyResult.Continue));
     }
 
-    function test_arrivee_montant_hors_de_la_fourchette_attestee_est_refuse() public {
+    function test_arrival_an_amount_outside_the_attested_range_is_refused() public {
         _cfg(WARR, true, false);
         pol.setConduit(WARR, COMPOSER, true);
         bytes memory ctx = _ctx(_one("wrapper-arrival-to.json"), true);
-        _refus(string.concat(P, "amount outside the attested range"));
+        _refusal(string.concat(P, "amount outside the attested range"));
         _run(WARR, COMPOSER, B1, MAX + 1, ctx);
     }
 
-    function test_arrivee_sans_attestation_de_fourchette_est_refuse() public {
+    function test_arrival_without_a_range_attestation_is_refused() public {
         _cfg(WARR, true, false);
         pol.setConduit(WARR, COMPOSER, true);
         bytes memory ctx = _ctx(_one("wrapper-arrival-to.json"), false);
-        _refus(string.concat(P, "no range attestation supplied"));
+        _refusal(string.concat(P, "no range attestation supplied"));
         _run(WARR, COMPOSER, B1, IN_RANGE, ctx);
     }
 
-    function test_arrivee_la_preuve_d_un_autre_beneficiaire_est_refusee() public {
+    function test_arrival_the_proof_of_another_beneficiary_is_refused() public {
         _cfg(WARR, true, false);
         pol.setConduit(WARR, COMPOSER, true);
         bytes memory ctx = _ctx(_one("wrapper-arrival-to.json"), true);
-        _refus(string.concat(P, "SAN01 sanctions proof is not valid for this transfer"));
+        _refusal(string.concat(P, "SAN01 sanctions proof is not valid for this transfer"));
         _run(WARR, COMPOSER, address(0xB2), IN_RANGE, ctx);
     }
 
     // ── two lists, two parties, range (public list and an institution's list) ──────────────────────────
 
-    function test_deux_listes_quatre_preuves_passent_en_fourchette() public {
+    function test_two_lists_four_proofs_pass_in_a_range() public {
         _cfg(WARR, true, true);
         uint256 g = gasleft();
         IPolicy.PolicyResult r = _run(WARR, A1, B1, IN_RANGE, _ctx(_four(), true));
@@ -270,62 +270,62 @@ contract ZkSanctionsWrapperTest is Test {
         assertEq(uint8(r), uint8(IPolicy.PolicyResult.Continue));
     }
 
-    function test_deuxieme_liste_alteree_nomme_SAN02() public {
+    function test_an_altered_second_list_names_SAN02() public {
         _cfg(WARR, true, true);
         ComplianceTypes.AttestationItem[] memory z = _four();
         z[3].r = bytes32(uint256(z[3].r) ^ 1);
-        _refus(string.concat(P, "SAN02 sanctions proof is not valid for this transfer"));
+        _refusal(string.concat(P, "SAN02 sanctions proof is not valid for this transfer"));
         _run(WARR, A1, B1, IN_RANGE, _ctx(z, true));
     }
 
-    function test_racine_de_la_liste_privee_perimee_nomme_SAN02() public {
+    function test_a_stale_root_of_the_private_list_names_SAN02() public {
         _cfg(WARR, true, true);
         bytes memory ctx = _ctx(_four(), true);
         vm.warp(block.timestamp + 24 hours + 1);
         vm.prank(PUB_PUBLISHER);
         pubReg.publish(pubList, vm.parseJsonBytes32(vm.readFile(string.concat(DIR, "root.json")), ".racine"), 2);
-        _refus(string.concat(P, "SAN02 sanctions root is stale"));
+        _refusal(string.concat(P, "SAN02 sanctions root is stale"));
         _run(WARR, A1, B1, IN_RANGE, ctx);
     }
 
-    function test_racine_remplacee_invalide_la_preuve() public {
+    function test_a_replaced_root_invalidates_the_proof() public {
         _cfg(WARR, true, true);
         bytes memory ctx = _ctx(_four(), true);
         vm.warp(block.timestamp + 2 hours);
         vm.prank(FI_SG);
         privReg.publish(privList, keccak256("updated list"), 2);
-        _refus(string.concat(P, "SAN02 sanctions proof is not valid for this transfer"));
+        _refusal(string.concat(P, "SAN02 sanctions proof is not valid for this transfer"));
         _run(WARR, A1, B1, IN_RANGE, ctx);
     }
 
     // ── conduits, items and configuration ───────────────────────────────────────────────────────────
 
-    function test_deux_conduits_aucune_partie_a_cribler() public {
+    function test_two_conduits_no_party_to_screen() public {
         _cfg(WSRC, false, false);
         pol.setConduit(WSRC, ADAPTER, true);
         pol.setConduit(WSRC, COMPOSER, true);
         assertEq(uint8(_run(WSRC, COMPOSER, ADAPTER, AMOUNT, hex"")), uint8(IPolicy.PolicyResult.Continue));
     }
 
-    function test_un_wrapper_non_configure_n_est_pas_l_objet_de_la_politique() public view {
+    function test_an_unconfigured_wrapper_is_not_the_subject_of_the_policy() public view {
         assertEq(uint8(_run(address(0x99), A1, B1, AMOUNT, hex"")), uint8(IPolicy.PolicyResult.Continue));
     }
 
-    function test_sans_liste_configuree_rien_ne_passe() public {
+    function test_without_a_configured_list_nothing_passes() public {
         pol.setConfig(WDIR, false);
-        _refus(string.concat(P, "no list configured"));
+        _refusal(string.concat(P, "no list configured"));
         _run(WDIR, A1, B1, AMOUNT, _direct());
     }
 
-    function test_un_item_kind_2_au_code_de_l_attestation_signee_n_est_pas_pris_pour_une_preuve() public {
+    function test_a_kind_2_item_with_the_signed_attestation_code_is_not_taken_for_a_proof() public {
         _cfg(WDIR, false, false);
         ComplianceTypes.AttestationItem[] memory z = _two("wrapper-direct-from.json", "wrapper-direct-to.json");
         z[0].sig.checkCode = "sanctions-screening";
-        _refus(string.concat(P, "SAN01 sanctions proof is not valid for this transfer")); // the usurped item is ignored: the ranks shift
+        _refusal(string.concat(P, "SAN01 sanctions proof is not valid for this transfer")); // the usurped item is ignored: the ranks shift
         _run(WDIR, A1, B1, AMOUNT, _ctx(z, false));
     }
 
-    function test_seul_le_proprietaire_configure() public {
+    function test_only_the_owner_configures() public {
         vm.startPrank(address(0x77));
         vm.expectRevert(AtelierZkSanctionsWrapperPolicy.NotOwner.selector);
         pol.setConfig(WDIR, false);
@@ -336,7 +336,7 @@ contract ZkSanctionsWrapperTest is Test {
         vm.stopPrank();
     }
 
-    function test_seul_le_gestionnaire_consomme() public {
+    function test_only_the_manager_consumes() public {
         _cfg(WDIR, false, false);
         vm.expectRevert(AtelierZkSanctionsWrapperPolicy.Unauthorized.selector);
         pol.postRun(address(0), WDIR, bytes4(0), _params(A1, B1, AMOUNT), _direct());

@@ -81,12 +81,12 @@ this.
 Read-only replays of the demonstration on the public test networks need only Node 18 or later, a network connection and no key:
 
 ```
-node scripts/ci/tous.mjs --rapide          # offline: fingerprints, licences, tracker schema (about 1 second)
+node scripts/ci/all.mjs --fast          # offline: fingerprints, licences, tracker schema (about 1 second)
 node scripts/demo/wiring-check.mjs         # the LayerZero pathway read back from both chains (about 3 seconds)
 node scripts/demo/corridor-fx-e2e.mjs      # every demonstration transaction re-read live (about 25 seconds)
 ```
 
-Expected: the first prints `surface propre` and `aucun refus`; the second ends with `0 difference`; the third ends with
+Expected: the first prints `surface clean` and `no refusal`; the second ends with `0 difference`; the third ends with
 `result : every check was made and passed` and exit code 0. Exit code 3 means a check could not be made because an
 endpoint did not serve old blocks: pass your own node with `--rpc-sepolia` and `--rpc-arbitrum`. Details and the meaning
 of each check: `RUNBOOK.md`.
@@ -115,9 +115,9 @@ Orchestrator (PvP), described by reference only: no ABI, interface or tracker fo
 | `scripts/` | the deploy scripts (`Deploy*.s.sol`, `ReplaceMarketGate.s.sol`, `Admit.s.sol`, `Control.s.sol`, `TrustSigners.s.sol`), `with-key.mjs` (signs with keys read by name, never on a command line), `export-abi.mjs`, `verifier-bytecode.mjs` and `check-bytecode-corridor.mjs` (deployed code against source), `fetch-corridor-deps.mjs` (the corridor's pinned third-party code), and the offline gates in `scripts/ci/` | AGPL-3.0 |
 | `sdk/` | TypeScript SDK `programmable-compliance-toolkit` | AGPL-3.0 |
 | `examples/` | `corridor-fx/` holds the operational runners of the cross-chain FX corridor (the live pass and its launcher, the reset, the pool calibration and recentering, the keepers of the sanctions root and of the vLEI bindings, the tracker updates) and its recorded results, all on public test networks | AGPL-3.0, results as data |
-| `test-layerzero/` | the cross-chain FX corridor: its contracts (wrappers, adapters, composer, return receiver, policies), deploy and wiring scripts and tests, built with `FOUNDRY_PROFILE=lz`; `deployments-leg/` holds the corridor trackers the runners read. The tests that need LayerZero's own test harness are not here | MIT, trackers as data |
+| `test-layerzero/` | the cross-chain FX corridor: its contracts (wrappers, adapters, composer, return receiver, policies), deploy and wiring scripts and tests, built with `FOUNDRY_PROFILE=lz`; `deployments-leg/` holds the corridor trackers the runners read. The tests that need LayerZero's own test harness are not here | AGPL-3.0, trackers as data |
 | `vlei/`, `zk/` | the vLEI verification tooling (test ecosystem) and the sanctions circuit, its prover and its demonstration ceremony (`zk/sanctions/ceremony-output/`) | AGPL-3.0 |
-| `scripts/demo/`, `scripts/wiring/` | read-only replays on the public test networks, and the complete LayerZero wiring of a corridor adapter with its read-back | AGPL-3.0 or MIT, per file |
+| `scripts/demo/`, `scripts/wiring/` | read-only replays on the public test networks, and the complete LayerZero wiring of a corridor adapter with its read-back | AGPL-3.0 |
 | `docs/` | SDK notes and test vectors | AGPL-3.0 |
 | `references/` | upstream projects credited by reference, under their own licence | upstream |
 | `MANIFEST.json` | sha256 and licence of every ABI, interface, tracker and reference; the offline gate recomputes them. Source files carry their SPDX header | |
@@ -164,7 +164,7 @@ reference deployment). Each ledger is distinct; interoperability moves no asset 
 The contracts, tests and scripts are under **AGPL-3.0** (`LICENSE`). The two Groth16 verifiers in
 `contracts/verifiers-zk/` are generated from circuits published under **GPL-3.0** and stay under it
 (`contracts/verifiers-zk/LICENSE`); the rest of the repository reaches them only through the `IZkVerifier`
-interface, so an integrator can install their own verifiers without taking that licence. The cross-chain FX corridor sources in `test-layerzero/` are our own permissive code, under **MIT**.
+interface, so an integrator can install their own verifiers without taking that licence. The cross-chain FX corridor sources in `test-layerzero/` are our own code, under **AGPL-3.0**.
 LayerZero is consumed through its permissive messaging layer, fetched at its pinned commit and never copied here. The per-file licence is
 recorded in `MANIFEST.json`. No file here is under a non-redistributable licence (BUSL-1.1, LZBL-1.2,
 UNLICENSED).

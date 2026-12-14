@@ -44,9 +44,9 @@ const quoter = new Contract(dst.uniswapV3Canonical.QuoterV2, QUOTER_ABI, provide
 const wraps = [c.wEURX_reception_PolicyWrapper, c.wSGDX_delivery_PolicyWrapper];
 const f = (x) => formatUnits(x, 18);
 
-async function cote(nom, appel) {
-  try { const r = await appel(); return { route: nom, out: r[0], gas: Number(r[3]) }; }
-  catch (e) { return { route: nom, out: null, erreur: String(e.shortMessage || e.message).slice(0, 120) }; }
+async function cote(name, appel) {
+  try { const r = await appel(); return { route: name, out: r[0], gas: Number(r[3]) }; }
+  catch (e) { return { route: name, out: null, error: String(e.shortMessage || e.message).slice(0, 120) }; }
 }
 
 async function main() {
@@ -59,10 +59,10 @@ async function main() {
   const path = solidityPacked(['address', 'uint24', 'address', 'uint24', 'address'], [eurx, FEE_EUR_USD, usdx, FEE_USD_SGD, sgdx]);
   const quotes = [
     await cote(0, () => quoter.quoteExactInputSingle.staticCall({ tokenIn: eurx, tokenOut: sgdx, amountIn: AMOUNT, fee: FEE_DIRECT, sqrtPriceLimitX96: 0n }, OV)),
-    usdx ? await cote(1, () => quoter.quoteExactInput.staticCall(path, AMOUNT, OV)) : { route: 1, out: null, erreur: 'USDX absent from the tracer' },
+    usdx ? await cote(1, () => quoter.quoteExactInput.staticCall(path, AMOUNT, OV)) : { route: 1, out: null, error: 'USDX absent from the tracer' },
   ];
   const ok = quotes.filter((q) => q.out !== null);
-  if (ok.length === 0) throw new Error('no route quotes: ' + JSON.stringify(quotes.map((q) => q.erreur)));
+  if (ok.length === 0) throw new Error('no route quotes: ' + JSON.stringify(quotes.map((q) => q.error)));
   // best output; on a tie, direct (lowest index).
   const meilleure = ok.reduce((a, b) => (b.out > a.out ? b : a));
   const best = FORCE === null ? meilleure : ok.find((q) => q.route === Number(FORCE));
@@ -71,15 +71,15 @@ async function main() {
   const minOut = best.out - (best.out * TOL_BPS) / 10000n;
   const raisonBase = other
     ? `route ${best.route} returns ${f(best.out)} SGDX against ${f(other.out)} for route ${other.route} (gap ${(Number(best.out - other.out) / Number(other.out) * 1e4).toFixed(2)} bps)`
-    : `only route ${best.route} quotes (${quotes.find((q) => q.route !== best.route)?.erreur})`;
+    : `only route ${best.route} quotes (${quotes.find((q) => q.route !== best.route)?.error})`;
   const raison = FORCE === null ? raisonBase : `FORCED (route ${FORCE}) ; the rule would have taken route ${meilleure.route} : ${raisonBase}`;
 
   console.log(`[${at.slice(11, 19)}Z] quoting ${f(AMOUNT)} EURX`);
-  for (const q of quotes) console.log(`  route ${q.route} ${q.route === 0 ? 'direct EURX/SGDX      ' : 'pivot EURX/USDX/SGDX '}: ${q.out === null ? 'DROPPED (' + q.erreur + ')' : f(q.out) + ' SGDX  (estimated gas ' + q.gas + ')'}`);
+  for (const q of quotes) console.log(`  route ${q.route} ${q.route === 0 ? 'direct EURX/SGDX      ' : 'pivot EURX/USDX/SGDX '}: ${q.out === null ? 'DROPPED (' + q.error + ')' : f(q.out) + ' SGDX  (estimated gas ' + q.gas + ')'}`);
   console.log(`  choice : route ${best.route}. ${raison}. floor ${f(minOut)} SGDX (-${TOL_BPS} bps).`);
   console.log('PC_FX_ROUTE=' + JSON.stringify({
     at, amountIn: AMOUNT.toString(), route: best.route, forcee: FORCE !== null, convertAmount: best.out.toString(), minOut: minOut.toString(), tolBps: Number(TOL_BPS), raison,
-    quotes: quotes.map((q) => ({ route: q.route, out: q.out === null ? null : q.out.toString(), gas: q.gas ?? null, erreur: q.erreur ?? null })),
+    quotes: quotes.map((q) => ({ route: q.route, out: q.out === null ? null : q.out.toString(), gas: q.gas ?? null, error: q.error ?? null })),
   }));
 }
 main().catch((e) => { console.error('Fatal:', e.message); process.exit(1); });

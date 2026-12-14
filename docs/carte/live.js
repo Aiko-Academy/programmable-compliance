@@ -1,5 +1,5 @@
-// The pure decisions of the corridor map played live (owner, 2026-11-10: « faire fonctionner de bout en bout la démo
-// programmable compliance avec layerzero », prompt 15): when the page plays live, what an answer to its POST means, how the
+// The pure decisions of the corridor map played live (owner, 2026-11-10: "make the programmable compliance with layerzero
+// demo work end to end", prompt 15): when the page plays live, what an answer to its POST means, how the
 // service's end of pass becomes explorer links, where the replay lives. No DOM, no import: run.js uses it in the browser,
 // run.test.mjs under node --test.
 

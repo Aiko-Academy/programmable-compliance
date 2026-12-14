@@ -37,7 +37,7 @@ export interface BookSources {
   corridor?: { tracer: Tracer; payer: string | null } | null;
 }
 interface Tracer {
-  parties: { adresses: { payeur?: string; beneficiaire?: string } };
+  parties: { addresses: { payer?: string; beneficiary?: string } };
   source: { chainId: number; contracts: Record<string, string> };
   destination: { chainId: number; contracts: Record<string, string> };
 }
@@ -134,7 +134,7 @@ function corridorRows(c: { tracer: Tracer; payer: string | null } | null): BookS
   if (!c) return [];
   const t = c.tracer, s = t.source.contracts, d = t.destination.contracts, E = EUR_JURISDICTION, G = SGD_JURISDICTION;
   const src = Number(t.source.chainId), dst = Number(t.destination.chainId);
-  const payer = c.payer ?? t.parties.adresses.payeur;
+  const payer = c.payer ?? t.parties.addresses.payer;
   const r: [string, number, string, string, string | undefined, string, string | undefined][] = [
     [E, src, 'payer', 'French FI, payer', payer, 'EURX', s.EURX_TokenRep],
     [E, src, 'payer', 'French FI, payer', payer, 'wEURX', s.wEURX_PolicyWrapper],
@@ -146,8 +146,8 @@ function corridorRows(c: { tracer: Tracer; payer: string | null } | null): BookS
     [G, dst, 'pool-eu', 'EURX/USDX pool', d.pool_EURX_USDX_fee100, 'USDX', d.USDX_pivot_TokenRep],
     [G, dst, 'pool-us', 'USDX/SGDX pool', d.pool_SGDX_USDX_fee100, 'USDX', d.USDX_pivot_TokenRep],
     [G, dst, 'pool-us', 'USDX/SGDX pool', d.pool_SGDX_USDX_fee100, 'SGDX', d.SGDX_delivery_TokenRep],
-    [G, dst, 'payee', 'Singapore FI, payee', t.parties.adresses.beneficiaire, 'wSGDX', d.wSGDX_delivery_PolicyWrapper],
-    [G, dst, 'payee', 'Singapore FI, payee', t.parties.adresses.beneficiaire, 'SGDX', d.SGDX_delivery_TokenRep],
+    [G, dst, 'payee', 'Singapore FI, payee', t.parties.addresses.beneficiary, 'wSGDX', d.wSGDX_delivery_PolicyWrapper],
+    [G, dst, 'payee', 'Singapore FI, payee', t.parties.addresses.beneficiary, 'SGDX', d.SGDX_delivery_TokenRep],
   ];
   return r.filter(([, , , , a, , tk]) => ok(a) && ok(tk)).map(([ledger, chainId, holder, role, address, symbol, token]) => ({ ledger, chainId, holder, role, address: address as string, symbol, token: token as string }));
 }

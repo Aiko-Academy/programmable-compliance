@@ -1,41 +1,41 @@
-# Corridor FX : reprise d'un message LayerZero en echec
+# Corridor FX : replay of a failed LayerZero message
 
-Interne (atelier). Ecrit le 2026-10-18 (lot 7 du prompt de durcissement). Cible : les demos Sepolia et Arbitrum Sepolia.
+Internal (workshop). Written on 2026-10-18 (lot 7 of the hardening prompt). Target: the Sepolia and Arbitrum Sepolia demos.
 
-## Ce que la supervision voit
+## What the supervision sees
 
-`node examples/corridor-fx/garde-lz.mjs --textfile <chemin>` lit les deux canaux du corridor (traceur
-`fx-corridor.json`) et ecrit deux compteurs au format texte Prometheus.
+`node examples/corridor-fx/lz-guard.mjs --textfile <path>` reads the corridor's two channels (tracker
+`fx-corridor.json`) and writes two counters in Prometheus text format.
 
-| compteur | sens | seuil |
+| counter | meaning | threshold |
 |---|---|---|
-| `pc_lz_pending_messages` | messages recus par l'endpoint mais non executes (`inboundNonce` moins `lazyInboundNonce`) | tout ce qui est au-dessus de 0 bloque le canal |
-| `pc_lz_receive_alerts` | evenements `LzReceiveAlert` vers l'OApp sur la fenetre de blocs | un evenement ancien et repris reste visible : lire la cause, pas seulement le compteur |
+| `pc_lz_pending_messages` | messages received by the endpoint but not executed (`inboundNonce` minus `lazyInboundNonce`) | anything above 0 blocks the channel |
+| `pc_lz_receive_alerts` | `LzReceiveAlert` events towards the OApp over the block window | an old and replayed event stays visible: read the cause, not only the counter |
 
-Code de sortie 1 si l'un des deux est non nul. Les RPC se lisent par nom dans `.env.local` (`PC_ENV_DIR` depuis un worktree).
+Exit code 1 if either is non-null. The RPCs read by name in `.env.local` (`PC_ENV_DIR` from a worktree).
 
-## Qui rejoue, avec quoi
+## Who replays, with what
 
-Rejouer est permissionless : n'importe quelle adresse appelle l'endpoint, il n'y a pas de role a obtenir.
+Replaying is permissionless: any address calls the endpoint, there is no role to obtain.
 
-| etape en echec | appel | gaz et valeur |
+| failed step | call | gas and value |
 |---|---|---|
-| `lzReceive` (adaptateur de reception ou source) | `endpoint.lzReceive(origin, receiver, guid, message, extraData)` | au moins 1 380 000 (mesure du 2026-10-17 : 919 673 necessaires, 1,5 de marge) |
-| `lzCompose` (composeur, recepteur de retour) | `endpoint.lzCompose(from, to, guid, index, message, extraData)` | au moins 7 000 000 (rejoue a 7 M, OutOfGas a 3,5 M) |
+| `lzReceive` (reception or source adapter) | `endpoint.lzReceive(origin, receiver, guid, message, extraData)` | at least 1 380 000 (measure of 2026-10-17: 919 673 needed, 1.5 margin) |
+| `lzCompose` (composer, return receiver) | `endpoint.lzCompose(from, to, guid, index, message, extraData)` | at least 7 000 000 (replayed at 7 M, OutOfGas at 3.5 M) |
 
-L'`origin`, le `guid` et le `message` se lisent dans l'evenement `LzReceiveAlert` (ou `ComposeSent` pour un compose).
-Rejouer avec le gaz de l'envoi d'origine reproduit l'echec : le gaz de reprise se choisit, il ne se herite pas.
+The `origin`, the `guid` and the `message` read in the `LzReceiveAlert` event (or `ComposeSent` for a compose).
+Replaying with the original send's gas reproduces the failure: the replay gas is chosen, it is not inherited.
 
-## Prevenir
+## Prevent
 
-- Un retour dont les options portent moins que le plancher est refuse par `returnToSource` (`GasBelowMinimum`, avec les
-  chiffres). Le plancher est une valeur immuable du composeur (`minReturnReceiveGas`, `minReturnComposeGas`).
-- Un envoi aller prend ses options des options imposees de l'adaptateur (`WireLZ`) : relire `WireLZ.check()` apres
-  toute modification du gaz de la politique (la preuve de sanctions du lot 6 ajoutera du gaz au compose).
-- Un compose venu d'ailleurs que de l'endpoint, ou d'un OApp autre que l'adaptateur, est refuse avant tout changement
-  d'etat (`OnlyEndpoint`, `OnlyAdapter`), temoins `ComposerGuards.t.sol`.
+- A return whose options carry less than the floor is refused by `returnToSource` (`GasBelowMinimum`, with the
+  figures). The floor is an immutable value of the composer (`minReturnReceiveGas`, `minReturnComposeGas`).
+- An outbound send takes its options from the adapter's enforced options (`WireLZ`): re-read `WireLZ.check()` after
+  any change of the policy's gas (the lot 6 sanctions proof will add gas to the compose).
+- A compose from elsewhere than the endpoint, or from an OApp other than the adapter, is refused before any state
+  change (`OnlyEndpoint`, `OnlyAdapter`), witnesses `ComposerGuards.t.sol`.
 
-## Limite
+## Limit
 
-La garde constate, elle ne rejoue pas. Un message stocke bloque le canal tant qu'une adresse ne l'a pas rejoue ou
-ignore (`skip`, reserve au delegue de l'OApp). Ce runbook n'a ete joue que sur le cas du cycle 1 du retour.
+The guard observes, it does not replay. A stored message blocks the channel until an address replays or
+ignores it (`skip`, reserved to the OApp's delegate). This runbook was played only on the cycle 1 return case.

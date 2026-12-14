@@ -367,7 +367,7 @@ function envNames(code) {
 function rowCodeOf(script) {
   const code = SOURCES_OF[script].map((rel) => withoutComments(read(rel))).join('\n');
   if (script === PV) {
-    const old = functionsOf(code).filter((f) => f.name === 'poser' || f.name === 'retirer').map((f) => f.name);
+    const old = functionsOf(code).filter((f) => f.name === 'place' || f.name === 'withdraw').map((f) => f.name);
     assert.deepEqual(old, [], `PoseVlei.s.sol still holds ${old.join(' and ')}`);
   }
   return code;
@@ -593,18 +593,18 @@ test('T5c: COUNT is the literal 3 on the three gate rows and nowhere else', asyn
   }
 });
 
-test('T5d: ACCOUNT is the private tracker\'s parties.adresses.payeur on Sepolia and .beneficiaire on Arbitrum, in EIP-55 form', async () => {
+test('T5d: ACCOUNT is the private tracker\'s parties.addresses.payer on Sepolia and .beneficiary on Arbitrum, in EIP-55 form', async () => {
   const T = await table();
   for (const row of [...T.ROWS, ...T.CHECKS]) {
     const env = await envOf(T, row);
     if (!['identity-source', 'identity-dest'].includes(row.id)) assert.ok(!('ACCOUNT' in env), `${row.id} builds ACCOUNT`);
   }
-  const edited = ctxOf((c) => { c.privateTracker.parties.adresses.payeur = lc(VERIFIER_SEP); });
-  assert.equal((await envOf(T, rowOf(T, 'identity-source'), edited)).ACCOUNT, VERIFIER_SEP, 'identity-source follows .payeur');
-  assert.equal((await envOf(T, rowOf(T, 'identity-dest'), edited)).ACCOUNT, BENEFICIARY, 'identity-dest does not read .payeur');
-  const edited2 = ctxOf((c) => { c.privateTracker.parties.adresses.beneficiaire = MIRROR_TWO; });
-  assert.equal((await envOf(T, rowOf(T, 'identity-dest'), edited2)).ACCOUNT, MIRROR_TWO, 'identity-dest follows .beneficiaire');
-  assert.equal((await envOf(T, rowOf(T, 'identity-source'), edited2)).ACCOUNT, PAYER, 'identity-source does not read .beneficiaire');
+  const edited = ctxOf((c) => { c.privateTracker.parties.addresses.payer = lc(VERIFIER_SEP); });
+  assert.equal((await envOf(T, rowOf(T, 'identity-source'), edited)).ACCOUNT, VERIFIER_SEP, 'identity-source follows .payer');
+  assert.equal((await envOf(T, rowOf(T, 'identity-dest'), edited)).ACCOUNT, BENEFICIARY, 'identity-dest does not read .payer');
+  const edited2 = ctxOf((c) => { c.privateTracker.parties.addresses.beneficiary = MIRROR_TWO; });
+  assert.equal((await envOf(T, rowOf(T, 'identity-dest'), edited2)).ACCOUNT, MIRROR_TWO, 'identity-dest follows .beneficiary');
+  assert.equal((await envOf(T, rowOf(T, 'identity-source'), edited2)).ACCOUNT, PAYER, 'identity-source does not read .beneficiary');
 });
 
 test('T5e: CONDUITS, VERIFIERS, KEYS and THRESHOLDS come only from the discovery file; THRESHOLDS may be empty', async () => {
@@ -955,12 +955,12 @@ test('T9: a wiring side with zero or two required DVNs not named LayerZero Labs 
 test('T9: a party or a predecessor that is not an address is refused (tracker, pin), the value never shown', async () => {
   const T = await table();
   const keyShaped = ['0x', randomBytes(16).toString('hex'), randomBytes(16).toString('hex')].join('');
-  await assertRefused(T, () => T.resolveEnv(rowOf(T, 'identity-source'), ctxOf((c) => { c.privateTracker.parties.adresses.payeur = keyShaped; })),
-    'tracker', [/payeur/], [keyShaped, keyShaped.slice(2, 18)]);
-  await assertRefused(T, () => T.resolveEnv(rowOf(T, 'identity-dest'), ctxOf((c) => { c.privateTracker.parties.adresses.beneficiaire = `BANK SG ${BENEFICIARY}`; })),
-    'tracker', [/beneficiaire/], ['BANK SG']);
-  await assertRefused(T, () => T.resolveEnv(rowOf(T, 'identity-dest'), ctxOf((c) => { delete c.privateTracker.parties.adresses.beneficiaire; })),
-    'tracker', [/beneficiaire/]);
+  await assertRefused(T, () => T.resolveEnv(rowOf(T, 'identity-source'), ctxOf((c) => { c.privateTracker.parties.addresses.payer = keyShaped; })),
+    'tracker', [/payer/], [keyShaped, keyShaped.slice(2, 18)]);
+  await assertRefused(T, () => T.resolveEnv(rowOf(T, 'identity-dest'), ctxOf((c) => { c.privateTracker.parties.addresses.beneficiary = `BANK SG ${BENEFICIARY}`; })),
+    'tracker', [/beneficiary/], ['BANK SG']);
+  await assertRefused(T, () => T.resolveEnv(rowOf(T, 'identity-dest'), ctxOf((c) => { delete c.privateTracker.parties.addresses.beneficiary; })),
+    'tracker', [/beneficiary/]);
   await assertRefused(T, () => T.resolveEnv(rowOf(T, 'dest-wrap-sgd'), ctxOf((c) => { c.pin.predecessor[ARB].WRAP_SGD = '0xbeef'; })),
     'pin', [/WRAP_SGD/], ['0xbeef']);
   await assertRefused(T, () => T.resolveEnv(rowOf(T, 'identity-source'), ctxOf((c) => { c.pin.predecessor[SEP].IDS_SRC = null; })),

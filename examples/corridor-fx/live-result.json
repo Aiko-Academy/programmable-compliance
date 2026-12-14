@@ -279,10 +279,10 @@
     "setup": "demonstration ceremony",
     "screened_parties": {
       "source": [
-        "payeur"
+        "payer"
       ],
       "arrival": [
-        "beneficiaire"
+        "beneficiary"
       ]
     },
     "conduits": "source adapter, return receiver, composer",

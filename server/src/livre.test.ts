@@ -55,7 +55,7 @@ test('payment-1b: wraps and legs on the International ledger, each holder its to
 
 test('corridor: the tracer names every row on the two jurisdictional ledgers, the payer the host runs with', () => {
   const T = {
-    parties: { adresses: { payeur: A(61), beneficiaire: A(62) } },
+    parties: { addresses: { payer: A(61), beneficiary: A(62) } },
     source: { chainId: 11155111, contracts: { EURX_TokenRep: A(70), wEURX_PolicyWrapper: A(71), SRC_ADAPTER_FX: A(72) } },
     destination: { chainId: 421614, contracts: { EURX_reception_TokenRep: A(80), SGDX_delivery_TokenRep: A(81), USDX_pivot_TokenRep: A(82), wSGDX_delivery_PolicyWrapper: A(83),
       RECV_ADAPTER_EUR: A(84), pool_EURX_SGDX: A(85), pool_EURX_USDX_fee100: A(86), pool_SGDX_USDX_fee100: A(87) } },

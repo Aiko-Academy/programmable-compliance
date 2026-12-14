@@ -522,7 +522,7 @@ async function pump() {
     const o = postOutcome(status, j);
     if (o.kind === 'accepted') { busyZone = null; dispatch({ type: 'accepted', runId: o.runId }); return flushHost(o.runId); }
     if (o.kind === 'busy') { busyZone = p.zone; state = reduce(state, { type: 'busy' }); render(); retryAt = Date.now() + 4000; setTimeout(() => void pump(), 4000); return; }
-    // the write routes answer the demo network only (settlement-node: the host garde-routes-noeud, 2026-10-26; PC-pc lz: runs:
+    // the write routes answer the demo network only (settlement-node: the host guard-routes-node, 2026-10-26; PC-pc lz: runs:
     // the service's guard, 2026-11-10), or the host has no runner: say so, and offer the replay instead of a status code
     if (o.kind === 'replay') {
       const rp = document.getElementById('replay');

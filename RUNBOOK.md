@@ -11,7 +11,7 @@ Enable the gates once per clone, then run the offline gate:
 
 ```
 git config core.hooksPath .githooks
-node scripts/ci/tous.mjs --rapide
+node scripts/ci/all.mjs --fast
 ```
 
 The gate (`scripts/ci/check-handoff.mjs`) recomputes the sha256 of every published artifact against

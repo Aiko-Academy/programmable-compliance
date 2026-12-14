@@ -1,5 +1,5 @@
-/* What sits on the drawing grows with it (owner, 2026-11-14, PC-pc prompt 19, gate G3; then 08:10 Paris: « les titres
-   sont trop gros », « il s'agissait juste d'augmenter cette zone », « harmoniser avec les autres pages projets »): the
+/* What sits on the drawing grows with it (owner, 2026-11-14, PC-pc prompt 19, gate G3; then 08:10 Paris: "the titles
+   are too big", "it was just a matter of enlarging this zone", "harmonise with the other project pages"): the
    zones' numbers and hints (the hint above its number since prompt 20, so it covers no coin) and the transaction links.
    The header, the view bar and the cards under the map keep the page's own sizes, the same on every project page
    (page.css). The drawing takes its sizes from ledger-views.js (table SZ). The same file byte for byte in PC-pc docs/carte

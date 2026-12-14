@@ -76,7 +76,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
 import { Wallet, getAddress } from 'ethers';
 
-const RACINE = join(dirname(fileURLToPath(import.meta.url)), '..');
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 // The umask this run was given (the red matrix runs the file by default and under umask 002): run-step, and what it
 // starts, runs under it. The fixture itself (its git calls and the files it writes) runs under 022: git writes an index,
 // a ref or a folder of objects with the umask's group bit (measured under umask 002, git 2.54.0), and a file or folder of
@@ -114,7 +114,7 @@ const randomAddress = () => getAddress('0x' + randomBytes(20).toString('hex'));
 
 // The pin's names (shared with R2b-1, whose tests fix the shape), each mapped to the private tracker's entry its
 // predecessor is copied from: the ten replaced contracts, then the reused ones the scripts read.
-const TRACKER = JSON.parse(readFileSync(join(RACINE, PRIVATE_TRACKER), 'utf8'));
+const TRACKER = JSON.parse(readFileSync(join(ROOT, PRIVATE_TRACKER), 'utf8'));
 const PIN_NAMES = {
   [SEPOLIA]: {
     side: 'source',
@@ -219,7 +219,7 @@ function packageDigest(dir) {
 
 /** ethers' closure in this worktree's package-lock.json: the lockfile keys, ethers first resolved from the top. */
 function ethersClosure() {
-  const lock = JSON.parse(readFileSync(join(RACINE, 'package-lock.json'), 'utf8'));
+  const lock = JSON.parse(readFileSync(join(ROOT, 'package-lock.json'), 'utf8'));
   const from = (at, name) => {
     for (let p = at; ;) {
       const key = `${p ? `${p}/` : ''}node_modules/${name}`;
@@ -248,7 +248,7 @@ function ethersClosure() {
  *  and `extra` package folders); the note and regenerate fields copied from this worktree's record when it has one. */
 function writeModulesRecord(tree, { extra = [] } = {}) {
   const p = join(tree, MODULES_RECORD);
-  const ours = join(RACINE, MODULES_RECORD);
+  const ours = join(ROOT, MODULES_RECORD);
   const record = existsSync(ours) ? JSON.parse(readFileSync(ours, 'utf8')) : { note: 'fixture', regenerate: 'npm ci --ignore-scripts && node scripts/fixture.mjs' };
   record.packages = {};
   for (const [key, version] of ethersClosure()) record.packages[key] = { version, digest: packageDigest(join(tree, key)) };
@@ -282,7 +282,7 @@ function pinFixture({ sourceCommit = null, successors = false } = {}) {
 let FILES = null;
 function worktreeFiles() {
   if (FILES) return FILES;
-  const r = spawnSync('git', ['-C', RACINE, 'ls-files', '-z', '--cached', '--others', '--exclude-standard'],
+  const r = spawnSync('git', ['-C', ROOT, 'ls-files', '-z', '--cached', '--others', '--exclude-standard'],
     { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: tmpdir(), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' } });
   if (r.status !== 0) throw new Error(`fixture: git ls-files failed: ${r.stderr}`);
   FILES = [...new Set(r.stdout.split('\0').filter(Boolean))].filter((p) => !p.startsWith('lib/') && !p.startsWith('node_modules/'));
@@ -329,7 +329,7 @@ function normalize(dir) {
  *  something to prove without the network), node_modules linked, and the pin file. */
 function copyTree(tree, pin) {
   for (const rel of worktreeFiles()) {
-    const src = join(RACINE, rel);
+    const src = join(ROOT, rel);
     if (!existsSync(src)) continue;
     const s = lstatSync(src);
     if (s.isDirectory()) continue; // a submodule's gitlink
@@ -350,7 +350,7 @@ function copyTree(tree, pin) {
     note: 'fixture of the run-step witness',
     dependencies: [{ name: 'fixture-dep', kind: 'npm', url: 'https://registry.example.invalid/fixture-dep.tgz', sha256: pinSha, tree: tree_, dest: 'lib/fixture-dep' }],
   }, null, 2) + '\n');
-  symlinkSync(join(RACINE, 'node_modules'), join(tree, 'node_modules'));
+  symlinkSync(join(ROOT, 'node_modules'), join(tree, 'node_modules'));
   writeFileSync(join(tree, PIN), JSON.stringify(pin, null, 2) + '\n');
   // R2b-3d: the records of what forge and node load, as this fixture lays them out (committed with the rest)
   writeSolcRecord(tree);
@@ -757,7 +757,7 @@ test('an unknown step is refused, and no PoseDurcie function is a step', async (
     // the delta's functions and PoseDurcie's own; ids drawn at run time in the step id form and checked to be no id of the
     // table (R2b-3d, the lead's item 16: they replace five former function names); absurd ids that an object lookup would
     // find on its prototype
-    const table = await import(pathToFileURL(join(RACINE, 'test-layerzero', 'run-step-table.mjs')).href);
+    const table = await import(pathToFileURL(join(ROOT, 'test-layerzero', 'run-step-table.mjs')).href);
     const known = new Set([...table.ROWS, ...table.CHECKS].map((r) => r.id));
     const drawn = [];
     while (drawn.length < 5) {
@@ -774,7 +774,7 @@ test('an unknown step is refused, and no PoseDurcie function is a step', async (
 });
 
 test('the step table names no PoseDurcie script', () => {
-  const p = join(RACINE, 'test-layerzero', 'run-step.mjs');
+  const p = join(ROOT, 'test-layerzero', 'run-step.mjs');
   assert.ok(existsSync(p), 'test-layerzero/run-step.mjs is absent');
   assert.ok(!readFileSync(p, 'utf8').includes('PoseDurcie'), 'run-step.mjs names PoseDurcie: its functions are outside the table');
 });
@@ -1933,9 +1933,9 @@ function plantModules(fx) {
   assert.ok(lstatSync(modules).isSymbolicLink(), 'fixture: node_modules is not the link copyTree makes');
   rmSync(modules); // the link, not its target
   mkdirSync(modules);
-  for (const name of readdirSync(join(RACINE, 'node_modules'))) {
+  for (const name of readdirSync(join(ROOT, 'node_modules'))) {
     if (name.startsWith('.')) continue; // npm's own lock file
-    cpSync(join(RACINE, 'node_modules', name), join(modules, name), { recursive: true });
+    cpSync(join(ROOT, 'node_modules', name), join(modules, name), { recursive: true });
   }
   const marker = join(fx.base, 'loaded');
   for (const build of ['lib.esm', 'lib.commonjs']) {
@@ -2299,7 +2299,7 @@ const ODD = 'lib/odd dep';
 /** The files of this worktree's checkout of the submodule `rel` as on disk (only the paths `only` names, when given), and
  *  the nested gitlinks its own index records. */
 function checkedOut(rel, only) {
-  const r = spawnSync('git', ['-C', join(RACINE, rel), 'ls-files', '-s', '-z'],
+  const r = spawnSync('git', ['-C', join(ROOT, rel), 'ls-files', '-s', '-z'],
     { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: tmpdir(), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' } });
   assert.equal(r.status, 0, `fixture: ${rel} is not a checked-out submodule of this worktree: ${r.stderr}`);
   const files = {}, nested = [];
@@ -2307,7 +2307,7 @@ function checkedOut(rel, only) {
     const m = /^(\d{6}) [0-9a-f]+ \d\t(.+)$/s.exec(entry);
     assert.ok(m && m[1] !== '120000', `fixture: ${rel} holds an entry this fixture does not copy: ${entry}`);
     if (m[1] === '160000') nested.push(m[2]);
-    else if (!only || only.includes(m[2])) files[m[2]] = { bytes: readFileSync(join(RACINE, rel, m[2])), mode: m[1] === '100755' ? 0o755 : 0o644 };
+    else if (!only || only.includes(m[2])) files[m[2]] = { bytes: readFileSync(join(ROOT, rel, m[2])), mode: m[1] === '100755' ? 0o755 : 0o644 };
   }
   if (only) assert.deepEqual(Object.keys(files).sort(), [...only].sort(), `fixture: ${rel} does not hold ${only.join(', ')}`);
   return { files, nested };
@@ -2376,7 +2376,7 @@ test('R1: a submodule not checked out, off its gitlink, with a flagged entry in 
     const forgeStd = checkedOut(FORGE_STD);
     const oz = checkedOut(OZ, ['.gitmodules', 'contracts/access/Ownable.sol', 'contracts/utils/Context.sol']);
     assert.ok(oz.nested.length > 0, `fixture: ${OZ} records no nested gitlink in this worktree`);
-    for (const n of oz.nested) assert.deepEqual(readdirSync(join(RACINE, OZ, n)), [], `fixture: ${OZ}/${n} is checked out in this worktree; the fixture leaves it empty`);
+    for (const n of oz.nested) assert.deepEqual(readdirSync(join(ROOT, OZ, n)), [], `fixture: ${OZ}/${n} is checked out in this worktree; the fixture leaves it empty`);
     const fs = addSubmodule(fx, FORGE_STD, forgeStd.files);
     const ozDir = addSubmodule(fx, OZ, oz.files, { nested: oz.nested });
     const odd = addSubmodule(fx, ODD, { 'src/Odd.sol': { bytes: '// SPDX-License-Identifier: MIT\npragma solidity 0.8.28;\n\ncontract Odd { uint256 x = 1; }\n', mode: 0o644 } }, { absorb: false });
@@ -2524,14 +2524,14 @@ test('R1: a submodule not checked out, off its gitlink, with a flagged entry in 
 // case is hidden from git status by an ignore rule: round 2's view lists nothing.
 test('R2: a top-level remappings.txt that git does not track, whatever its type, or an untracked entry directly under lib/ that scripts/corridor-deps.json does not name, is refused before any key, naming it; the three fetched dependency folders and a tracked remappings.txt are accepted', async (t) => {
   await withFixture({}, async (fx) => {
-    const pins = readFileSync(join(RACINE, 'scripts', 'corridor-deps.json'));
+    const pins = readFileSync(join(ROOT, 'scripts', 'corridor-deps.json'));
     const dests = JSON.parse(pins).dependencies.map((d) => d.dest).sort();
     assert.deepEqual(dests, ['lib/layerzero-v2', 'lib/oz4', 'lib/solidity-bytes-utils'], 'fixture: scripts/corridor-deps.json does not name the three folders');
     writeFileSync(join(fx.repo, 'scripts', 'corridor-deps.json'), pins);
     rmSync(join(fx.repo, 'lib', 'fixture-dep'), { recursive: true, force: true });
     for (const d of dests) {
-      assert.ok(existsSync(join(RACINE, d)), `fixture: ${d} is not fetched in this worktree (node scripts/fetch-corridor-deps.mjs)`);
-      cpSync(join(RACINE, d), join(fx.repo, d), { recursive: true, verbatimSymlinks: true });
+      assert.ok(existsSync(join(ROOT, d)), `fixture: ${d} is not fetched in this worktree (node scripts/fetch-corridor-deps.mjs)`);
+      cpSync(join(ROOT, d), join(fx.repo, d), { recursive: true, verbatimSymlinks: true });
     }
     fx.git(['add', 'scripts/corridor-deps.json']);
     fx.git(['commit', '-q', '--no-verify', '-m', "this repository's pins file"]);
@@ -3411,7 +3411,7 @@ test('R2b-3c item 5a: run from a linked worktree, its own git folder or the comm
   await withFixture({}, async (fx) => {
     const wt = join(fx.base, 'linked');
     fx.git(['worktree', 'add', '-q', '--detach', wt, 'HEAD']);
-    symlinkSync(join(RACINE, 'node_modules'), join(wt, 'node_modules'));
+    symlinkSync(join(ROOT, 'node_modules'), join(wt, 'node_modules'));
     mkdirSync(join(wt, 'lib'), { recursive: true });
     cpSync(join(fx.repo, 'lib', 'fixture-dep'), join(wt, 'lib', 'fixture-dep'), { recursive: true });
     normalize(fx.repo);
@@ -3814,7 +3814,7 @@ test("R2b-3c round 2, F1 run from a linked worktree: in its own git folder (.git
   await withFixture({}, async (fx) => {
     const wt = join(fx.base, 'linked');
     fx.git(['worktree', 'add', '-q', '--detach', wt, 'HEAD']);
-    symlinkSync(join(RACINE, 'node_modules'), join(wt, 'node_modules'));
+    symlinkSync(join(ROOT, 'node_modules'), join(wt, 'node_modules'));
     mkdirSync(join(wt, 'lib'), { recursive: true });
     cpSync(join(fx.repo, 'lib', 'fixture-dep'), join(wt, 'lib', 'fixture-dep'), { recursive: true });
     const own = git(wt, fx.home, ['rev-parse', '--absolute-git-dir']);
@@ -3982,7 +3982,7 @@ test("R2b-3c round 2, commondir as git reads it: run from a linked worktree whos
   await withFixture({}, async (fx) => {
     const wt = join(fx.base, 'linked');
     fx.git(['worktree', 'add', '-q', '--detach', wt, 'HEAD']);
-    symlinkSync(join(RACINE, 'node_modules'), join(wt, 'node_modules'));
+    symlinkSync(join(ROOT, 'node_modules'), join(wt, 'node_modules'));
     mkdirSync(join(wt, 'lib'), { recursive: true });
     cpSync(join(fx.repo, 'lib', 'fixture-dep'), join(wt, 'lib', 'fixture-dep'), { recursive: true });
     normalize(fx.repo);
@@ -4438,7 +4438,7 @@ test("R2b-3c round 3, (b): a folder of a checkout writable by group (775) is ref
 // without the new checks.
 import { getCreateAddress, id as hashOfText, AbiCoder } from 'ethers';
 
-const STEP_TABLE = join(RACINE, 'test-layerzero', 'fixtures', 'step-table');
+const STEP_TABLE = join(ROOT, 'test-layerzero', 'fixtures', 'step-table');
 const fromStepTable = (name) => JSON.parse(readFileSync(join(STEP_TABLE, name), 'utf8'));
 const TABLE_FIXTURE = {
   pin: fromStepTable('pin.json'), privateTracker: fromStepTable('private-tracker.json'),
@@ -5499,7 +5499,7 @@ const OFFICIAL_SOLC = {
 };
 
 test('R2b-3d item 1: test-layerzero/solc-pin.json records solc 0.8.28 for darwin-arm64, darwin-x64 and linux-x64, each with the sha256 its official list gives and that list\'s URL, and no other platform (the official linux-arm64 list has no 0.8.28)', () => {
-  const p = join(RACINE, SOLC_RECORD);
+  const p = join(ROOT, SOLC_RECORD);
   assert.ok(existsSync(p), `${SOLC_RECORD} does not exist in this worktree`);
   let record;
   assert.doesNotThrow(() => { record = JSON.parse(readFileSync(p, 'utf8')); }, `${SOLC_RECORD} is not JSON`);
@@ -5671,7 +5671,7 @@ test('R2b-3d item 2: run-step refuses, before any key and before any module of e
 function linkedWorktree(fx, name = 'linked') {
   const wt = join(fx.base, name);
   fx.git(['worktree', 'add', '-q', '--detach', wt, 'HEAD']);
-  symlinkSync(join(RACINE, 'node_modules'), join(wt, 'node_modules'));
+  symlinkSync(join(ROOT, 'node_modules'), join(wt, 'node_modules'));
   mkdirSync(join(wt, 'lib'), { recursive: true });
   cpSync(join(fx.repo, 'lib', 'fixture-dep'), join(wt, 'lib', 'fixture-dep'), { recursive: true });
   normalize(fx.repo);

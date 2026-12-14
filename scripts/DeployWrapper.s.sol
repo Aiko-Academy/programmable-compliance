@@ -77,6 +77,6 @@ contract DeployWrapper is Script {
         string memory out = vm.serializeAddress(j, "PolicyWrapper", address(wrapper));
         string memory path = string.concat("deployments/", vm.toString(block.chainid), "-", symbol, ".json");
         vm.writeJson(out, path);
-        console.log("ecrit", path);
+        console.log("written", path);
     }
 }

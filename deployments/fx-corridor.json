@@ -1,5 +1,5 @@
 {
-  "corridor": "FX cross-chain EURX -> SGDX (change reel au pivot d'arrivee par Uniswap V3)",
+  "corridor": "FX cross-chain EURX -> SGDX (real exchange at the arrival pivot by Uniswap V3)",
   "deployed": "2026-10-14",
   "generation": {
     "date": "2026-10-18",
@@ -40,15 +40,15 @@
       }
     }
   },
-  "note": "OFT EURX DEDIE au corridor FX (couple d'adapters propre) ; le corridor 1:1 des traceurs 11155111.json / 421614.json reste intact. Le change se fait a la destination dans le composeur, gate par la conformite. TokenRep de demonstration, PAS de monnaie de banque centrale.",
+  "note": "OFT EURX DEDICATED to the FX corridor (its own pair of adapters); the 1:1 corridor of the trackers 11155111.json / 421614.json stays intact. The exchange happens at the destination in the composer, gated by compliance. Demonstration TokenRep, NOT central bank money.",
   "reference_fx": {
     "pair": "EUR/SGD",
     "sgd_per_eur": 1.4699548386,
-    "source": "table de taux de reference d'aout 2026 (pivot USD) : EUR->USD 1.1600672375 x USD->SGD 1.2671290000",
-    "measured_quote": "pool calibre fee 0,01 % : 50 EURX -> 73.490124119750509285 SGDX = 1.469802 SGD/EUR (ecart -1.04 bps = le palier)"
+    "source": "August 2026 reference rate table (USD pivot): EUR->USD 1.1600672375 x USD->SGD 1.2671290000",
+    "measured_quote": "pool calibrated at fee 0.01 %: 50 EURX -> 73.490124119750509285 SGDX = 1.469802 SGD/EUR (gap -1.04 bps = the step)"
   },
   "calibration": {
-    "microstructure": "calquee EURC/USDC : pool neuf au palier 0,01 % initialise au prix de reference, liquidite CONCENTREE +/- 100 bps [-3953, -3753], fournie par les LP USUELS LP1 et LP2 (pas un self-mint deployeur)",
+    "microstructure": "modelled on EURC/USDC: fresh pool at the 0.01 % step initialised at the reference price, CONCENTRATED liquidity +/- 100 bps [-3953, -3753], provided by the USUAL LPs LP1 and LP2 (not a deployer self-mint)",
     "pool_EURX_SGDX_fee100": "0x224a6c394d6B5307964E18E6A43Bb3b7984fe9AD",
     "COMPOSER_ARBITRUM_FX_fee100": "0x36145Dd3E3b8f5dFa4b4044B1d80Ee5c5b9f356a",
     "LP1": "0x3210D96762DCb8c579057C03F4A8A5c198CABaBe",
@@ -112,7 +112,7 @@
     }
   },
   "lzEndpointV2": "0x6EDCE65403992e310A62460808c4b910D972f10f",
-  "pairing": "SRC_ADAPTER_FX.peers(40231) = RECV_ADAPTER_EUR ; RECV_ADAPTER_EUR.peers(40161) = SRC_ADAPTER_FX (verifie on-chain)",
+  "pairing": "SRC_ADAPTER_FX.peers(40231) = RECV_ADAPTER_EUR ; RECV_ADAPTER_EUR.peers(40161) = SRC_ADAPTER_FX (verified on-chain)",
   "demonstration_passes": {
     "note": "Live testnet transactions of the demonstration passes of the second generation, played on 2026-10-18 at 1000 EURX between named demonstration financial institutions (FI FR, FI SG1, FI SG2: demonstration labels, not central bank entities). This is data, not a reproducibility claim; it is verified by scripts/demo/corridor-fx-e2e.mjs, which reads each receipt on the public RPC, checks the token movements, the LayerZero guid from the source lock to the arrival, the completed policy runs and the route rule. Refusals made at the source are transactions that REVERT: the script expects EVM status failed, replays each call at the block before to read the error (selector, policy, message) and compare it with the `expected_revert` of the leg, and reads the balances of the payer and of the lock before and after. Refusals made at arrival (the swap is rolled back by the atomic call) succeed at EVM level and carry no token transfer.",
     "conforming": {

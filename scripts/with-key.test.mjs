@@ -17,8 +17,8 @@ import { join, dirname, sep, isAbsolute } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Wallet } from 'ethers';
 
-const RACINE = join(dirname(fileURLToPath(import.meta.url)), '..');
-const HELPER = join(RACINE, 'scripts', 'with-key.mjs');
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const HELPER = join(ROOT, 'scripts', 'with-key.mjs');
 const A = Wallet.createRandom(), B = Wallet.createRandom();
 const hexOf = (w) => w.privateKey.slice(2);
 
@@ -55,7 +55,7 @@ function packageDigest(dir) {
 
 /** ethers' closure in this worktree's package-lock.json: lockfile key to version. */
 function ethersClosure() {
-  const lock = JSON.parse(readFileSync(join(RACINE, 'package-lock.json'), 'utf8'));
+  const lock = JSON.parse(readFileSync(join(ROOT, 'package-lock.json'), 'utf8'));
   const from = (at, name) => {
     for (let p = at; ;) {
       const key = `${p ? `${p}/` : ''}node_modules/${name}`;
@@ -82,7 +82,7 @@ function ethersClosure() {
 
 /** The record of `tree`'s node_modules as it lies now (ethers' closure, and `extra` package folders), mode 644. */
 function writeModulesRecord(tree, { extra = [] } = {}) {
-  const ours = join(RACINE, MODULES_RECORD);
+  const ours = join(ROOT, MODULES_RECORD);
   const record = existsSync(ours) ? JSON.parse(readFileSync(ours, 'utf8')) : { note: 'fixture', regenerate: 'npm ci --ignore-scripts && node scripts/fixture.mjs' };
   record.packages = {};
   for (const [key, version] of ethersClosure()) record.packages[key] = { version, digest: packageDigest(join(tree, key)) };
@@ -124,7 +124,7 @@ writeFileSync(process.env.TEST_REPORT, JSON.stringify({
 `;
 
 function lancer(args, env = {}) {
-  return spawnSync(process.execPath, [HELPER, ...args], { cwd: RACINE, encoding: 'utf8', env: { ...process.env, ...env } });
+  return spawnSync(process.execPath, [HELPER, ...args], { cwd: ROOT, encoding: 'utf8', env: { ...process.env, ...env } });
 }
 
 test('each key becomes a keystore the command can use, its address is printed, the key itself goes nowhere', () => {
@@ -353,7 +353,7 @@ test('cheminSur is exported for run-step, and importing with-key.mjs runs nothin
 const kind = typeof m.cheminSur;
 if (kind === 'function') m.cheminSur(${JSON.stringify(safe)});
 process.stdout.write(JSON.stringify({ kind, after: true }));`;
-    const r = spawnSync(process.execPath, ['--input-type=module', '-e', child], { cwd: RACINE, encoding: 'utf8', env: { ...process.env } });
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', child], { cwd: ROOT, encoding: 'utf8', env: { ...process.env } });
     assert.equal(r.status, 0, `importing with-key.mjs exited ${r.status}: ${r.stdout}${r.stderr}`);
     assert.equal(r.stderr, '', `importing with-key.mjs wrote to stderr: ${r.stderr}`);
     assert.deepEqual(JSON.parse(r.stdout || '{}'), { kind: 'function', after: true }, 'cheminSur is not an exported function that accepts a safe folder');
@@ -485,7 +485,7 @@ test('the old option name --env-file is refused as unknown, before the command r
 
 test('no tracked file outside the tests still calls with-key with --env-file (F13)', () => {
   const needles = [['with-key.mjs --env', 'file'].join('-'), ["WITH_KEY, '--env", "file'"].join('-')];
-  const r = spawnSync('git', ['-C', RACINE, 'grep', '-n', '-I', '-F', ...needles.flatMap((n) => ['-e', n]), '--', '.', ':(exclude)*.test.mjs'], { encoding: 'utf8' });
+  const r = spawnSync('git', ['-C', ROOT, 'grep', '-n', '-I', '-F', ...needles.flatMap((n) => ['-e', n]), '--', '.', ':(exclude)*.test.mjs'], { encoding: 'utf8' });
   assert.ok(r.status === 0 || r.status === 1, `git grep failed (exit ${r.status}): ${r.stderr}`);
   assert.equal(r.stdout, '', `tracked files still name the old option:\n${r.stdout}`);
 });
@@ -517,10 +517,10 @@ function ethersTree() {
   // R2b-3d: every module of scripts/ and examples/corridor-fx/ (with-key may import one of its own for the record check)
   copyModules(tree);
   const modules = folder(join(tree, 'node_modules'));
-  for (const name of readdirSync(join(RACINE, 'node_modules'))) {
+  for (const name of readdirSync(join(ROOT, 'node_modules'))) {
     if (name.startsWith('.')) continue; // npm's own lock file
-    if (name === 'ethers') cpSync(join(RACINE, 'node_modules', name), join(modules, name), { recursive: true });
-    else symlinkSync(join(RACINE, 'node_modules', name), join(modules, name));
+    if (name === 'ethers') cpSync(join(ROOT, 'node_modules', name), join(modules, name), { recursive: true });
+    else symlinkSync(join(ROOT, 'node_modules', name), join(modules, name));
   }
   writeModulesRecord(tree); // R2b-3d: the record of what this tree's node_modules holds
   normalize(tree);
@@ -620,9 +620,9 @@ function plantNobleHashes(dir, marker, label = '@noble/hashes') {
 function copyModules(tree) {
   for (const rel of ['scripts', join('examples', 'corridor-fx')]) {
     mkdirSync(join(tree, rel), { recursive: true });
-    for (const name of readdirSync(join(RACINE, rel))) {
+    for (const name of readdirSync(join(ROOT, rel))) {
       if (!name.endsWith('.mjs') || name.endsWith('.test.mjs')) continue;
-      copyFileSync(join(RACINE, rel, name), join(tree, rel, name));
+      copyFileSync(join(ROOT, rel, name), join(tree, rel, name));
     }
   }
 }
@@ -632,9 +632,9 @@ function plantedTree() {
   const tree = folder(join(base, 'tree'));
   copyModules(tree);
   const modules = folder(join(tree, 'node_modules'));
-  for (const name of readdirSync(join(RACINE, 'node_modules'))) {
+  for (const name of readdirSync(join(ROOT, 'node_modules'))) {
     if (name.startsWith('.')) continue; // npm's own lock file
-    cpSync(join(RACINE, 'node_modules', name), join(modules, name), { recursive: true });
+    cpSync(join(ROOT, 'node_modules', name), join(modules, name), { recursive: true });
   }
   const marker = join(base, 'loaded');
   const ethers = join(modules, 'ethers');
@@ -1011,7 +1011,7 @@ test('R4: run directly, with-key loads ethers with WS_NO_BUFFER_UTIL and WS_NO_U
 // node_modules; then with-key, run directly, refuses a node_modules that differs from its record.
 
 test('R2b-3d item 2: scripts/ethers-closure.json records exactly ethers\' closure in package-lock.json, each at the lockfile\'s version, each digest that of this worktree\'s node_modules (as npm ci --ignore-scripts leaves it), and the command that regenerates it, which run on a copy writes the same record', () => {
-  const p = join(RACINE, MODULES_RECORD);
+  const p = join(ROOT, MODULES_RECORD);
   assert.ok(existsSync(p), `${MODULES_RECORD} does not exist in this worktree`);
   let record;
   assert.doesNotThrow(() => { record = JSON.parse(readFileSync(p, 'utf8')); }, `${MODULES_RECORD} is not JSON`);
@@ -1020,7 +1020,7 @@ test('R2b-3d item 2: scripts/ethers-closure.json records exactly ethers\' closur
   assert.deepEqual(Object.keys(record.packages ?? {}).sort(), [...closure.keys()].sort(), `${MODULES_RECORD} does not name exactly the packages of ethers' closure in package-lock.json`);
   for (const [key, version] of closure) {
     assert.equal(record.packages[key].version, version, `${key}: the recorded version is not the lockfile's`);
-    assert.equal(record.packages[key].digest, packageDigest(join(RACINE, key)), `${key}: the recorded digest is not that of this worktree's node_modules`);
+    assert.equal(record.packages[key].digest, packageDigest(join(ROOT, key)), `${key}: the recorded digest is not that of this worktree's node_modules`);
   }
   const m = /^npm ci --ignore-scripts && node (\S+\.mjs)((?: \S+)*)$/.exec(record.regenerate ?? '');
   assert.ok(m, `${MODULES_RECORD}: "regenerate" is not "npm ci --ignore-scripts && node <script> [arguments]": ${JSON.stringify(record.regenerate)}`);
@@ -1029,13 +1029,13 @@ test('R2b-3d item 2: scripts/ethers-closure.json records exactly ethers\' closur
   try {
     const tree = join(base, 'tree');
     mkdirSync(tree);
-    for (const rel of ['package.json', 'package-lock.json']) copyFileSync(join(RACINE, rel), join(tree, rel));
+    for (const rel of ['package.json', 'package-lock.json']) copyFileSync(join(ROOT, rel), join(tree, rel));
     for (const rel of ['scripts', join('examples', 'corridor-fx')]) {
       mkdirSync(join(tree, rel), { recursive: true });
-      for (const name of readdirSync(join(RACINE, rel))) if (/\.(mjs|json)$/.test(name) && !name.endsWith('.test.mjs')) copyFileSync(join(RACINE, rel, name), join(tree, rel, name));
+      for (const name of readdirSync(join(ROOT, rel))) if (/\.(mjs|json)$/.test(name) && !name.endsWith('.test.mjs')) copyFileSync(join(ROOT, rel, name), join(tree, rel, name));
     }
     rmSync(join(tree, MODULES_RECORD), { force: true });
-    cpSync(join(RACINE, 'node_modules'), join(tree, 'node_modules'), { recursive: true });
+    cpSync(join(ROOT, 'node_modules'), join(tree, 'node_modules'), { recursive: true });
     const args = m[2].trim() ? m[2].trim().split(' ') : [];
     const r = spawnSync(process.execPath, [join(tree, m[1]), ...args], { cwd: tree, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: base } });
     assert.equal(r.status, 0, `the regenerate command exited ${r.status}: ${r.stdout}${r.stderr}`);
@@ -1158,7 +1158,7 @@ test('R2b-3d item 4 (QC, S2c): with a key file inside the tree (ignored), key-fi
   try {
     const tree = folder(join(base, 'tree'), 0o755);
     copyModules(tree);
-    symlinkSync(join(RACINE, 'node_modules'), join(tree, 'node_modules'));
+    symlinkSync(join(ROOT, 'node_modules'), join(tree, 'node_modules'));
     writeModulesRecord(tree);
     writeFileSync(join(tree, '.gitignore'), 'keys.env\nnode_modules\n');
     const gitIn = (...args) => {

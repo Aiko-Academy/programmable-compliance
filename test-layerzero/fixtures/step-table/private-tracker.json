@@ -1,8 +1,8 @@
 {
   "parties": {
-    "adresses": {
-      "payeur": "0x1ac908b3159F972e17d238018686aBaE311BF543",
-      "beneficiaire": "0xbd64aedc8704a9ab7cfa9c61772021a0e0bef4b6"
+    "addresses": {
+      "payer": "0x1ac908b3159F972e17d238018686aBaE311BF543",
+      "beneficiary": "0xbd64aedc8704a9ab7cfa9c61772021a0e0bef4b6"
     }
   },
   "source": {

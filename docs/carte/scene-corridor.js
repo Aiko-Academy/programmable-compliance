@@ -157,7 +157,7 @@ var TOK = {
     // wEURX_reception_PolicyWrapper; EURX of the SGD ledger), within 1,200 blocks before the change and delivery (78 measured)
     lzDelivery: { chainId: 421614, token: TOK.eurxArrival, from: ADDR.reserve, to: ADDR.deliveryTo, window: 1200 },
     // the rows a replay names when the service's holder book does not answer (GET /api/demo/book?map=corridor): the tracer
-    // test-layerzero/deployments-leg/fx-corridor.json, read on 2026-11-12 (parties.adresses, source.contracts,
+    // test-layerzero/deployments-leg/fx-corridor.json, read on 2026-11-12 (parties.addresses, source.contracts,
     // destination.contracts), decimals read on chain the same day (18 for the six tokens)
     recordedBook: { rows: [
       { ledger: EUR, chainId: 11155111, holder: 'fr', role: 'French FI, payer', address: ADDR.fr, symbol: 'EURX', token: TOK.eurx, decimals: 18, raw: null, amount: null },
@@ -234,7 +234,7 @@ var TOK = {
 
   S.corridor = {
     // the platform's heading (owner, G2 of 2026-11-14) in its neighbours' pattern, « PC » as the series, a short title
-    // and a subtitle (owner, 14/11 08:10 Paris: « harmoniser avec les autres pages projets »); the film's own title in the
+    // and a subtitle (owner, 14/11 08:10 Paris: "harmonise with the other project pages"); the film's own title in the
     // « after » line
     title: 'Cross-chain programmable compliance', subtitle: 'with LayerZero, GLEIF and the demo, France to Singapore, cross-currency',
     // render 9 (FACTS R07, R08; owner's gate of 13/11 06:50 UTC)

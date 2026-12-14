@@ -171,7 +171,7 @@ contract CompliancePipelineTest is Test {
     }
 
     // ── the approved path: a compliant transfer settles ─────────────────────────────────────────────────
-    function test_transfert_conforme_passe() public {
+    function test_a_compliant_transfer_passes() public {
         bytes memory ctx = _attestation(BANK_FR, BANK_SG, AMOUNT);
         vm.startPrank(BANK_FR);
         wrapper.setContext(ctx);
@@ -183,7 +183,7 @@ contract CompliancePipelineTest is Test {
     }
 
     // ── transient context ───────────────────────────────────────────────────────────────────────────
-    function test_contexte_transitoire_regle_dans_une_transaction() public {
+    function test_a_transient_context_set_in_one_transaction() public {
         bytes memory ctx = _attestation(BANK_FR, BANK_SG, AMOUNT);
         vm.etch(BANK_FR, address(new TransientCaller()).code);
         TransientCaller(BANK_FR).transferWithTransient(wrapper, ctx, BANK_SG, AMOUNT);
@@ -191,7 +191,7 @@ contract CompliancePipelineTest is Test {
         assertEq(wrapper.balanceOf(BANK_FR), 0, "the payer is debited");
     }
 
-    function test_contexte_transitoire_oublie_ne_survit_pas_a_la_transaction() public {
+    function test_a_forgotten_transient_context_does_not_survive_the_transaction() public {
         bytes memory ctx = _attestation(BANK_FR, BANK_SG, AMOUNT);
         vm.startPrank(BANK_FR);
         wrapper.setContextTransient(ctx); // one transaction
@@ -201,7 +201,7 @@ contract CompliancePipelineTest is Test {
         assertEq(wrapper.balanceOf(BANK_FR), AMOUNT, "nothing moved");
     }
 
-    function test_contexte_transitoire_est_consomme_par_le_premier_gate() public {
+    function test_the_transient_context_is_consumed_by_the_first_gate() public {
         bytes memory ctx = _attestation(BANK_FR, BANK_SG, AMOUNT);
         vm.etch(BANK_FR, address(new TransientCaller()).code);
         vm.expectRevert();
@@ -210,7 +210,7 @@ contract CompliancePipelineTest is Test {
     }
 
     // ── the refused paths: compliance decides, nothing moves ──────────────────────────────────────
-    function test_sans_attestation_refuse() public {
+    function test_without_an_attestation_refuses() public {
         // no setContext: the first policy (required checks) refuses, the transfer reverts.
         uint256 before = wrapper.balanceOf(BANK_FR);
         vm.prank(BANK_FR);
@@ -220,7 +220,7 @@ contract CompliancePipelineTest is Test {
         assertEq(wrapper.balanceOf(BANK_SG), 0, "the beneficiary received nothing");
     }
 
-    function test_attestation_d_une_autre_partie_refusee() public {
+    function test_an_attestation_of_another_party_is_refused() public {
         // no identity policy on the wrapper any more (reference design model): the beneficiary's check is the proof signed by its
         // node. A third party presenting another party's attestation is refused by the party binding, and nothing moves.
         bytes memory ctx = _attestation(BANK_FR, BANK_SG, AMOUNT);
@@ -241,7 +241,7 @@ contract CompliancePipelineTest is Test {
     }
 
     // ── a single direction for the context (lot 2, 2026-10-18): it is read at the caller, as in the pack ──
-    function test_un_tiers_approuve_ne_consomme_pas_le_contexte_d_un_autre_porteur() public {
+    function test_an_approved_third_party_does_not_consume_another_holders_context() public {
         bytes memory ctx = _attestation(BANK_FR, BANK_SG, AMOUNT);
         vm.startPrank(BANK_FR);
         wrapper.setContext(ctx);
@@ -261,7 +261,7 @@ contract CompliancePipelineTest is Test {
         assertEq(wrapper.balanceOf(BANK_SG), AMOUNT, "the holder settles with its context intact");
     }
 
-    function test_transferFrom_passe_avec_le_contexte_de_l_appelant() public {
+    function test_transferFrom_passes_with_the_callers_context() public {
         // the caller (here an infrastructure contract played by STRANGER) sets its own context, bound to the leg
         bytes memory ctx = _attestation(BANK_FR, BANK_SG, AMOUNT);
         vm.prank(BANK_FR);
@@ -273,7 +273,7 @@ contract CompliancePipelineTest is Test {
         assertEq(wrapper.balanceOf(BANK_SG), AMOUNT);
     }
 
-    function test_restriction_gel_et_pause_sont_reserves_au_proprietaire() public {
+    function test_restriction_freeze_and_pause_are_reserved_to_the_owner() public {
         vm.startPrank(STRANGER);
         vm.expectRevert(abi.encodeWithSelector(PolicyWrapperOZ4.NotOwner.selector, STRANGER));
         wrapper.restrict(BANK_FR, true, "x");
@@ -299,7 +299,7 @@ contract CompliancePipelineTest is Test {
     uint256 internal constant KEY3 = 0xA11CE0000000000000000000000000000000000000000000000000000000B0B2;
     uint256 internal constant SECP_N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141;
 
-    function _refus(address policy, string memory reason) internal {
+    function _refusal(address policy, string memory reason) internal {
         vm.expectRevert(abi.encodeWithSelector(IPolicyManager.PolicyRunRejected.selector, IERC20.transfer.selector, policy, reason));
     }
 
@@ -335,10 +335,10 @@ contract CompliancePipelineTest is Test {
         return abi.encode(items);
     }
 
-    function _sendRefuse(bytes memory ctx, address policy, string memory reason) internal {
+    function _sendRefusal(bytes memory ctx, address policy, string memory reason) internal {
         vm.startPrank(BANK_FR);
         wrapper.setContext(ctx);
-        _refus(policy, reason);
+        _refusal(policy, reason);
         wrapper.transfer(BANK_SG, AMOUNT);
         vm.stopPrank();
     }
@@ -350,7 +350,7 @@ contract CompliancePipelineTest is Test {
         vm.stopPrank();
     }
 
-    function test_seul_le_proprietaire_enregistre_ou_revoque_une_cle() public {
+    function test_only_the_owner_registers_or_revokes_a_key() public {
         vm.startPrank(STRANGER);
         vm.expectRevert(abi.encodeWithSelector(TestSeal.NotOwner.selector, STRANGER));
         seal.registerKey(ORG, STRANGER);
@@ -361,14 +361,14 @@ contract CompliancePipelineTest is Test {
         vm.stopPrank();
     }
 
-    function test_une_cle_revoquee_n_est_plus_acceptee_sans_toucher_au_wrapper() public {
+    function test_a_revoked_key_is_no_longer_accepted_without_touching_the_wrapper() public {
         // rotation by overlap: the new key is set up, the old one revoked
         address k2 = vm.addr(KEY2);
         seal.registerKey(ORG, k2);
         seal.revokeKey(ORG, signer);
         assertFalse(seal.isActiveKey(ORG, bytes32(uint256(uint160(signer))), 0));
 
-        _sendRefuse(_attestation(BANK_FR, BANK_SG, AMOUNT), address(validator), "AttestationValidatorPolicy: attestation of check customer-due-diligence is not authentic"); // signed by the old key
+        _sendRefusal(_attestation(BANK_FR, BANK_SG, AMOUNT), address(validator), "AttestationValidatorPolicy: attestation of check customer-due-diligence is not authentic"); // signed by the old key
 
         uint256[] memory ks = new uint256[](1);
         ks[0] = KEY2;
@@ -376,7 +376,7 @@ contract CompliancePipelineTest is Test {
         assertEq(wrapper.balanceOf(BANK_SG), AMOUNT);
     }
 
-    function test_une_signature_malleable_est_refusee() public {
+    function test_a_malleable_signature_is_refused() public {
         ComplianceTypes.AttestationItem[] memory items = new ComplianceTypes.AttestationItem[](3);
         for (uint256 i; i < 3; ++i) {
             items[i] = _signed(codes[i], BANK_FR, BANK_SG, AMOUNT, block.timestamp);
@@ -384,10 +384,10 @@ contract CompliancePipelineTest is Test {
             items[i].s = bytes32(SECP_N - uint256(items[i].s));
             items[i].qy = bytes32(uint256(55) - uint256(items[i].qy));
         }
-        _sendRefuse(abi.encode(items), address(validator), "AttestationValidatorPolicy: attestation of check customer-due-diligence is not authentic");
+        _sendRefusal(abi.encode(items), address(validator), "AttestationValidatorPolicy: attestation of check customer-due-diligence is not authentic");
     }
 
-    function test_un_rejeu_est_refuse_avec_sa_raison() public {
+    function test_a_replay_is_refused_with_its_reason() public {
         cash.mint(BANK_FR, AMOUNT);
         vm.startPrank(BANK_FR);
         cash.approve(address(wrapper), AMOUNT);
@@ -396,22 +396,22 @@ contract CompliancePipelineTest is Test {
 
         bytes memory ctx = _attestation(BANK_FR, BANK_SG, AMOUNT);
         _send(ctx);
-        _sendRefuse(ctx, address(binding), "LegBindingPolicy: proof already used"); // the same proof, replayed
+        _sendRefusal(ctx, address(binding), "LegBindingPolicy: proof already used"); // the same proof, replayed
         assertEq(wrapper.balanceOf(BANK_SG), AMOUNT, "a single settlement");
     }
 
-    function test_une_preuve_perimee_est_refusee() public {
+    function test_a_stale_proof_is_refused() public {
         bytes memory ctx = _attestation(BANK_FR, BANK_SG, AMOUNT);
         vm.warp(block.timestamp + 301); // the binding's ttl is 300 s
-        _sendRefuse(ctx, address(binding), "LegBindingPolicy: proof is stale");
+        _sendRefusal(ctx, address(binding), "LegBindingPolicy: proof is stale");
     }
 
-    function test_une_preuve_liee_a_une_autre_partie_est_refusee() public {
+    function test_a_proof_bound_to_another_party_is_refused() public {
         bytes memory ctx = _attestation(BANK_FR, STRANGER, AMOUNT); // bound to STRANGER, not to BANK_SG
-        _sendRefuse(ctx, address(binding), "LegBindingPolicy: proof is not bound to this transfer");
+        _sendRefusal(ctx, address(binding), "LegBindingPolicy: proof is not bound to this transfer");
     }
 
-    function test_seuil_deux_sur_trois() public {
+    function test_threshold_two_of_three() public {
         seal.registerKey(ORG, vm.addr(KEY2));
         seal.registerKey(ORG, vm.addr(KEY3));
         seal.setThreshold(ORG, 2);
@@ -420,13 +420,13 @@ contract CompliancePipelineTest is Test {
         // a single signature: under the threshold
         uint256[] memory one = new uint256[](1);
         one[0] = NODE_KEY;
-        _sendRefuse(_attestationBy(one, BANK_FR, BANK_SG, AMOUNT), address(validator), "AttestationValidatorPolicy: check customer-due-diligence is below the signature threshold");
+        _sendRefusal(_attestationBy(one, BANK_FR, BANK_SG, AMOUNT), address(validator), "AttestationValidatorPolicy: check customer-due-diligence is below the signature threshold");
 
         // the same key twice counts as one
         uint256[] memory dup = new uint256[](2);
         dup[0] = NODE_KEY;
         dup[1] = NODE_KEY;
-        _sendRefuse(_attestationBy(dup, BANK_FR, BANK_SG, AMOUNT), address(validator), "AttestationValidatorPolicy: check customer-due-diligence is below the signature threshold");
+        _sendRefusal(_attestationBy(dup, BANK_FR, BANK_SG, AMOUNT), address(validator), "AttestationValidatorPolicy: check customer-due-diligence is below the signature threshold");
 
         // two distinct keys: passes
         uint256[] memory two = new uint256[](2);
@@ -437,7 +437,7 @@ contract CompliancePipelineTest is Test {
     }
 
     // ── identity and credential registries: the deployer alone writes (2026-10-18) ──────────────────
-    function test_seul_le_deployeur_enregistre_une_identite_ou_un_credentiel() public {
+    function test_only_the_deployer_registers_an_identity_or_a_credential() public {
         bytes32 ccid = ids.ccidOf(LEI_FR); // external call: before expectRevert
         vm.startPrank(STRANGER);
         vm.expectRevert(abi.encodeWithSelector(AtelierIds.NotRegistryOwner.selector, STRANGER));

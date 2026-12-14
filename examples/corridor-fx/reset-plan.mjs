@@ -1,69 +1,69 @@
-// Logique PURE du reset du corridor FX (aucun reseau, aucune cle) : plan a partir d'un etat lu, et verification que
-// la cle sourcee derive bien de l'adresse du traceur. Testee par reset-plan.test.mjs, appelee par reset.mjs.
+// PURE logic of the FX corridor reset (no network, no key): a plan from a read state, and the check that
+// the sourced key derives from the tracker's address. Tested by reset-plan.test.mjs, called by reset.mjs.
 import { Wallet } from 'ethers';
 
-export const SEUIL_DERIVE_BPS = 25;
-export const ETH_MIN_BENEFICIAIRE = 50_000_000_000_000n;      // 0,00005 ETH : de quoi payer un withdrawTo sur Arbitrum
-export const ETH_MIN_PAYEUR = 5_000_000_000_000_000n;          // 0,005 ETH Sepolia : de quoi payer deux transactions
-export const ETH_DOTATION_BENEFICIAIRE = 200_000_000_000_000n; // 0,0002 ETH
+export const DRIFT_THRESHOLD_BPS = 25;
+export const BENEFICIARY_MIN_ETH = 50_000_000_000_000n;      // 0.00005 ETH : enough to pay a withdrawTo on Arbitrum
+export const PAYER_MIN_ETH = 5_000_000_000_000_000n;         // 0.005 ETH Sepolia : enough to pay two transactions
+export const BENEFICIARY_ETH_DOTATION = 200_000_000_000_000n; // 0.0002 ETH
 
-/** Refuse si la cle ne derive pas de l'adresse attendue (lue du traceur). Rend l'adresse derivee. Un `cle` vide rend null. */
-export function verifierCle(cle, attendue, role) {
-  if (!cle) return null;
-  const derivee = new Wallet(cle).address;
-  if (derivee.toLowerCase() !== String(attendue).toLowerCase()) {
-    throw new Error(`REFUS : la cle sourcee pour ${role} derive de ${derivee}, le traceur attend ${attendue}. Variable d'environnement perimee ?`);
+/** Refuses if the key does not derive from the expected address (read from the tracker). Returns the derived address. An empty `key` returns null. */
+export function verifyKey(key, expected, role) {
+  if (!key) return null;
+  const derived = new Wallet(key).address;
+  if (derived.toLowerCase() !== String(expected).toLowerCase()) {
+    throw new Error(`REFUS : the key sourced for ${role} derives from ${derived}, the tracker expects ${expected}. Stale environment variable ?`);
   }
-  return derivee;
+  return derived;
 }
 
-/** `e` : { montant, payerEur, payerWEur, payerEth, reserveEur, benefWSgd, benefEth, composerUsdx, composerWEur, deployeurEth,
- *          cleBeneficiaire, clePayeur, derives: { direct, eurUsd, usdSgd } (bps, nombres) }
- *  Rend { etapes: [{ id, geste, quantite? }], avertissements: [] }. Une etape `geste` vaut 'rien' quand elle est deja a la cible. */
-export function planifier(e) {
-  const etapes = [], avertissements = [];
-  const manque = (cible, actuel) => (cible > actuel ? cible - actuel : 0n);
+/** `e` : { amount, payerEur, payerWEur, payerEth, reserveEur, benefWSgd, benefEth, composerUsdx, composerWEur, deployerEth,
+ *          beneficiaryKey, payerKey, drifts: { direct, eurUsd, usdSgd } (bps, numbers) }
+ *  Returns { steps: [{ id, action, quantity? }], warnings: [] }. A `action` of a step is 'nothing' when it is already at the target. */
+export function plan(e) {
+  const steps = [], warnings = [];
+  const shortfall = (target, current) => (target > current ? target - current : 0n);
 
-  // 1. payeur : le point de depart d'une passe est le payeur EMBALLE (wEURX source) a hauteur du montant, prete a
-  //    envoyer. On frappe ce qui manque en EURX (EURX + wEURX deja detenus comptent), puis, avec la clef du payeur,
-  //    on emballe (approve puis depositFor) ce qui n'est pas encore en wEURX. Un wEURX en trop n'est pas defait.
-  const payeurManque = manque(e.montant, e.payerEur + e.payerWEur);
-  etapes.push({ id: 'payeur-eurx', geste: payeurManque > 0n ? 'mint' : 'rien', quantite: payeurManque });
-  const aEmballer = manque(e.montant, e.payerWEur);
-  if (aEmballer === 0n) etapes.push({ id: 'payeur-emballage', geste: 'rien', quantite: 0n });
-  else if (!e.clePayeur) {
-    etapes.push({ id: 'payeur-emballage', geste: 'impossible', quantite: aEmballer });
-    avertissements.push(`le payeur ne detient que ${e.payerWEur} wei de wEURX pour ${e.montant} voulus : l'emballage (approve puis depositFor) exige sa clef (BANK_FR_PRIVATE_KEY), non fait`);
-  } else if ((e.payerEth ?? 0n) < ETH_MIN_PAYEUR) {
-    etapes.push({ id: 'payeur-emballage', geste: 'impossible', quantite: aEmballer });
-    avertissements.push('le payeur n\'a pas assez d\'ETH Sepolia pour emballer (deux transactions) : emballage non fait');
-  } else etapes.push({ id: 'payeur-emballage', geste: 'approve+depositFor', quantite: aEmballer });
+  // 1. payer : the starting point of a pass is the payer WRAPPED (source wEURX) up to the amount, ready to
+  //    send. We mint what is missing in EURX (already-held EURX + wEURX count), then, with the payer's key,
+  //    we wrap (approve then depositFor) what is not yet in wEURX. Excess wEURX is not undone.
+  const payerShortfall = shortfall(e.amount, e.payerEur + e.payerWEur);
+  steps.push({ id: 'payer-eurx', action: payerShortfall > 0n ? 'mint' : 'nothing', quantity: payerShortfall });
+  const toWrap = shortfall(e.amount, e.payerWEur);
+  if (toWrap === 0n) steps.push({ id: 'payer-wrap', action: 'nothing', quantity: 0n });
+  else if (!e.payerKey) {
+    steps.push({ id: 'payer-wrap', action: 'impossible', quantity: toWrap });
+    warnings.push(`the payer holds only ${e.payerWEur} wei of wEURX for ${e.amount} wanted : the wrapping (approve then depositFor) requires its key (BANK_FR_PRIVATE_KEY), not done`);
+  } else if ((e.payerEth ?? 0n) < PAYER_MIN_ETH) {
+    steps.push({ id: 'payer-wrap', action: 'impossible', quantity: toWrap });
+    warnings.push('the payer has not enough Sepolia ETH to wrap (two transactions) : wrapping not done');
+  } else steps.push({ id: 'payer-wrap', action: 'approve+depositFor', quantity: toWrap });
 
-  // 2. reserve d'arrivee : EURX >= montant (les deux routes relachent depuis elle).
-  const reserveManque = manque(e.montant, e.reserveEur);
-  etapes.push({ id: 'reserve-eurx', geste: reserveManque > 0n ? 'mint' : 'rien', quantite: reserveManque });
+  // 2. arrival reserve : EURX >= amount (both routes release from it).
+  const reserveShortfall = shortfall(e.amount, e.reserveEur);
+  steps.push({ id: 'reserve-eurx', action: reserveShortfall > 0n ? 'mint' : 'nothing', quantity: reserveShortfall });
 
-  // 3. beneficiaire : wSGDX a zero. Exige sa cle ET du gaz natif sur Arbitrum : sinon on le dit, la demo mesure un DELTA.
-  if (e.benefWSgd === 0n) etapes.push({ id: 'beneficiaire-wsgdx', geste: 'rien', quantite: 0n });
-  else if (!e.cleBeneficiaire) {
-    etapes.push({ id: 'beneficiaire-wsgdx', geste: 'impossible', quantite: e.benefWSgd });
-    avertissements.push(`le beneficiaire detient ${e.benefWSgd} wei de wSGDX, NON remis a zero (ni forcedTransfer ni burn sur le wrapper OZ4, sa clef BANK_SG1_PRIVATE_KEY est absente) : la demo se lit en DELTA`);
+  // 3. beneficiary : wSGDX to zero. Requires its key AND native gas on Arbitrum : otherwise we say so, the demo measures a DELTA.
+  if (e.benefWSgd === 0n) steps.push({ id: 'beneficiary-wsgdx', action: 'nothing', quantity: 0n });
+  else if (!e.beneficiaryKey) {
+    steps.push({ id: 'beneficiary-wsgdx', action: 'impossible', quantity: e.benefWSgd });
+    warnings.push(`the beneficiary holds ${e.benefWSgd} wei of wSGDX, NOT reset to zero (no forcedTransfer nor burn on the OZ4 wrapper, its BANK_SG1_PRIVATE_KEY key is absent) : the demo reads as a DELTA`);
   } else {
-    if (e.benefEth < ETH_MIN_BENEFICIAIRE) {
-      if (e.deployeurEth < ETH_DOTATION_BENEFICIAIRE * 3n) avertissements.push('le deployeur n\'a pas assez d\'ETH Arbitrum pour doter le beneficiaire en gaz : lecture en DELTA');
-      else etapes.push({ id: 'beneficiaire-gaz', geste: 'dotation', quantite: ETH_DOTATION_BENEFICIAIRE });
+    if (e.benefEth < BENEFICIARY_MIN_ETH) {
+      if (e.deployerEth < BENEFICIARY_ETH_DOTATION * 3n) warnings.push('the deployer has not enough Arbitrum ETH to fund the beneficiary in gas : read as a DELTA');
+      else steps.push({ id: 'beneficiary-gas', action: 'fund', quantity: BENEFICIARY_ETH_DOTATION });
     }
-    etapes.push({ id: 'beneficiaire-wsgdx', geste: 'withdrawTo', quantite: e.benefWSgd });
+    steps.push({ id: 'beneficiary-wsgdx', action: 'withdrawTo', quantity: e.benefWSgd });
   }
 
-  // 4. composeur : aucun USDX ne doit y rester (un reste dit qu'une passe du pivot s'est arretee a mi-chemin).
-  if (e.composerUsdx > 0n) avertissements.push(`le composeur detient ${e.composerUsdx} wei d'USDX : une passe du pivot s'est arretee en route, a lire avant de rejouer`);
-  if (e.composerWEur > 0n) avertissements.push(`le composeur detient ${e.composerWEur} wei de wEURX en transit (refus non rendus) : voir le chemin de retour des fonds refuses`);
+  // 4. composer : no USDX must stay there (a remainder says a pivot pass stopped halfway).
+  if (e.composerUsdx > 0n) warnings.push(`the composer holds ${e.composerUsdx} wei of USDX : a pivot pass stopped on the way, to read before replaying`);
+  if (e.composerWEur > 0n) warnings.push(`the composer holds ${e.composerWEur} wei of wEURX in transit (refusals not returned) : see the return path of refused funds`);
 
-  // 5. pools : derive au prix de reference, seuil commun ; au-dela on renvoie vers le calibrateur concerne.
-  for (const [nom, bps, runner] of [['direct EURX/SGDX', e.derives.direct, 'calibrate.mjs'], ['pivot EURX/USDX', e.derives.eurUsd, 'calibrate-pivot.mjs'], ['pivot SGDX/USDX', e.derives.usdSgd, 'calibrate-pivot.mjs']]) {
-    if (bps === null || bps === undefined) avertissements.push(`pool ${nom} : cotation illisible, derive non mesuree`);
-    else if (Math.abs(bps) > SEUIL_DERIVE_BPS) avertissements.push(`pool ${nom} : derive ${bps.toFixed(2)} bps > ${SEUIL_DERIVE_BPS} : re-calibrer par 'node examples/corridor-fx/${runner}'`);
+  // 5. pools : drift from the reference price, common threshold ; beyond it we point at the concerned calibrator.
+  for (const [name, bps, runner] of [['direct EURX/SGDX', e.drifts.direct, 'calibrate.mjs'], ['pivot EURX/USDX', e.drifts.eurUsd, 'calibrate-pivot.mjs'], ['pivot SGDX/USDX', e.drifts.usdSgd, 'calibrate-pivot.mjs']]) {
+    if (bps === null || bps === undefined) warnings.push(`pool ${name} : unreadable quote, drift not measured`);
+    else if (Math.abs(bps) > DRIFT_THRESHOLD_BPS) warnings.push(`pool ${name} : drift ${bps.toFixed(2)} bps > ${DRIFT_THRESHOLD_BPS} : re-calibrate with 'node examples/corridor-fx/${runner}'`);
   }
-  return { etapes, avertissements };
+  return { steps, warnings };
 }

@@ -149,14 +149,14 @@ export interface AttestationInput {
  */
 export function buildAttestation(input: AttestationInput): ComplianceAttestation {
   const evaluatedAt = input.timestamp ?? Math.floor(Date.now() / 1000);
-  const echec = input.results.some((r) => r.outcome === 'FAIL');
-  const reprise = !echec && input.results.some((r) => r.outcome === 'FURTHER_HANDLING');
+  const failed = input.results.some((r) => r.outcome === 'FAIL');
+  const furtherHandling = !failed && input.results.some((r) => r.outcome === 'FURTHER_HANDLING');
   const pass = input.results.every((r) => r.outcome === 'PASS');
   const trust = [...new Set(input.results.map((r) => r.trustedIssuer).filter((x): x is string => !!x))];
   const id = `CA-${new Date(evaluatedAt * 1000).toISOString().slice(0, 10).replace(/-/g, '')}-${input.leg.uetr.slice(-6)}`;
   if (!pass) {
     return {
-      id, envelopeHash: input.envelopeHash, uetr: input.leg.uetr, outcome: reprise ? 'FURTHER_HANDLING' : 'REJECT', results: input.results,
+      id, envelopeHash: input.envelopeHash, uetr: input.leg.uetr, outcome: furtherHandling ? 'FURTHER_HANDLING' : 'REJECT', results: input.results,
       policyVersion: input.policyVersion, trustDependencies: trust, evaluatedAt, items: [], context: '0x', hash: '0x',
     };
   }

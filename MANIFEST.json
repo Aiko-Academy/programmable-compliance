@@ -1,13 +1,13 @@
 {
   "source": "Aiko Academy, Programmable Compliance toolkit",
-  "ecrit_le": "2026-12-14",
+  "written_on": "2026-12-14",
   "note": "Redistributable exposure surface. Contract ABIs are re-exportable from the published sources and matched by fingerprint; the cross-chain corridor sources are in test-layerzero/, built against third-party code this repository does not carry (pins in scripts/corridor-deps.json, fetched by scripts/fetch-corridor-deps.mjs) and compared with the on-chain bytecode by scripts/check-bytecode-corridor.mjs; trackers are read from the chain; AGPL-3.0 or GPL-3.0 licences only; no BUSL, LZBL or UNLICENSED artefact; no tool trace. ABIs are verified against the deployed bytecode by the RUNBOOK (online step, RPC).",
-  "licences_autorisees": [
+  "allowed_licences": [
     "AGPL-3.0",
     "GPL-3.0",
     "data"
   ],
-  "fichiers": {
+  "files": {
     "abi/ArrivalComposerFX.json": {
       "sha256": "12b633d8578059c621b120a8ce1ef4f0b60e8df936a6914cc09401cc2304756b",
       "licence": "AGPL-3.0"
@@ -105,7 +105,7 @@
       "licence": "AGPL-3.0"
     },
     "interfaces/IComplianceOFTAdapter.sol": {
-      "sha256": "550e3881f9d61fe6b73eac25571233fdcffe734d9a2f95375b2652ddcd067981",
+      "sha256": "86d2836675dc17f6782636134f514e7c28a570f29f5a4f15b08683b1689013f7",
       "licence": "AGPL-3.0"
     },
     "interfaces/IPolicy.sol": {
@@ -125,11 +125,11 @@
       "licence": "data"
     },
     "deployments/11155111-sanctions-nonmembership.json": {
-      "sha256": "6bcf181895cf2cafbd4392526c77d7f95f37d0895ec171aefcb007b3bc73893d",
+      "sha256": "668a3740e360962e2f7d43cbd2f165e3380135b0a3cfb98158f0e0433e395019",
       "licence": "data"
     },
     "deployments/11155111-sanctions-wrapper.json": {
-      "sha256": "1959404f1de0507b0fc1c722e924ede8ffe8ebdb8295b118474b542be681dcd3",
+      "sha256": "a7c64b27254ab6651bebe1f71da6e07c9456f8054a2f0471e0934606873431dc",
       "licence": "data"
     },
     "deployments/11155111-zk.json": {
@@ -140,16 +140,16 @@
       "sha256": "2df90670aad553c59360cd95fddcb5ccbdb6d76b52c3a9fe8c8a3cf7e3fde861",
       "licence": "data"
     },
-    "deployments/421614-sanctions-arrivee.json": {
-      "sha256": "4159bf47757557b2ac6acd39f233c48e5e519a0b03e75bcd9dd5f5718c38d7e4",
+    "deployments/421614-sanctions-arrival.json": {
+      "sha256": "71e8fed35a3aa0677f0bc4598ba68419ed32bbe75e31707a94e473d1093da5a3",
       "licence": "data"
     },
     "deployments/421614-sanctions-nonmembership.json": {
-      "sha256": "462f34ac32d1fce7fabddbe190aad308f0152a9788b2b03aa0fbe6bba31dc4cb",
+      "sha256": "adc317b45833727f42d821dca76333643683bc777c333fe4507478db98ce59ad",
       "licence": "data"
     },
     "deployments/421614-sanctions-wrapper.json": {
-      "sha256": "980c5b730c4c8b239da007cb1e3747216ff4cc4ca765f0eb754fb18a62aaed13",
+      "sha256": "70f59da9b9fc1bb736ae790766ff99644501b21cb341f756f2106e693d78b6d6",
       "licence": "data"
     },
     "deployments/421614-zk.json": {
@@ -233,7 +233,7 @@
       "licence": "data"
     },
     "deployments/7020-sanctions-nonmembership.json": {
-      "sha256": "f0433debc21674bfbf8a7a537b8e8074564193504c8b5dfd607a54b4d7f68601",
+      "sha256": "14b0d282f689ecf1455af2aa350de41ad904c9be8bd0a45366fc2233dcd317c0",
       "licence": "data"
     },
     "deployments/corridor-reference.json": {
@@ -241,7 +241,7 @@
       "licence": "data"
     },
     "deployments/fx-corridor.json": {
-      "sha256": "a0884659efb782da7fafff1bfa13a66b44806891b73bbab22f1b69b31d1f3d69",
+      "sha256": "d1af613395ba2374fdf2ea61f9afcf90927b44c7d686a302c3c0bdae8f9fcedf",
       "licence": "data"
     },
     "deployments/hoodi-reference.json": {

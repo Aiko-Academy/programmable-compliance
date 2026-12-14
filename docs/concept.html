@@ -212,15 +212,15 @@ table.pos{border-collapse:collapse;width:100%;font-size:12.5px} table.pos th,tab
 </div>
 
 <script>
-// LES LIBELLES SE MESURENT, ILS NE S'ESTIMENT PLUS (proprietaire, 17 septembre : « le texte colle un peu a
-// l'objet »). Toute la mise en page se decidait sur des estimations par caractere : 0,56 em pour le nom d'une
-// forme, 6,9 unites pour un libelle de flux, 8 pour l'emprise d'un nom sous un cercle. Mesure du jour :
-// « wDT-EUR » fait 106 unites, l'estimation en annoncait 94 ; sur deux voisins l'ecart se cumule, et la rangee
-// des Policy Wrappers rendait deux noms a DEUX unites l'un de l'autre alors que le placeur en croyait trente.
-// Un canvas mesure la chaine exacte dans la police exacte, avant tout rendu : c'est la mesure que le controle
-// geometrique refait apres coup, faite assez tot pour decider. La police vient de Google Fonts et n'est pas
-// la au premier tour : on pose la page avec ce que le navigateur a, puis on REFAIT la mise en page quand elle
-// arrive (`document.fonts.ready`, en bas de ce script).
+// LABELS ARE MEASURED, NOT ESTIMATED ANY MORE (owner, 17 September: "the text clings a little to the
+// object"). The whole layout used to be decided by per-character estimates: 0.56 em for the name of a shape,
+// 6.9 units for a flow label, 8 for the span of a name under a circle. Today's measure: "wDT-EUR" is 106
+// units, the estimate announced 94; on two neighbours the gap adds up, and the row of Policy Wrappers placed
+// two names TWO units apart when the placer thought thirty. A canvas measures the exact string in the exact
+// font, before any rendering: it is the measure the geometric control redoes afterwards, done early enough
+// to decide. The font comes from Google Fonts and is not there on the first pass: the page is laid out with
+// what the browser has, then the layout is REDONE when it arrives (`document.fonts.ready`, at the bottom of
+// this script).
 const PINCEAU=document.createElement('canvas').getContext('2d');
 const POLICE=(poids,taille)=>`${poids} ${taille}px  system-ui, -apple-system, sans-serif`;
 let CACHE_TEXTE=new Map();
@@ -229,11 +229,11 @@ function largeurTexte(s,poids,taille){
   if(v===undefined){PINCEAU.font=POLICE(poids,taille);v=PINCEAU.measureText(String(s)).width;CACHE_TEXTE.set(k,v);}
   return v;
 }
-// L'ENCRE D'UNE LIGNE, ET NON SA BOITE EM : ce qui separe un nom de la forme qu'il nomme est ce qu'on VOIT.
-// La boite em d'un 24 monte 25 unites au-dessus de la ligne de base quand les capitales n'en montent que 17 :
-// mesurer l'une pour l'autre, c'est croire huit unites d'air qui n'existent pas.
-// `texte` absent : les metriques generales de la police ('Hxgp'). `texte` donne : l'encre de CETTE chaine,
-// qui seule dit son air reel (« Identity » monte plus haut qu'une capitale par son d et son t).
+// THE INK OF A LINE, NOT ITS EM BOX: what separates a name from the shape it names is what you SEE. The em
+// box of a 24 rises 25 units above the baseline when the capitals rise only 17: measuring one for the other
+// is believing in eight units of air that do not exist. `texte` absent: the general metrics of the font
+// ('Hxgp'). `texte` given: the ink of THIS string, which alone says its real air ("Identity" rises higher
+// than a capital because of its d and its t).
 function encre(taille,poids,texte){
   const k=`encre/${poids}/${taille}/${texte===undefined?'':texte}`;let v=CACHE_TEXTE.get(k);
   if(v===undefined){PINCEAU.font=POLICE(poids,taille);const m=PINCEAU.measureText(texte===undefined?'Hxgp':texte);
@@ -241,21 +241,22 @@ function encre(taille,poids,texte){
     CACHE_TEXTE.set(k,v);}
   return v;
 }
-// UN TITRE DE BANDE SE RENDS EN CAPITALES, AVEC DE L'INTERLETTRE (`.bandlabel`) : le mesurer tel qu'il est
-// ecrit dans la source le rend vingt unites trop court, et le premier objet de la rangee venait s'y coller.
-// On mesure donc la chaine TELLE QU'ELLE EST RENDUE, transformation et interlettre comprises.
+// A BAND TITLE RENDERS IN CAPITALS, WITH LETTER-SPACING (`.bandlabel`): measuring it as it is written in the
+// source renders it twenty units too short, and the first object of the row used to stick to it. So the
+// string is measured AS IT IS RENDERED, transformation and letter-spacing included.
 const largeurTitreDeBande=(t)=>largeurTexte(String(t).toUpperCase(),600,20)+String(t).length*0.06*20;
-// L'AIR DU GABARIT, en unites du schema, le meme partout : entre une forme et son nom, entre un nom et son
-// badge, entre deux objets voisins d'une rangee. Le controle geometrique mesure ces trois airs et refuse
-// en dessous.
+// THE AIR OF THE TEMPLATE, in units of the diagram, the same everywhere: between a shape and its name,
+// between a name and its badge, between two neighbouring objects of a row. The geometric control measures
+// these three airs and refuses below them.
 const AIR_LIBELLE=10, AIR_BADGE=8, AIR_VOISINS=18;
-// L'AIR ENTRE UN LIBELLE DE FLUX ET UN TRAIT, le sien compris. Ecrit a part parce qu'il se mesure autrement :
-// un trait n'a pas de boite, il a une epaisseur, et ce qu'on voit est la distance de l'encre du texte au trait.
+// THE AIR BETWEEN A FLOW LABEL AND A LINE, its own included. Written separately because it is measured
+// differently: a line has no box, it has a thickness, and what you see is the distance from the text ink
+// to the line.
 const AIR_TRAIT=6;
-// LA GEOMETRIE VERTICALE D'UN OBJET NOMME : la forme, son nom dessous, son badge sous le nom. Le bloc entier
-// se centre dans SA bande, au lieu de remonter la forme de quatorze unites au juge : le nom gagne son air
-// sans que le badge sorte de la bande par le bas. (Ces quatre fonctions lisent BANDES_Y et bandeDe, definis
-// plus bas : elles ne sont appelees qu'au moment du trace.)
+// THE VERTICAL GEOMETRY OF A NAMED OBJECT: the shape, its name below, its badge under the name. The whole
+// block centres in ITS band, instead of raising the shape by fourteen units on a guess: the name gains its
+// air without the badge leaving the band at the bottom. (These four functions read BANDES_Y and bandeDe,
+// defined below: they are only called at drawing time.)
 function hauteurSous(c){const n=encre(24,700,c.t);
   return AIR_LIBELLE+n.cap+n.desc+(c.kind==='coin'?AIR_BADGE+encre(17,700).cap+encre(17,700).desc:0);}
 function cyDessine(c){
@@ -266,25 +267,25 @@ function cyDessine(c){
 }
 function yNom(c){return Math.round(cyDessine(c)+c.h/2+AIR_LIBELLE+encre(24,700,c.t).cap);}
 function yBadge(c){return Math.round(yNom(c)+encre(24,700,c.t).desc+AIR_BADGE+encre(17,700).cap);}
-// LA GEOMETRIE D'UN BADGE SE CALCULE A UN SEUL ENDROIT, lu par le placeur de libelles ET par le trace. Elle
-// l'etait a deux, avec deux regles differentes des que le badge d'une boite est passe dessous : le placeur
-// reservait la place du badge DANS la boite, le badge se posait DESSOUS, et il retombait sur un libelle de
-// flux (« PvP · 1.4712 SGD/EUR » sur « wCBDC-EUR → dealer », mesure du 17 septembre).
-// Trois rangs, dans cet ordre : sous la piece pour un jeton ; dans la boite quand le texte y tient ; sous la
-// boite sinon, a condition que sa bande garde la place, faute de quoi il reste dans la boite et deborde, ce
-// que le controle dit. Un badge ne sort JAMAIS de sa bande : hors bande, il se lirait comme un libelle de flux.
+// A BADGE'S GEOMETRY IS COMPUTED IN ONE PLACE ONLY, read by the label placer AND by the drawing. It used to
+// be computed in two, with two different rules as soon as a box's badge passed below: the placer reserved
+// the badge's place INSIDE the box, the badge sat BELOW, and it fell back onto a flow label
+// ("PvP · 1.4712 SGD/EUR" over "wCBDC-EUR → dealer", measure of 17 September).
+// Three ranks, in this order: under the coin for a token; inside the box when the text fits there; under the
+// box otherwise, provided its band keeps the room, failing which it stays inside the box and overflows,
+// which the control reports. A badge never leaves its band: outside the band it would read as a flow label.
 function boiteBadge(c,txt,rang){
   const w=largeurTexte(txt,700,17),e=encre(17,700,txt),cx=c.x+c.w/2;
   const fin=(x,anchor,y,x0,x1)=>({x,anchor,y,x0,x1,y0:y-e.cap,y1:y+e.desc});
   if(c.kind==='coin'){const y=yBadge(c);return fin(cx,'middle',y,cx-w/2,cx+w/2);}
   if(w<=c.w-20){const y=c.y+c.h-7;return fin(c.x+10,'start',y,c.x+10,c.x+10+w);}
   const bande=BANDES_Y[bandeDe(c.y+c.h/2)];
-  if(rang!=='dessus'){const y=c.y+c.h+AIR_BADGE+e.cap;
+  if(rang!=='above'){const y=c.y+c.h+AIR_BADGE+e.cap;
     if(bande&&y+e.desc<=bande[1]-4)return fin(cx,'middle',y,cx-w/2,cx+w/2);}
-  // AU-DESSUS DE LA BOITE quand le dessous est pris : c'est la meme grammaire, du cote libre. Sous la boite
-  // arrivent toutes les fleches qui en partent, et un badge large y traverse forcement deux d'entre elles
-  // (« LIQUIDATED · 97.40 % » fait 215 unites pour une boite de 210, et les deux jambes descendent a
-  // 546 et 626). Au-dessus, la bande garde souvent la place, et rien n'y passe.
+  // ABOVE THE BOX when the bottom is taken: same grammar, on the free side. Under the box arrive all the
+  // arrows that leave it, and a wide badge there necessarily crosses two of them ("LIQUIDATED · 97.40 %" is
+  // 215 units for a box of 210, and the two legs descend to 546 and 626). Above, the band often keeps the
+  // room, and nothing passes there.
   {const y=c.y-AIR_BADGE-e.desc;
    if(bande&&y-e.cap>=bande[0]+4)return fin(cx,'middle',y,cx-w/2,cx+w/2);}
   const y2=c.y+c.h-7;return fin(c.x+10,'start',y2,c.x+10,c.x+10+w);
@@ -293,29 +294,29 @@ function boiteBadge(c,txt,rang){
 const C={};
 function box(id,x,y,w,h,t,s,cls){C[id]={id,x,y,w,h,t,s,kind:'box',cls:cls||''};}
 function circ(id,cx,cy,t,s){C[id]={id,x:cx-28,y:cy-28,w:56,h:56,t,s,kind:'circ'};}
-// Un jeton est une piece (grammaire Agora), jamais un rectangle : cercle (cx,cy,r), le symbole et les decimales
-// dedans, double anneau pour un Policy Wrapper, une info-bulle pour le detail ; sa cellule carree est l'ancrage
-// des fleches (recalees sur le bord du cercle par snapToCoins) et du badge (sous la piece).
+// A token is a coin (Agora grammar), never a rectangle: circle (cx,cy,r), the symbol and the decimals inside,
+// a double ring for a Policy Wrapper, a tooltip for the detail; its square cell is the anchor of the arrows
+// (snapped back onto the circle edge by snapToCoins) and of the badge (under the coin).
 function coin(id,cx,cy,r,t,s,cls,tip){C[id]={id,x:cx-r,y:cy-r,w:2*r,h:2*r,t,s,kind:'coin',cls:cls||'',tip:tip||'',r,dy:0};}
 // THE CASE OF THE PAGE: /concept is the overview of use case 1 (case 1A on the whole map, ten steps, the keyboard);
 // /concept/transfer and /concept/stablecoin are ONE PAGE PER CASE (owner, 15 September evening): the drawing of the
 // case alone, its steps, a button that runs the scenario on the service side, the hashes of each step linked to the
 // explorer, the positions before and after, and the screens to consult to witness the transaction. The repo cases
 // left this page on 2026-11-07 (gate G8): /concept/repo serves the project map (docs/carte).
-// LE CAS SE LIT DANS LE CHEMIN EN PRODUCTION, ET DANS LA REQUETE QUAND ON OUVRE LE FICHIER.
-// Le script de capture ouvre `file://.../2026-09-14-concept-pc.html`, qui ne porte aucun chemin :
-// UC valait donc 'all' et les VINGT-CINQ planches d'etape du storyboard montraient la carte ENTIERE,
-// avec les bandes que l'etape ne touche pas grisees, alors que la page sait deja n'afficher que ce que
-// le cas emploie. Le chemin garde la priorite : rien ne change de ce qui est servi.
+// THE CASE IS READ IN THE PATH IN PRODUCTION, AND IN THE QUERY WHEN THE FILE IS OPENED.
+// The capture script opens `file://.../2026-09-14-concept-pc.html`, which carries no path: UC was therefore
+// 'all' and the TWENTY-FIVE step boards of the storyboard showed the WHOLE map, with the bands the step does
+// not touch greyed out, whereas the page already knows to show only what the case uses. The path keeps the
+// priority: nothing changes in what is served.
 const UC=(location.pathname.match(/concept\/(transfer|stablecoin)\/?$/)||[])[1]
   ||(/^(transfer|stablecoin)$/.test(new URLSearchParams(location.search).get('uc')||'')
      ? new URLSearchParams(location.search).get('uc') : null)
   ||'all';
-const RACINE=location.pathname.replace(/concept\/?(transfer|stablecoin)?\/?$/,'');
-// LA GEOMETRIE (reprise d'Appia le 15 septembre) : les titres de bande vivent dans une colonne a gauche (x 30 a 200)
-// ou aucun trait ne passe ; les formes a droite ; les bandes sont separees par des intervalles de vingt pixels
-// (GAP_TOPS) ou vivent les decrochements des flux et tous leurs libelles. The stablecoin page has no band for the
-// bridges nor for the Shared Ledger: its underlying assets on Hoodi live in band 3.
+const ROOT=location.pathname.replace(/concept\/?(transfer|stablecoin)?\/?$/,'');
+// THE GEOMETRY (taken over from Appia on 15 September): the band titles live in a column on the left (x 30 to
+// 200) where no line passes; the shapes on the right; the bands are separated by twenty-pixel intervals
+// (GAP_TOPS) where the flow drops and all their labels live. The stablecoin page has no band for the bridges
+// nor for the Shared Ledger: its underlying assets on Hoodi live in band 3.
 const BANDES_COMMUNES=[
   {r:[20,16,1560,100],t:'Institutions',s:''},
   {r:[20,136,1560,140],t:'PC model',s:'off chain'},
@@ -323,9 +324,9 @@ const BANDES_COMMUNES=[
 ];
 const BANDES_PONTS=[
   {r:[20,456,1160,74],t:'Bridges',s:''},
-  // DEUX REGISTRES SUR LA MEME RANGEE (proprietaire, 16 septembre) : l'euro sur le Shared Ledger, cote europeen,
-  // le dollar de Singapour sur le SGD Testnet, la chaine que la AUT tient chez elle. Les pieces euro sont toutes
-  // a gauche de x=600, les pieces SGD toutes a droite de x=620 : la coupe ne traverse aucune forme.
+  // TWO REGISTERS ON THE SAME ROW (owner, 16 September): the euro on the Shared Ledger, European side,
+  // the Singapore dollar on the SGD Testnet, the chain the AUT holds at home. The euro coins are all
+  // left of x=600, the SGD coins all right of x=620: the cut crosses no shape.
   {r:[20,550,580,140],t:'Shared Ledger',s:'euro · Besu QBFT'},
   {r:[620,550,560,140],t:'SGD Testnet',s:'Singapore dollar · AUT',lx:630},
   {r:[1200,456,380,234],t:'Payment systems',s:'read the journal',lx:1210,ly:574},
@@ -333,34 +334,33 @@ const BANDES_PONTS=[
 const BANDES_PAR_CAS={
   all:{y:[[16,116],[136,276],[296,436],[456,530],[550,690]],h:720,bands:[...BANDES_COMMUNES,...BANDES_PONTS]},
   transfer:{y:[[16,116],[136,276],[296,436],[456,530],[550,690]],h:720,bands:[...BANDES_COMMUNES,...BANDES_PONTS]},
-  // LE SECOND CAS DE TRANSFERT (16 septembre) : des stablecoins EURX et SGDX directement sur Hoodi, sans pont ni
-  // Shared Ledger, le dealer FX comme intermediaire (proche de l'UC2b de settlement).
+  // THE SECOND TRANSFER CASE (16 September): EURX and SGDX stablecoins directly on Hoodi, with no bridge nor
+  // Shared Ledger, the FX dealer as the intermediary (close to the UC2b of settlement).
   stablecoin:{y:[[16,116],[136,276],[296,436],[456,596]],h:620,bands:[...BANDES_COMMUNES,{r:[20,456,1560,140],t:'Underlying assets',s:'on chain · Hoodi'}]},
 };
-// L'AIR ENTRE DEUX BANDES, et c'est la mesure qui l'a fixe (17 septembre). L'intervalle est le couloir ou
-// TOUS les flux se decrochent et ou TOUS leurs libelles se posent : sa hauteur decide du nombre de rangees
-// de texte qu'il porte, donc du nombre de flux qu'une etape peut montrer sans qu'un libelle retombe sur un
-// trait ou sur un autre. Vingt pixels en juin, quarante le 16 septembre, soixante-cinq depuis la passe du
-// 17 : l'evaluation d'un repo montre cinq flux dans le meme couloir, et le controle geometrique compte les
-// chevauchements durs a 13 pour un air de 40, 7 pour 45, 6 pour 50, 3 pour 55, 1 pour 60 et 0 pour 65. Ce
-// qu'on paie est la hauteur du schema, donc sa largeur sur une planche 16:9 : le storyboard le pose a 7,8
-// pouces de large au lieu de 9,0. On ne reecrit pas les coordonnees pour autant, on DECALE : chaque bande
-// et chaque forme descend de cet air par bande qui la precede, et le cadre grandit d'autant.
+// THE AIR BETWEEN TWO BANDS, and it is the measurement that fixed it (17 September). The gap is the corridor where
+// ALL the flows drop and where ALL their labels land: its height decides the number of text rows it carries, hence
+// the number of flows a step can show without one label falling back onto a line or onto another. Twenty pixels in
+// June, forty on 16 September, sixty-five since the pass of the 17th: evaluating a repo shows five flows in the same
+// corridor, and the geometric check counts the hard overlaps at 13 for an air of 40, 7 for 45, 6 for 50, 3 for 55,
+// 1 for 60 and 0 for 65. What one pays for is the height of the drawing, hence its width on a 16:9 board: the
+// storyboard sets it at 7.8 inches wide instead of 9.0. We do not rewrite the coordinates for all that, we SHIFT:
+// each band and each shape drops by this air for each band that precedes it, and the frame grows by the same amount.
 const AIR=65;
 const Y_AVANT=BANDES_PAR_CAS[UC].y.map((b)=>[b[0],b[1]]);
 const bandeAvant=(y)=>Y_AVANT.findIndex(([t,b])=>y>=t-1&&y<=b+1);
 const BANDES_Y=Y_AVANT.map(([t,b],k)=>[t+AIR*k,b+AIR*k]);
 const GAP_TOPS=BANDES_Y.map((b)=>b[1]);
-// LE DECROCHEMENT D'UN FLUX DANS SON INTERVALLE. Mesure du 17 septembre : le mettre au MILIEU (une rangee de
-// libelles de chaque cote) ne rend pas mieux que le laisser en haut (deux rangees dessous), parce que la
-// hauteur d'une rangee et l'air d'un filet de bande valent les memes dix-sept et six unites des deux cotes :
-// l'intervalle porte deux rangees dans les deux cas. Ce qui decide est donc la HAUTEUR de l'intervalle, pas
-// la place du trait dedans, et centrer deplacait les traits verticaux sans rien gagner (91 ecarts contre 68).
+// THE DROP OF A FLOW IN ITS GAP. Measurement of 17 September: putting it in the MIDDLE (one row of labels on
+// each side) does not read better than leaving it at the top (two rows below), because the height of a row and the
+// air of a band fillet are worth the same seventeen and six units on both sides: the gap carries two rows in both
+// cases. What decides is therefore the HEIGHT of the gap, not the place of the line in it, and centering was
+// moving the vertical lines without gaining anything (91 gaps against 68).
 const MI_GAP=10;
 const HAUTEUR=BANDES_PAR_CAS[UC].h+AIR*(Y_AVANT.length-1);
 const BANDS=BANDES_PAR_CAS[UC].bands.map((b)=>{
-  // une bande qui enjambe plusieurs zones (les systemes de paiement, a droite) suit le haut et grandit de
-  // l'air qu'elle enjambe : la decaler par son centre la faisait sortir de son cadre.
+  // a band that spans several zones (the payment systems, on the right) follows the top and grows by the
+  // air it spans: shifting it by its centre was making it leave its frame.
   const kh=Math.max(0,bandeAvant(b.r[1])),kb=Math.max(kh,bandeAvant(b.r[1]+b.r[3]));
   const o={...b,r:[b.r[0],b.r[1]+AIR*kh,b.r[2],b.r[3]+AIR*(kb-kh)]};
   if(b.ly!==undefined)o.ly=b.ly+AIR*Math.max(0,bandeAvant(b.ly));
@@ -389,7 +389,7 @@ box('fx',450,328,134,76,'FX dealer','PvP','proto');
 box('ver',640,328,122,76,'Verifiers','proofs before value moves');
 coin('wdtsgd',870,366,32,'wDT-SGD','DT-SGD-SG1','pw','Policy Wrapper of DT-SGD-SG1, the tokenised deposit at Singapore FI, 6 decimals');
 coin('wcbdcsgd',1000,366,32,'wCBDC-SGD','wSGD','pw','Policy Wrapper of wSGD, the guarded wrap of the Singapore dollar on Hoodi, 18 decimals');
-// le second cas de transfert (16 septembre) : deux stablecoins PC-pc, directement sur Hoodi
+// the second transfer case (16 September): two PC-pc stablecoins, directly on Hoodi
 coin('weurx',900,366,32,'wEURX','EURX','pw','Policy Wrapper of EURX, the PC-pc representation of a euro stablecoin, 18 decimals');
 coin('wsgdx',1100,366,32,'wSGDX','SGDX','pw','Policy Wrapper of SGDX, the PC-pc representation of a Singapore dollar stablecoin, 18 decimals');
 // bridges (band 3)
@@ -403,23 +403,24 @@ coin('dtsgd',1030,620,32,'DT-SGD-SG1','Singapore FI','','Tokenised deposit at Si
 // payment systems (right column, one box per band 3 and 4)
 box('t2',1220,462,340,66,'T2 RTGS · EUR','reads the journal');
 box('meps',1220,608,340,66,'SGD Testnet · SGD','reads the journal');
-// les sous-jacents du second cas de transfert (page du stablecoin, bande 3)
+// the underlyings of the second transfer case (stablecoin page, band 3)
 coin('eurx',840,526,32,'EURX','French FI · 18 dec','','EURX, the PC-pc representation of a euro stablecoin held by French FI, 18 decimals');
 coin('sgdx',1160,526,32,'SGDX','FX dealer','','SGDX, the PC-pc representation of a Singapore dollar stablecoin held by the FX dealer, 18 decimals');
-// Les formes suivent leur bande : meme decalage, calcule sur leur position d'origine.
+// The shapes follow their band: same shift, computed from their original position.
 for(const c of Object.values(C)){const k=bandeAvant(c.y+c.h/2);if(k>0)c.y+=AIR*k;}
-// LE SCHEMA D'UN CAS : les formes que le cas ne touche pas sortent, les autres se repartissent sur la largeur
-// (`pos` : le centre d'un cercle ou d'une piece, le bord gauche d'une boite).
+// THE DRAWING OF A CASE: the shapes the case does not touch leave, the others spread over the width
+// (`pos`: the centre of a circle or a coin, the left edge of a box).
 // WHAT A COIN WRAPS: the Policy Wrapper on the left, its underlying on the right. Used to set one under the
 // other when both are on screen (the stablecoin page).
 const SOUS_JACENT={weurx:'eurx',wsgdx:'sgdx'};
 const CAS={
   all:{sans:['bdf','gleif','mas','eurx','sgdx','weurx','wsgdx'],pos:{},sub:{}},
   transfer:{sans:['issuers','dteur','dtsgd','bdf','gleif','mas','eurx','sgdx','weurx','wsgdx'],pos:{idm:644,pm:976,issuers:700,fxp:1040},sub:{}},
-  // LE SECOND CAS DE TRANSFERT (16 septembre) : EURX et SGDX directement sur Hoodi, sans pont ni Shared Ledger,
-  // le dealer FX (FXP) comme intermediaire actif (proche de l'UC2b de settlement, transpose dans le vocabulaire PC).
-  // 'issuers' se cache ici comme dans la vue du transfert : son flux vers l'Identity Manager partait au-dessus
-  // du cadre et son libelle « vLEI, KYC » y etait coupe (capture du 21 septembre).
+  // THE SECOND TRANSFER CASE (16 September): EURX and SGDX directly on Hoodi, with no bridge nor Shared Ledger,
+  // the FX dealer (FXP) as the active intermediary (close to the UC2b of settlement, transposed into the PC
+  // vocabulary).
+  // 'issuers' hides here as in the transfer view: its flow to the Identity Manager was leaving above the frame
+  // and its label "vLEI, KYC" was cut there (capture of 21 September).
   stablecoin:{sans:['issuers','bdf','gleif','mas','wdteur','wcbdceur','fx','wdtsgd','wcbdcsgd','breur','brsgd','dteur','cbdceur','cbdcsgd','dtsgd','t2','meps'],pos:{idm:644,pm:976,issuers:700,fxp:1040},sub:{fxp:'FR · intermediary'}},
 };
 // The issuers speak through the group: their flows and their lights are sent to it.
@@ -429,24 +430,23 @@ for(const id of CAS[UC].sans)delete C[id];
 for(const [id,k] of Object.entries(CAS[UC].cls||{})){if(C[id])C[id].cls=k;}
 for(const [id,x] of Object.entries(CAS[UC].pos)){const c=C[id];if(!c)continue;c.x=c.kind==='box'?x:x-c.w/2;}
 for(const [id,s] of Object.entries(CAS[UC].sub)){if(C[id])C[id].s=s;}
-// LA RANGEE DES POLICY WRAPPERS SE REPARTIT, ELLE NE SE RECOPIE PAS. Ses positions dataient de pieces de
-// 82 unites ; a 96, elles se chevauchaient et la premiere passait sous le nom de la bande. Un chiffre pose
-// a la main aurait tenu pour une vue et casse les cinq autres, puisque chaque cas montre un nombre d'objets
-// different. On etale donc ce qui est PRESENT, entre la colonne du libelle et le bord, a intervalles egaux.
-// Fait AVANT le calcul des flux, qui lit les positions.
-// CHAQUE BANDE S'ETALE DANS SON PROPRE CADRE (proprietaire, 17 septembre : « l'occupation de l'espace de
-// l'ecran est inegale »). Mesure avant : la bande des institutions occupait ONZE pour cent de sa largeur
-// avec trois cercles, les registres dix-huit, les sous-jacents vingt-sept, pendant que les Policy Wrappers
-// en remplissaient quatre-vingt-quatorze. Un objet nomme a la meme taille partout doit aussi respirer de
-// la meme facon partout.
+// THE ROW OF POLICY WRAPPERS SPREADS, IT DOES NOT COPY ITSELF. Its positions dated from coins of 82 units;
+// at 96, they overlapped and the first passed under the band's name. A number placed by hand would have held for
+// one view and broken the five others, since each case shows a different number of objects. We therefore spread
+// what is PRESENT, between the label column and the edge, at equal intervals. Done BEFORE the flow computation,
+// which reads the positions.
+// EACH BAND SPREADS IN ITS OWN FRAME (owner, 17 September: "the occupation of the screen space is uneven").
+// Measurement before: the band of institutions occupied ELEVEN percent of its width with three circles, the
+// registers eighteen, the underlyings twenty-seven, while the Policy Wrappers filled ninety-four of it. An object
+// named at the same size everywhere must also breathe in the same way everywhere.
 //
-// ON ETALE PAR CADRE DE BANDE, PAS SUR TOUTE LA LARGEUR. La rangee des registres porte deux cadres, l'euro
-// a gauche et le dollar de Singapour a droite, et cette coupe est un MESSAGE (« on a un shared ledger cote
-// europeen et un ledger pour SGD Testnet a part ») : etaler sur toute la largeur la ferait disparaitre.
-// Chaque cadre garde donc ses objets, et ne les repartit qu'entre sa colonne de libelle et son bord droit.
+// WE SPREAD PER BAND FRAME, NOT OVER THE WHOLE WIDTH. The row of registers carries two frames, the euro on the
+// left and the Singapore dollar on the right, and this cut is a MESSAGE ("we have a shared ledger on the European
+// side and a separate ledger for SGD Testnet"): spreading over the whole width would make it disappear. Each
+// frame therefore keeps its objects, and spreads them only between its label column and its right edge.
 function etalerLesBandes(){
-  // MARGE : l'air garde au bord du cadre. A douze unites, le dernier nom d'une rangee venait toucher le
-  // trait de sa bande, ce qui se voit d'autant plus que le reste de la rangee respire maintenant.
+  // MARGIN: the air kept at the edge of the frame. At twelve units, the last name of a row was touching the
+  // line of its band, which shows all the more as the rest of the row now breathes.
   const COLONNE=265, MARGE=22, ECART_MIN=AIR_VOISINS, ECART_MAX=320;
   for(const b of BANDS){
     const [bx,by,bw,bh]=b.r;
@@ -455,23 +455,23 @@ function etalerLesBandes(){
       return cx>bx&&cx<bx+bw&&cy>by&&cy<by+bh;
     }).sort((u,v)=>u.x-v.x);
     if(dedans.length<2)continue;
-    // L'EMPRISE D'UN OBJET EST SA FORME OU SON LIBELLE, LE PLUS LARGE DES DEUX. Un cercle fait 56 unites
-    // et son nom 185 : repartir les formes en ignorant les libelles les fait se chevaucher et sortir du
-    // cadre, ce qui est exactement ce qui est arrive au premier jet. Le titre d'une boite est DANS la
-    // boite, donc son emprise est la boite ; le nom d'un cercle ou d'une piece est dessous et centre,
-    // donc son emprise est le libelle, MESURE dans sa police (voir en tete de script) et non estime au
-    // caractere : l'estimation rendait « wDT-EUR » douze unites trop etroit, et deux voisins collaient.
+    // THE FOOTPRINT OF AN OBJECT IS ITS SHAPE OR ITS LABEL, THE WIDER OF THE TWO. A circle spans 56 units
+    // and its name 185: spreading the shapes while ignoring the labels makes them overlap and leave the
+    // frame, which is exactly what happened on the first pass. A box's title is INSIDE the box, so its
+    // footprint is the box; the name of a circle or a coin is below and centred, so its footprint is the
+    // label, MEASURED in its font (see the top of the script) and not estimated per character: the estimate
+    // was making "wDT-EUR" twelve units too narrow, and two neighbours stuck together.
     const emprise=(c)=>c.kind==='box'?c.w:Math.max(c.w,Math.ceil(largeurTexte(c.t||'',700,24)));
-    // LA BANDE DECLARE OU EST SON LIBELLE, ON NE LE DEVINE PAS DES POSITIONS. Le premier jet lisait les x
-    // courants (« tous les objets sont-ils a droite de la colonne ? »), et une boite qui commencait a 220
-    // faisait repondre non, donc le contenu repartait du bord et passait SOUS le libelle. La bande qui
-    // porte son libelle au-dessus est celle qui declare un `ly` (les systemes de paiement, a droite) :
-    // c'est la seule ou le contenu part du bord.
+    // THE BAND DECLARES WHERE ITS LABEL IS, WE DO NOT GUESS IT FROM THE POSITIONS. The first pass read the
+    // current x ("are all the objects right of the column?"), and a box starting at 220 made the answer no,
+    // so the content left the edge again and passed UNDER the label. The band that carries its label above
+    // is the one that declares a `ly` (the payment systems, on the right): it is the only one whose content
+    // leaves the edge.
     const aGauche=b.ly===undefined;
-    // LA COLONNE DES TITRES SE MESURE AUSSI. Une colonne de 265 unites posee pour toutes les bandes coutait
-    // 65 unites a la rangee la plus dense, celle des Policy Wrappers de la vue d'ensemble, qui porte neuf
-    // objets nommes : c'est exactement la ou l'air manquait. Le titre le plus large de la bande, son air, et
-    // le contenu commence. Le plafond reste 265, pour que les rangees larges gardent leur marge d'origine.
+    // THE TITLE COLUMN IS MEASURED TOO. A column of 265 units placed for all the bands was costing 65 units
+    // to the densest row, the one of the Policy Wrappers of the overview, which carries nine named objects:
+    // that is exactly where the air was missing. The widest title of the band, its air, and the content
+    // starts. The ceiling stays 265, so that the wide rows keep their original margin.
     const lx=b.lx||30;
     const titre=Math.max(largeurTitreDeBande(b.t),
       ...(b.s?b.s.split(' · ').map((l)=>largeurTexte(l,400,17)):[0]));
@@ -479,36 +479,36 @@ function etalerLesBandes(){
     const debut=bx+(aGauche?colonne:MARGE), fin=bx+bw-MARGE;
     const somme=dedans.reduce((t,c)=>t+emprise(c),0);
     let ecart=(fin-debut-somme)/(dedans.length-1);
-    // UNE BANDE DENSE S'ETALE QUAND MEME. Le premier jet gardait la mise en page d'origine des que l'air
-    // tombait sous la cible, et c'est justement la ou l'air manque qu'il faut repartir : la rangee des
-    // Policy Wrappers de la vue d'ensemble y laissait deux unites entre deux noms. On ne renonce que si
-    // les emprises ne tiennent plus dans le cadre, cas ou seule une coupe du contenu aiderait.
+    // A DENSE BAND SPREADS ANYWAY. The first pass kept the original layout as soon as the air fell under the
+    // target, and it is precisely where the air is missing that one must spread: the row of Policy Wrappers of
+    // the overview was leaving two units between two names there. We give up only if the footprints no longer
+    // fit in the frame, the case where only a cut of the content would help.
     if(ecart<2)continue;
-    // ET UNE RANGEE CLAIRSEMEE SE REGROUPE. Etaler deux objets sur une bande de 1560 unites les envoie
-    // chacun a un bout et laisse mille unites de vide au milieu : c'est la meme inegalite d'occupation
-    // que celle qu'on corrigeait, prise par l'autre bout. Au-dela de ECART_MAX on cesse d'ecarter et on
-    // CENTRE le groupe dans son cadre. Mesure avant : 1110 a 1144 unites entre les deux sous-jacents des
-    // pages de repo, 502 entre les Policy Wrappers du stablecoin, 458 entre les institutions.
+    // AND A SPARSE ROW REGROUPS. Spreading two objects over a band of 1560 units sends each to one end and
+    // leaves a thousand units of emptiness in the middle: it is the same unequal occupation that we were
+    // correcting, taken from the other end. Beyond ECART_MAX we stop spacing and CENTRE the group in its
+    // frame. Measurement before: 1110 to 1144 units between the two underlyings of the repo pages, 502
+    // between the Policy Wrappers of the stablecoin, 458 between the institutions.
     let x=debut;
     if(ecart>ECART_MAX){ecart=ECART_MAX;x=debut+(fin-debut-somme-ecart*(dedans.length-1))/2;}
     for(const c of dedans){const e=emprise(c);c.x=Math.round(x+(e-c.w)/2);x+=e+ecart;}
   }
-  // ET LE SOUS-JACENT SE RANGE SOUS SON EMBALLAGE. La geographie du 16 septembre disait la jambe de cash
-  // sous une colonne et la jambe de collateral sous une autre, pour que l'oeil suive une jambe de haut en
-  // bas ; chaque bande etalee de son cote la defaisait, et le regard devait traverser l'ecran en diagonale
-  // entre une piece et ce qu'elle emballe. Une piece emballee suit donc son emballage, apres l'etalement.
-  // Les sous-jacents sont plus etroits que leurs emballages : les ranger ainsi ne peut pas les faire
-  // se toucher, puisque les emballages, eux, ne se touchent pas.
+  // AND THE UNDERLYING LINES UP UNDER ITS WRAPPER. The geography of 16 September put the cash leg under one
+  // column and the collateral leg under another, so that the eye follows a leg from top to bottom; each band
+  // spread on its own side undid it, and the gaze had to cross the screen diagonally between a coin and what
+  // it wraps. A wrapped coin therefore follows its wrapper, after the spreading. The underlyings are narrower
+  // than their wrappers: lining them up this way cannot make them touch, since the wrappers themselves do
+  // not touch.
   for(const [emb,sous] of Object.entries(SOUS_JACENT)){
     const a=C[emb],b=C[sous];if(!a||!b)continue;
     b.x=Math.round(a.x+a.w/2-b.w/2);
   }
 }
 etalerLesBandes();
-// ---------- LES FLUX : traces entre deux formes, par etape (methode Appia) ----------
-// Un flux se route tout seul : entre deux bandes, une descente ou une montee avec un decrochement dans
-// l'intervalle ; a travers une bande intermediaire, par un canal (l'espace libre entre deux formes) ; dans
-// une bande, un « U » par l'intervalle du dessous. `dx`, `dx2` decalent depart et arrivee, `dy` le decrochement.
+// ---------- THE FLOWS: lines between two shapes, per step (Appia method) ----------
+// A flow routes itself: between two bands, a descent or an ascent with a drop in the gap; across an
+// intermediate band, through a channel (the free space between two shapes); within a band, a "U" through
+// the gap below. `dx`, `dx2` shift start and arrival, `dy` the drop.
 const F=[];
 function edge(c){return {l:c.x,r:c.x+c.w,t:c.y,b:c.y+c.h,cx:c.x+c.w/2,cy:c.y+c.h/2};}
 const bandeDe=(y)=>BANDES_Y.findIndex(([t,b])=>y>=t-1&&y<=b+1);
@@ -517,9 +517,9 @@ function canaux(bi){
   const ch=[];for(let k=0;k+1<formes.length;k++){const g0=formes[k][1],g1=formes[k+1][0];if(g1-g0>=8)ch.push((g0+g1)/2);}
   return ch;
 }
-const plusProche=(liste,x)=>liste.reduce((m,c)=>Math.abs(c-x)<Math.abs(m-x)?c:m,liste[0]);
-// Depuis ou vers une institution, le trait touche le FLANC du cercle et monte ou descend hors de la largeur
-// du nom ecrit dessous : il ne barre jamais ce nom.
+const nearest=(list,x)=>list.reduce((m,c)=>Math.abs(c-x)<Math.abs(m-x)?c:m,list[0]);
+// To or from an institution, the line touches the FLANK of the circle and rises or falls outside the width
+// of the name written below: it never crosses that name.
 function flanc(c,versX,dx,cote){const ccx=c.x+28,ccy=c.y+28;const droite=cote?cote==='droite':versX>=ccx;const demi=Math.max(74,Math.round(c.t.length*8/2)+8);const xd=ccx+(droite?1:-1)*(demi+Math.abs(dx||0));return {p:[droite?ccx+28:ccx-28,ccy],xd,ccy};}
 function lien(step,uc,from,to,cls,label,o){
   o=o||{};const A=C[AL(from)],B=C[AL(to)];if(!A||!B)return;const a=edge(A),b=edge(B);const dx=o.dx||0,dx2=o.dx2!==undefined?o.dx2:dx;const dy=Math.max(-8,Math.min(8,o.dy||0));
@@ -533,20 +533,21 @@ function lien(step,uc,from,to,cls,label,o){
     let gy=gapApres(bi0);let cx=x1;
     if(A.kind==='circ'){const f=flanc(A,x2,dx,o.cote);pts=[f.p,[f.xd,f.ccy],[f.xd,gy]];cx=f.xd;}
     else pts=[[x1,down?a.b:a.t],[x1,gy]];
-    for(let k=bi0+pas;k!==bi1;k+=pas){cx=plusProche(canaux(k),x2);pts.push([cx,gy]);gy=gapApres(k);pts.push([cx,gy]);}
+    for(let k=bi0+pas;k!==bi1;k+=pas){cx=nearest(canaux(k),x2);pts.push([cx,gy]);gy=gapApres(k);pts.push([cx,gy]);}
     if(B.kind==='circ'){const f=flanc(B,cx,dx2);pts.push([f.xd,gy],[f.xd,f.ccy],f.p);}
     else pts.push([x2,gy],[x2,down?b.t:b.b]);
   }
   const path='M'+pts.map(p=>p.join(',')).join(' L');
-  F.push({id:'f'+F.length,path,pts,cls,label,step,uc,bi0:bandeDe(a.cy),bi1:bandeDe(b.cy),read:!!o.read,dessous:A.kind==='circ'?true:dy>0,lx:o.lx,ly:o.ly,anchorFixe:o.anchor,lp:[0,0],anchor:'middle'});
+  F.push({id:'f'+F.length,path,pts,cls,label,step,uc,bi0:bandeDe(a.cy),bi1:bandeDe(b.cy),read:!!o.read,below:A.kind==='circ'?true:dy>0,lx:o.lx,ly:o.ly,anchorFixe:o.anchor,lp:[0,0],anchor:'middle'});
 }
-// LES LIBELLES SE POSENT APRES COUP, PAS A PAS : un libelle vit sur un segment horizontal de son flux, au-dessus
-// ou au-dessous, au milieu, au depart ou a l'arrivee ; il evite les traits verticaux des autres flux du pas,
-// leurs segments horizontaux du meme intervalle, les libelles deja poses, les badges allumes et le lien permanent.
-// LE LIEN PERMANENT EST UN OBSTACLE, SON TRAIT AUTANT QUE SON LIBELLE, et les deux se CALCULENT depuis les
-// coordonnees du trace (plus bas) : ecrites a la main, elles retardaient de l'air d'une bande (y 364..384
-// annonce pour une encre reellement posee en 334..351) et disaient une largeur de 158 pour un texte qui en
-// occupe plus de deux cents. Un obstacle faux est pire qu'un obstacle absent : il deplace ce qui allait bien.
+// THE LABELS LAND AFTERWARDS, STEP BY STEP: a label lives on a horizontal segment of its flow, above or
+// below, in the middle, at the start or at the arrival; it avoids the vertical lines of the other flows of
+// the step, their horizontal segments of the same gap, the labels already placed, the lit badges and the
+// permanent link.
+// THE PERMANENT LINK IS AN OBSTACLE, ITS LINE AS MUCH AS ITS LABEL, and both COMPUTE from the coordinates of
+// the trace (below): written by hand, they lagged by the air of a band (y 364..384 announced for an ink really
+// placed in 334..351) and said a width of 158 for a text that occupies more than two hundred. A false obstacle
+// is worse than an absent one: it moves what was going well.
 const OBSTACLES_FIXES=(()=>{const y=287+AIR*2,e=encre(18,700,'\u21c5 Compliance Attestation');
   return [{x0:1172,x1:1172+largeurTexte('\u21c5 Compliance Attestation',700,18),y0:y-e.cap,y1:y+e.desc},
           {x0:1160-3,x1:1160+3,y0:256+AIR,y1:296+AIR*2}];})();
@@ -555,45 +556,46 @@ function placerLibelles(){
   const parPas=new Map();for(const f of F){if(!parPas.has(f.step))parPas.set(f.step,[]);parPas.get(f.step).push(f);}
   for(const [pas,flux] of parPas){
     const verticaux=[],horizontaux=[],poses=[...OBSTACLES_FIXES];
-    // LES TRAITS DES ETAPES PRECEDENTES SONT DES OBSTACLES (16 septembre, defaut vu par le proprietaire) : un
-    // flux deja passe reste a l'ecran, estompe, et barre un libelle aussi surement qu'un trait allume. Le
-    // placeur ne voyait que les traits de l'etape courante ; la passe des ecrans ne les mesurait pas non plus.
+    // THE LINES OF THE PRECEDING STEPS ARE OBSTACLES (16 September, a defect seen by the owner): a flow
+    // already passed stays on screen, faded, and bars a label just as surely as a lit line. The placer was
+    // only seeing the lines of the current step; the pass of the screens did not measure them either.
     const ucDuPas=STEPS[pas]&&STEPS[pas].uc;
     for(const f of F){if(f.step>=pas||f.uc!==ucDuPas)continue;
       for(let k=0;k+1<f.pts.length;k++){const [p,q]=[f.pts[k],f.pts[k+1]];
         if(Math.abs(p[0]-q[0])<0.5)verticaux.push({x:p[0],y0:Math.min(p[1],q[1]),y1:Math.max(p[1],q[1]),f});
         else horizontaux.push({y:p[1],x0:Math.min(p[0],q[0]),x1:Math.max(p[0],q[0]),f});}}
-    // toute forme (et le nom ecrit sous un cercle) est un obstacle : un libelle ne se pose jamais sur une forme
+    // every shape (and the name written under a circle) is an obstacle: a label never lands on a shape
     for(const c of Object.values(C)){
       if(c.kind==='circ'){const w=largeurTexte(c.t,700,24);
         poses.push({x0:c.x+28-w/2,x1:c.x+28+w/2,y0:c.y,y1:yNom(c)+encre(24,700,c.t).desc});}
       else poses.push({x0:c.x,x1:c.x+c.w,y0:c.y,y1:c.y+c.h});}
-    // LES BORDS DES BANDES SONT DES OBSTACLES, leur interieur non (proprietaire, 17 septembre). Un libelle pose a
-    // cheval sur le filet d'une bande se lit barre, exactement comme s'il l'etait par un trait de flux : « wCBDC-EUR
-    // → dealer » et « mint → wCBDC-SGD » etaient traverses par le filet des Policy Wrappers a l'etape 5. L'interieur
-    // reste libre : « lock wSGD » y vit tres bien, a cote de sa forme, et l'interdire n'aurait laisse aucune place.
+    // THE EDGES OF THE BANDS ARE OBSTACLES, their inside is not (owner, 17 September). A label placed astride
+    // the fillet of a band reads as barred, exactly as if it were by a flow line: "wCBDC-EUR → dealer" and
+    // "mint → wCBDC-SGD" were crossed by the Policy Wrappers fillet at step 5. The inside stays free: "lock
+    // wSGD" lives very well there, next to its shape, and forbidding it would have left no room.
     for(const bd of BANDS){const [bx,by,bw,bh]=bd.r;
       poses.push({x0:bx,x1:bx+bw,y0:by-AIR_TRAIT,y1:by+AIR_TRAIT},{x0:bx,x1:bx+bw,y0:by+bh-AIR_TRAIT,y1:by+bh+AIR_TRAIT});}
-    // LES TRAITS DE L'ETAPE COURANTE SE CONSTRUISENT ICI, AVANT LES BADGES, ET NON APRES (17 septembre au soir).
-    // La boucle vivait sous le placement des badges : `heurte()` ne voyait donc que les traits des etapes
-    // PRECEDENTES, et un badge s'ecartait consciencieusement de ce qui etait estompe en se posant sur ce qui
-    // allait s'allumer avec lui. Defaut mesure a l'etape 17 de la vue d'ensemble, ou la fleche « collateral →
-    // liquidator » traversait « LIQUIDATED · 97.35 % » : le decalage de quatorze en quatorze cherchait une
-    // place contre une liste vide et gardait la premiere, celle du trait. L'ordre est la correction entiere.
+    // THE LINES OF THE CURRENT STEP ARE BUILT HERE, BEFORE THE BADGES, AND NOT AFTER (17 September in the
+    // evening). The loop lived under the badge placement: `heurte()` was therefore only seeing the lines of
+    // the PRECEDING steps, and a badge was conscientiously moving away from what was faded while placing
+    // itself on what was about to light up with it. A defect measured at step 17 of the overview, where the
+    // arrow "collateral → liquidator" crossed "LIQUIDATED · 97.35 %": the shift of fourteen by fourteen was
+    // looking for a spot against an empty list and kept the first one, the one of the line. The order is the
+    // whole correction.
     for(const f of flux)for(let k=0;k+1<f.pts.length;k++){const [p,q]=[f.pts[k],f.pts[k+1]];if(Math.abs(p[0]-q[0])<0.5)verticaux.push({x:p[0],y0:Math.min(p[1],q[1]),y1:Math.max(p[1],q[1]),f});else horizontaux.push({y:p[1],x0:Math.min(p[0],q[0]),x1:Math.max(p[0],q[0]),f});}
     const badges=(STEPS[pas]&&STEPS[pas].badge)||{};
-    // UN BADGE PASSE SOUS SA BOITE QUAND IL N'Y TIENT PAS, ET IL ARRIVE ALORS DANS LE COULOIR DES FLUX :
-    // il s'y ecarte. Un badge n'a pas de contour blanc, donc rien n'efface le trait qui le touche, et
-    // « LIQUIDATED · 97.40 % » tombait sur la fleche de la jambe de collateral. On le decale le long de
-    // sa boite, de quatorze en quatorze, jusqu'a une place que ni un trait ni une forme n'occupe ; sa place
-    // est retenue par etape, parce que les traits changent d'une etape a l'autre, et le trace la relit.
+    // A BADGE PASSES UNDER ITS BOX WHEN IT DOES NOT FIT THERE, AND THEN ARRIVES IN THE CORRIDOR OF THE FLOWS:
+    // it moves away there. A badge has no white outline, so nothing erases the line that touches it, and
+    // "LIQUIDATED · 97.40 %" was falling onto the arrow of the collateral leg. We shift it along its box,
+    // fourteen by fourteen, until a spot that neither a line nor a shape occupies; its spot is kept per step,
+    // because the lines change from one step to the next, and the trace rereads it.
     for(const id in badges){const c=C[id];if(!c)continue;let b=boiteBadge(c,badges[id]);
       if(b.anchor==='middle'){
         const heurte=(q)=>verticaux.some(v=>v.x>q.x0-2&&v.x<q.x1+2&&v.y1>q.y0-2&&v.y0<q.y1+2)
           ||horizontaux.some(h=>h.y>q.y0-2&&h.y<q.y1+2&&h.x1>q.x0-2&&h.x0<q.x1+2)
           ||poses.some(pb=>pb.x1>q.x0-2&&pb.x0<q.x1+2&&pb.y1>q.y0-2&&pb.y0<q.y1+2);
         let pose=null;
-        for(const cand of (c.kind==='box'?[b,boiteBadge(c,badges[id],'dessus')]:[b])){
+        for(const cand of (c.kind==='box'?[b,boiteBadge(c,badges[id],'above')]:[b])){
           if(cand.anchor!=='middle')continue;
           for(const d of [0,14,-14,28,-28,42,-42,56,-56]){
             const q={...cand,x:cand.x+d,x0:cand.x0+d,x1:cand.x1+d};
@@ -603,45 +605,45 @@ function placerLibelles(){
         if(pose)b=pose;}
       POSE_BADGE.set(pas+'/'+id,b);
       poses.push({x0:b.x0,x1:b.x1,y0:b.y0,y1:b.y1});}
-    // TROIS ORDRES ESSAYES, CELUI QUI NE LAISSE AUCUN LIBELLE AU DERNIER RECOURS GAGNE (17 septembre). Le
-    // placeur pose les libelles l'un apres l'autre sans jamais revenir en arriere : l'ordre decide donc du
-    // resultat des que la place manque. Un libelle court posait au milieu de la seule rangee libre et le long
-    // qui suivait ne trouvait plus rien, alors que l'inverse tenait ; et l'ordre inverse perd ailleurs. On
-    // essaie donc l'ordre du recit, le plus large d'abord, le plus etroit d'abord, et on garde l'essai qui
-    // compte le moins de derniers recours, en s'arretant des qu'un essai n'en a aucun. L'ordre de TRACE ne
-    // bouge pas : c'est celui de `F`, et il porte l'ordre du recit.
+    // THREE ORDERS TRIED, THE ONE THAT LEAVES NO LABEL AS A LAST RESORT WINS (17 September). The placer puts
+    // the labels one after another without ever going back: the order therefore decides the result as soon as
+    // room runs out. A short label landed in the middle of the only free row and the long one that followed
+    // found nothing more, whereas the reverse held; and the reverse order loses elsewhere. We therefore try
+    // the order of the narrative, the widest first, the narrowest first, and keep the attempt that counts the
+    // fewest last resorts, stopping as soon as an attempt has none. The TRACE order does not move: it is the
+    // one of `F`, and it carries the order of the narrative.
     const placerUn=(f,poses)=>{
       const segs=[];for(let k=0;k+1<f.pts.length;k++){const [p,q]=[f.pts[k],f.pts[k+1]];if(Math.abs(p[1]-q[1])<0.5&&Math.abs(q[0]-p[0])>=40)segs.push({y:p[1],x0:Math.min(p[0],q[0]),x1:Math.max(p[0],q[0])});}
       if(!segs.length){const [p,q]=[f.pts[0],f.pts[f.pts.length-1]];segs.push({y:f.pts[1][1],x0:Math.min(p[0],q[0]),x1:Math.max(p[0],q[0])});}
       segs.sort((u,v)=>(v.x1-v.x0)-(u.x1-u.x0));
-      // LA BOITE D'UN LIBELLE PORTE SON JAMBAGE, ET SON PROPRE TRAIT EST UN OBSTACLE (proprietaire, 17 septembre :
-      // « il y a encore des chevauchements, notamment sur les fleches de flux »). Deux trous se refermaient ici.
-      // Le premier : la boite s'arretait a la LIGNE DE BASE (y0 = y - cap, y1 = y), donc le « p » de « Compliance »
-      // descendait quatre unites plus bas que ce que le placeur croyait occuper, sur le trait pose cinq unites
-      // dessous. Le second, le vrai : le test d'espace libre EXEMPTAIT le flux de ses propres segments (`v.f!==f`),
-      // donc le seul trait qui longe forcement le libelle etait le seul qu'on ne mesurait pas. C'est lui qui barrait
-      // « RFQ 1.4712 », « mint → wCBDC-SGD », « PvP · wCBDC-SGD » et « CT 1 · dealer → transit ».
+      // A LABEL'S BOX CARRIES ITS DESCENDER, AND ITS OWN LINE IS AN OBSTACLE (owner, 17 September: "there are
+      // still overlaps, notably on the flow arrows"). Two holes were closing here. The first: the box stopped
+      // at the BASELINE (y0 = y - cap, y1 = y), so the "p" of "Compliance" descended four units lower than
+      // what the placer believed to occupy, onto the line placed five units below. The second, the real one:
+      // the free-space test EXEMPTED the flow from its own segments (`v.f!==f`), so the only line that
+      // necessarily runs along the label was the only one we were not measuring. It is the one that barred
+      // "RFQ 1.4712", "mint → wCBDC-SGD", "PvP · wCBDC-SGD" and "CT 1 · dealer → transit".
       const e18=encre(18,700,f.label),largeur=largeurTexte(f.label,700,18);
       const boite=(x,anchor,y)=>({x0:anchor==='middle'?x-largeur/2:anchor==='start'?x:x-largeur,x1:anchor==='middle'?x+largeur/2:anchor==='start'?x+largeur:x,y0:y-e18.cap,y1:y+e18.desc});
       const libre=(b)=>b.x0>=212&&b.x1<=1590&&!verticaux.some(v=>v.x>b.x0-AIR_TRAIT&&v.x<b.x1+AIR_TRAIT&&v.y1>b.y0-AIR_TRAIT&&v.y0<b.y1+AIR_TRAIT)
         &&!horizontaux.some(hz=>hz.y>b.y0-AIR_TRAIT&&hz.y<b.y1+AIR_TRAIT&&hz.x1>b.x0-AIR_TRAIT&&hz.x0<b.x1+AIR_TRAIT)
         &&!poses.some(pb=>pb.x1>b.x0-4&&pb.x0<b.x1+4&&pb.y1>b.y0-2&&pb.y0<b.y1+2);
       let choix=null;
-      // LES RANGS SE CALCULENT DEPUIS L'ENCRE au lieu d'etre ecrits a la main. Sous le trait, la premiere ligne
-      // possible a sa base a AIR_TRAIT + hauteur de capitale ; au-dessus, a AIR_TRAIT + jambage. Les anciens 13 et
-      // -5 posaient le texte SUR le trait dans les deux sens : a 18 gras, une capitale monte de 13 et un jambage
-      // descend de 4, donc « 13 dessous » commencait juste sur la ligne et « 5 dessus » y finissait.
+      // THE ROWS COMPUTE FROM THE INK instead of being written by hand. Under the line, the first possible
+      // line has its base at AIR_TRAIT + capital height; above, at AIR_TRAIT + descender. The old 13 and -5
+      // were placing the text ON the line in both directions: at 18 bold, a capital rises 13 and a descender
+      // falls 4, so "13 below" started right on the line and "5 above" ended there.
       const BAS=Math.round(AIR_TRAIT+e18.cap),HAUT=-Math.round(AIR_TRAIT+e18.desc),PAS=Math.round(e18.cap+e18.desc+4);
-      if(f.lx!==undefined){choix={x:f.lx,anchor:f.anchorFixe||'middle',y:f.ly!==undefined?f.ly:f.dessous?segs[0].y+BAS:segs[0].y+HAUT};}
+      if(f.lx!==undefined){choix={x:f.lx,anchor:f.anchorFixe||'middle',y:f.ly!==undefined?f.ly:f.below?segs[0].y+BAS:segs[0].y+HAUT};}
       else{
-        const rangs=f.dessous?[BAS,HAUT,BAS+PAS,HAUT-PAS,BAS+2*PAS,HAUT-2*PAS,BAS+3*PAS,HAUT-3*PAS]:[HAUT,BAS,HAUT-PAS,BAS+PAS,HAUT-2*PAS,BAS+2*PAS,HAUT-3*PAS,BAS+3*PAS];
-        // LA RECHERCHE BALAIE LE SEGMENT, elle ne pioche plus dans dix-sept points choisis a la main. Ces
-        // dix-sept suffisaient quand trois flux se partageaient un couloir ; a cinq (l'evaluation d'un repo :
-        // proofs, Party Packets, Status evidence, une attestation par jambe) le placeur n'en trouvait plus un
-        // de libre et tombait sur son dernier recours, qui repose le libelle SUR son trait. On garde en tete
-        // les positions qui se lisent le mieux (le milieu, puis les deux bouts, puis les quarts), et on
-        // continue par un balayage de douze en douze : le premier point libre gagne, donc le resultat ne
-        // change pas quand une place jolie existe, et une place quelconque vaut mieux qu'un trait barre.
+        const rangs=f.below?[BAS,HAUT,BAS+PAS,HAUT-PAS,BAS+2*PAS,HAUT-2*PAS,BAS+3*PAS,HAUT-3*PAS]:[HAUT,BAS,HAUT-PAS,BAS+PAS,HAUT-2*PAS,BAS+2*PAS,HAUT-3*PAS,BAS+3*PAS];
+        // THE SEARCH SWEEPS THE SEGMENT, it no longer draws from seventeen points chosen by hand. These
+        // seventeen sufficed when three flows shared a corridor; at five (evaluating a repo: proofs, Party
+        // Packets, Status evidence, one attestation per leg) the placer no longer found a free one and fell
+        // onto its last resort, which places the label back ON its line. We keep in mind the positions that
+        // read best (the middle, then the two ends, then the quarters), and continue with a sweep of twelve by
+        // twelve: the first free point wins, so the result does not change when a nice spot exists, and any
+        // spot beats a barred line.
         const positions=(sg)=>{const L=sg.x1-sg.x0;const p=[[(sg.x0+sg.x1)/2,'middle'],[sg.x0+14,'start'],[sg.x1-14,'end']];
           for(const q of [0.25,0.75,0.125,0.875,0.375,0.625])p.push([sg.x0+L*q,'middle']);
           for(const d of [40,80,120,160])p.push([sg.x0+14+d,'start'],[sg.x1-14-d,'end']);
@@ -649,28 +651,28 @@ function placerLibelles(){
           return p;};
         boucle:for(const sg of segs)for(const r of rangs)for(const [x,anchor] of positions(sg)){const y=sg.y+r;const b=boite(x,anchor,y);if(b.x0<sg.x0-20||b.x1>sg.x1+20)continue;if(libre(b)){choix={x,anchor,y};break boucle;}}
         if(!choix)boucle2:for(const sg of segs)for(const r of rangs)for(const [x,anchor] of positions(sg)){const y=sg.y+r;const b=boite(x,anchor,y);if(libre(b)){choix={x,anchor,y};break boucle2;}}
-        // LE DERNIER RECOURS CHOISIT LA MOINS MAUVAISE PLACE (17 septembre), au lieu d'une place ecrite d'avance
-        // qui tombait au milieu du trait. Quand aucune place n'est libre, chaque candidate est notee par la
-        // SURFACE qu'elle recouvre (un trait compte pour son epaisseur, une forme et un libelle pour leur
-        // boite) et la plus petite gagne : un libelle qui frole vaut mieux qu'un libelle recouvert, et la
-        // note se lit dans le controle, qui distingue deja « se recouvrent » de « se frolent ».
+        // THE LAST RESORT CHOOSES THE LEAST BAD SPOT (17 September), instead of a spot written in advance that
+        // fell in the middle of the line. When no spot is free, each candidate is scored by the SURFACE it
+        // covers (a line counts for its thickness, a shape and a label for their box) and the smallest wins:
+        // a label that grazes beats a label that is covered, and the score reads in the check, which already
+        // tells "they overlap" apart from "they graze".
         if(!choix){
           const sur=(a,c)=>Math.max(0,Math.min(a.x1,c.x1)-Math.max(a.x0,c.x0))*Math.max(0,Math.min(a.y1,c.y1)-Math.max(a.y0,c.y0));
-          // LES TROIS MALHEURS NE SE VALENT PAS, donc ils ne pesent pas pareil. Le pire est un trait HORIZONTAL
-          // dans la boite : il court sur toute la largeur du texte et le raye. Vient ensuite un libelle ou une
-          // forme recouverts. Le moindre est un trait VERTICAL, que le contour blanc du libelle coupe a son
-          // passage. Sans ces poids, la note comparait des surfaces nues et preferait s'asseoir sur un trait,
-          // dont la surface est mince, plutot que de froler une forme.
+          // THE THREE MISFORTUNES ARE NOT EQUAL, so they do not weigh the same. The worst is a HORIZONTAL line
+          // in the box: it runs across the whole width of the text and scratches it. Then comes a label or a
+          // shape that is covered. The least is a VERTICAL line, which the white outline of the label cuts as
+          // it passes. Without these weights, the score compared bare surfaces and preferred to sit on a line,
+          // whose surface is thin, rather than to graze a shape.
           const note=(b)=>verticaux.reduce((n,v)=>n+sur(b,{x0:v.x-1.5,x1:v.x+1.5,y0:v.y0,y1:v.y1}),0)
             +30*horizontaux.reduce((n,h)=>n+sur(b,{x0:h.x0,x1:h.x1,y0:h.y-1.5,y1:h.y+1.5}),0)
             +3*poses.reduce((n,p)=>n+sur(b,p),0);
-          // UN TRAIT HORIZONTAL DANS LA BOITE EST ELIMINATOIRE, pas seulement cher : une note, si lourde soit
-          // elle, finit par preferer un trait quand tout le reste est pire. On cherche donc d'abord la moins
-          // mauvaise place PARMI CELLES QU'AUCUN TRAIT HORIZONTAL NE TRAVERSE, et on n'ouvre les autres que si
-          // cette liste est vide. Sans cette passe, « attestation, collateral leg » repartait sur son trait.
-          // LE CONTACT, PAS L'AIR, au dernier recours : exiger ici les six unites du gabarit ne laissait plus
-          // aucune place sans trait, et la note repliait alors le libelle sur un AUTRE libelle, ce qui se voit
-          // bien davantage qu'un trait qui s'arrete a une demi-unite du texte et que son contour blanc couvre.
+          // A HORIZONTAL LINE IN THE BOX IS ELIMINATORY, not just expensive: a score, however heavy it is, ends
+          // up preferring a line when everything else is worse. We therefore first look for the least bad spot
+          // AMONG THOSE NO HORIZONTAL LINE CROSSES, and only open the others if this list is empty. Without
+          // this pass, "attestation, collateral leg" went back onto its line.
+          // THE CONTACT, NOT THE AIR, at the last resort: requiring here the six units of the template left no
+          // spot without a line, and the score then folded the label back onto ANOTHER label, which shows far
+          // more than a line that stops half a unit from the text and that its white outline covers.
           const barre=(b)=>horizontaux.some(h=>h.y>b.y0-1.5&&h.y<b.y1+1.5&&h.x1>b.x0&&h.x0<b.x1);
           for(const strict of [true,false]){
             let min=Infinity;
@@ -679,7 +681,7 @@ function placerLibelles(){
               if(strict&&barre(b))continue;
               const n=note(b);if(n<min){min=n;choix={x,anchor,y};}}
             if(choix)break;}
-          if(!choix){const sg=segs[0];choix={x:(sg.x0+sg.x1)/2,anchor:'middle',y:sg.y+(f.dessous?BAS:HAUT)};}
+          if(!choix){const sg=segs[0];choix={x:(sg.x0+sg.x1)/2,anchor:'middle',y:sg.y+(f.below?BAS:HAUT)};}
           choix.secours=true;}
       }
       return {choix,boite};
@@ -695,9 +697,9 @@ function placerLibelles(){
     for(const f of flux){const c=meilleur.res.get(f);f.lp=[c.x,c.y];f.anchor=c.anchor;f.secours=!!c.secours;}
   }
 }
-// ---------- LES ETAPES : celles du storyboard ----------
-// uc : le cas d'usage (les flux passes du meme cas restent en « done ») ; scr : l'ecran ; lit : les formes
-// allumees ; badge : ce qui s'ecrit sur une forme ; fl : les flux de l'etape [de, vers, classe, libelle, options].
+// ---------- THE STEPS: those of the storyboard ----------
+// uc: the use case (the past flows of the same case stay in "done"); scr: the screen; lit: the lit shapes;
+// badge: what is written on a shape; fl: the flows of the step [from, to, class, label, options].
 const STEPS_ALL=[
  {uc:1,scr:'M1',t:'The setting',c:'node · T2 · SGD Testnet · Shared Ledger',lit:[],badge:{},fl:[]},
  {uc:1,scr:'M2',t:'Construction · Transaction Envelope',c:'French FI → node · Transaction Envelope · 4 Party Packets · 1,000,000.00 EUR → Singapore FI',lit:["frbank", "node", "wdteur"],badge:{},fl:[["frbank","node","cmp","Transaction Envelope",{"cote":"gauche"}]]},
@@ -711,7 +713,7 @@ const STEPS_ALL=[
  {uc:4,scr:'P2 T1',t:'Epilogue · reconciliation, two books',c:'SGD Testnet balance = its account in the Singapore book · Shared Ledger balance = T2 MCA · each difference 0.00',lit:["cbdcsgd", "meps", "sgbank", "cbdceur", "t2", "frbank"],badge:{},fl:[["cbdcsgd","meps","rd","balance = Σ CT · SGD",{read:true, "dx": 30, "dx2": 0}],["cbdceur","t2","rd","balance = Σ CT · EUR",{read:true, "dx": 30, "dx2": -60}]]},
 ];
 // THE STEPS OF A CASE: the transfer takes its own from the overview, and the epilogue.
-// LE TRANSFERT, dix-et-une etapes : les siennes, le REFUS a l'evaluation (16 septembre) et l'epilogue.
+// THE TRANSFER, eleven steps: its own, the REFUSAL at the evaluation (16 September) and the epilogue.
 const STEPS_TRANSFER=[
  {...STEPS_ALL[0],g:0,m:0},
  {...STEPS_ALL[1],g:1,m:1},
@@ -731,22 +733,21 @@ const MOMENTS={
   transfer:['Construct','Evaluate','Enforce','Evidence'],
   stablecoin:['Construct','Evaluate','Enforce','Evidence'],
 };
-// LE SECOND CAS DE TRANSFERT (16 septembre) : French FI, SGD stablecoins directement sur Hoodi, un dealer FX
-// comme intermediaire (proche de l'UC2b de settlement) ; meme motif que le transfert, sans pont ni Shared Ledger.
-// LES INDICES DE CETTE LISTE SONT ECRITS AILLEURS : etapesDe (UC==='stablecoin') et PANNEAUX.stablecoin.etapes et
-// pasRefus les portent en dur. Inserer un pas ici, c'est les reprendre la-bas (le pas 4, « Further handling », les a
-// decales une fois sans que rien ne le dise ; vu au tournage du 21 septembre).
+// THE SECOND TRANSFER CASE (16 September): French FI, SGD stablecoins directly on Hoodi, an FX dealer as the
+// intermediary (close to the UC2b of settlement); same pattern as the transfer, with no bridge nor Shared Ledger.
+// THE INDEXES OF THIS LIST ARE WRITTEN ELSEWHERE: etapesDe (UC==='stablecoin') and PANNEAUX.stablecoin.etapes and
+// pasRefus carry them in hard code. Inserting a step here means taking them back up there (step 4, "Further
+// handling", shifted them once without anything saying so; seen at the shoot of 21 September).
 const STEPS_STABLECOIN=[
  {uc:5,scr:'S1',m:0,t:'The setting · a stablecoin transfer, directly on Hoodi',c:'French FI, an FX dealer, Singapore FI · one Policy Wrapper per stablecoin, one Compliance Attestation per leg · no bridge, no Shared Ledger',lit:[],badge:{},fl:[]},
  {uc:5,scr:'S2',m:1,t:'Construct · the transaction envelope',c:'French FI to the Compliance Rules Engine · three Party Packets: originator, intermediary, beneficiary · EURX instructed, delivered as SGDX by the FX dealer',lit:["frbank","node","fxp","sgbank"],badge:{},fl:[["frbank","node","cmp","Transaction Envelope",{}]]},
  {uc:5,scr:'S3',m:2,t:'Evaluate · one attestation per leg',c:'customer due diligence, sanctions screening, transaction threshold · the Policy Manager consolidates one Compliance Attestation for each leg',lit:["node","idm","pm","ver","issuers","weurx","wsgdx"],badge:{},fl:[["node","idm","cmp","Party Packets",{}],["issuers","idm","cmp","vLEI, KYC",{}],["idm","pm","cmp","Status evidence",{}],["node","ver","cmp","proofs",{}],["pm","weurx","cmp","attestation, leg 1",{"dx":-90,"dy":-6}],["pm","wsgdx","cmp","attestation, leg 2",{"dx":20,"dy":6}]]},
  {uc:5,scr:'S3',m:2,refus:true,t:'Refused · the same envelope, above the threshold',c:'the transaction threshold check fails and the Compliance Attestation is REJECT on its leg · nothing is presented to either Policy Wrapper and nothing is submitted on chain · the refusal is recorded like any other action',lit:["node","idm","pm"],badge:{"pm":"REJECT · threshold"},fl:[["node","idm","cmp","Party Packets",{}],["idm","pm","cmp","Status evidence",{}]]},
- // LA TROISIEME ISSUE, ENTRE LE OUI ET LE NON. Un plafond reel a deux bornes : au-dessus, la reponse est
- // non ; entre la borne de revue et le plafond, la regle ne tranche pas seule et rend la main. Rien n'est
- // presente au Policy Wrapper, comme pour un refus, mais l'operation n'est pas close : elle ATTEND un
- // humain. La demonstration la montre pour qu'on ne croie pas que la conformite programmable ne sait dire
- // que oui ou non.
- {uc:5,scr:'S3',m:2,reprise:true,t:'Further handling · above the review threshold, under the cap',c:'no check answers no, but the transaction threshold cannot decide alone: a compliance officer approves before anything is presented · the automatic chain stops, nothing is presented to either Policy Wrapper and nothing is submitted on chain · the operation is not closed, it waits',lit:["node","idm","pm"],badge:{"pm":"FURTHER HANDLING"},fl:[["node","idm","cmp","Party Packets",{}],["idm","pm","cmp","Status evidence",{}]]},
+ // THE THIRD OUTCOME, BETWEEN THE YES AND THE NO. A real cap has two bounds: above it, the answer is no;
+ // between the review bound and the cap, the rule does not decide alone and hands back control. Nothing is
+ // presented to the Policy Wrapper, as for a refusal, but the operation is not closed: it WAITS for a human.
+ // The demonstration shows it so that no one believes programmable compliance can only say yes or no.
+ {uc:5,scr:'S3',m:2,further:true,t:'Further handling · above the review threshold, under the cap',c:'no check answers no, but the transaction threshold cannot decide alone: a compliance officer approves before anything is presented · the automatic chain stops, nothing is presented to either Policy Wrapper and nothing is submitted on chain · the operation is not closed, it waits',lit:["node","idm","pm"],badge:{"pm":"FURTHER HANDLING"},fl:[["node","idm","cmp","Party Packets",{}],["idm","pm","cmp","Status evidence",{}]]},
  {uc:5,scr:'S4',m:3,t:'Enforce · wrap what the legs need',c:'French FI wraps EURX into wEURX, the FX dealer wraps SGDX into wSGDX · only the shortfall, if the wrapped balance is short',lit:["frbank","fxp","eurx","weurx","sgdx","wsgdx"],badge:{},fl:[["eurx","weurx","eur","wrap EURX",{"dx2":-20}],["sgdx","wsgdx","sgd","wrap SGDX",{"dx2":20}]]},
  {uc:5,scr:'S4',m:3,t:'Enforce · leg 1, to the FX dealer',c:'wEURX transferred under policy, French FI to the FX dealer · the attestation of this leg is consumed',lit:["frbank","fxp","weurx"],badge:{"weurx":"leg 1"},fl:[["weurx","fxp","eur","wEURX → FX dealer",{"dx":-30,"dx2":-30}]]},
  {uc:5,scr:'S4',m:3,t:'Enforce · leg 2, to Singapore FI',c:'wSGDX transferred under policy, the FX dealer to Singapore FI · the attestation of this leg is consumed',lit:["fxp","sgbank","wsgdx"],badge:{"wsgdx":"leg 2"},fl:[["wsgdx","sgbank","sgd","wSGDX → Singapore FI",{}]]},
@@ -754,19 +755,19 @@ const STEPS_STABLECOIN=[
 ];
 const STEPS_PAR_CAS={transfer:STEPS_TRANSFER,stablecoin:STEPS_STABLECOIN};
 const STEPS=STEPS_PAR_CAS[UC]||STEPS_ALL;
-// les formes allumees d'une etape passent par le groupe des emetteurs sur une page de cas
+// the lit shapes of a step pass through the issuers group on a case page
 STEPS.forEach((s)=>{s.litA=[...new Set(s.lit.map(AL))];});
 STEPS.forEach((s,i)=>{for(const f of s.fl)lien(i,s.uc,f[0],f[1],f[2],f[3],f[4]);});
 placerLibelles();
-// Les extremites d'un flux qui touchent la cellule d'une piece se recalent sur son cercle.
+// The ends of a flow that touch the cell of a coin realign onto its circle.
 function snapToCoins(d){
   const pts=[...d.matchAll(/([ML])\s*(-?[\d.]+),(-?[\d.]+)/g)].map(m=>({c:m[1],x:+m[2],y:+m[3]}));
   if(pts.length<2)return d;
   const coins=Object.values(C).filter(c=>c.kind==='coin');
   const near=(p,c)=>p.x>=c.x-2&&p.x<=c.x+c.w+2&&p.y>=c.y-2&&p.y<=c.y+c.h+2;
   const fix=(i,j)=>{const p=pts[i],q=pts[j];const c=coins.find(c=>near(p,c));if(!c)return;
-    // LE CERCLE DESSINE, ET NON LA CELLULE : le trace centre le bloc dans sa bande, donc la piece n'est
-    // plus au milieu de sa cellule. Se recaler sur la cellule laissait la fleche a cote de la piece.
+    // THE CIRCLE DRAWN, AND NOT THE CELL: the trace centres the block in its band, so the coin is no longer
+    // in the middle of its cell. Realigning onto the cell left the arrow beside the coin.
     const cx=c.x+c.w/2,cy=cyDessine(c),r=c.r;
     if(Math.abs(p.x-q.x)<0.5){if(Math.abs(p.x-cx)>r-10){const nx=cx+Math.sign(p.x-cx||1)*(r-10);p.x=nx;q.x=nx;}const dy=Math.sqrt(r*r-(p.x-cx)*(p.x-cx));p.y=q.y<cy?cy-dy:cy+dy;}
     else if(Math.abs(p.y-q.y)<0.5){if(Math.abs(p.y-cy)>r-10){const ny=cy+Math.sign(p.y-cy||1)*(r-10);p.y=ny;q.y=ny;}const dx=Math.sqrt(r*r-(p.y-cy)*(p.y-cy));p.x=q.x<cx?cx-dx:cx+dx;}
@@ -783,19 +784,19 @@ function buildLogical(){
   for(const cls of ['eur','sgd','sec','cmp'])defs.appendChild(marker('ar-'+cls,`var(--${cls})`));
   defs.appendChild(marker('ar-rd','currentColor'));defs.appendChild(marker('ar-key','var(--key)'));
   svg.appendChild(defs);
-  // les titres de bande vivent dans une colonne a gauche (x 30 a 200), ou aucun trait ne passe
+  // the band titles live in a column on the left (x 30 to 200), where no line passes
   BANDS.forEach((b,i)=>{const r=b.r;svg.appendChild(el('rect',{x:r[0],y:r[1],width:r[2],height:r[3],rx:10,id:'bd-'+i,class:'band'+(b.key?' key':'')}));const x=b.lx||30,y=b.ly||r[1]+26;svg.appendChild(el('text',{x,y,id:'bl-'+i,class:'bandlabel'+(b.key?' key':'')},b.t));
-    // LE SOUS-TITRE D'UNE BANDE DIT OU EST LE CONSENSUS ET DE QUEL COTE ON SE TROUVE : hors chaine on decide et
-    // on signe, sur la chaine on applique et on regle. Il vit dans la colonne des titres, ou aucun trait ne
-    // passe, et se coupe en lignes sur le separateur, comme les sous-titres des formes.
+    // THE SUBTITLE OF A BAND SAYS WHERE THE CONSENSUS IS AND ON WHICH SIDE WE STAND: off chain we decide and
+    // sign, on chain we apply and settle. It lives in the title column, where no line passes, and cuts into
+    // lines on the separator, like the subtitles of the shapes.
     if(b.s)b.s.split(' · ').forEach((ligne,k)=>svg.appendChild(el('text',{x,y:y+16+k*15,id:`bs-${i}-${k}`,class:'bandsub'},ligne)));});
   // permanent link Policy Manager <-> Policy Wrapper layer
   svg.appendChild(el('path',{d:`M1160,${256+AIR} L1160,${296+AIR*2}`,class:'perm','marker-end':'url(#ar-key)','marker-start':'url(#ar-key)'}));
   for(const f of F){svg.appendChild(el('path',{d:snapToCoins(f.path),id:'f-'+f.id,class:'flow '+f.cls+(f.read?' read':''),'marker-end':`url(#ar-${f.cls})`}));}
-  // LE LIBELLE DU LIEN PERMANENT SE PEINT APRES LES TRAITS, comme ceux des flux. Il est pose a demeure, au
-  // milieu d'un couloir que les fleches doivent traverser pour descendre vers les pieces : aucune place ne
-  // l'en sort, et le deplacer ne ferait que choisir quelles fleches le coupent. Peint apres, son contour
-  // blanc (`paint-order:stroke`) interrompt le trait a son passage, ce qui est la convention du dessin.
+  // THE LABEL OF THE PERMANENT LINK IS PAINTED AFTER THE LINES, like those of the flows. It is placed for
+  // good, in the middle of a corridor that the arrows must cross to descend toward the coins: no spot takes
+  // it out, and moving it would only choose which arrows cut it. Painted after, its white outline
+  // (`paint-order:stroke`) interrupts the line as it passes, which is the drawing convention.
   svg.appendChild(el('text',{x:1172,y:287+AIR*2,class:'permlabel'},'⇅ Compliance Attestation'));
   for(const id in C){const c=C[id];const g=el('g',{id:'c-'+id});
     if(c.kind==='coin'){const cx=c.x+c.w/2,cy=cyDessine(c),r=c.r;
@@ -817,10 +818,10 @@ function buildLogical(){
 const M={};
 function srv(id,x,y,w,h,t,s){M[id]={id,x,y,w,h,t,s,kind:'srv'};}
 function cloud(id,x,y,w,h,t,s,cls){M[id]={id,x,y,w,h,t,s,kind:'cloud',cls:cls||''};}
-// DEUX REGISTRES, UN PAR COTE (proprietaire, 16 septembre : « on a un shared ledger cote europeen et un ledger
-// pour SGD Testnet a part »). C'est le coeur de ce que la demonstration montre : chaque banque centrale emet sur
-// SON registre, avec SON consensus, et les deux se rejoignent par les ponts et le reseau public. Chaque pays se
-// lit donc de haut en bas : la banque ecrit sur le registre, la banque centrale en lit le journal.
+// TWO REGISTERS, ONE PER SIDE (owner, 16 September: "we have a shared ledger on the European side and a ledger
+// for SGD Testnet apart"). It is the heart of what the demonstration shows: each central bank issues on ITS
+// register, with ITS consensus, and the two meet through the bridges and the public network. Each country is
+// therefore read from top to bottom: the bank writes on the register, the central bank reads its journal.
 srv('frbank',80,100,340,92,'French FI','node · bank app');
 cloud('sl',80,240,340,140,'Shared Ledger','permissioned · euro: cash tokens and tokenised deposits');
 srv('bdf',80,428,340,92,'the authority','T2 console');
@@ -855,8 +856,8 @@ const PHY_ALL=[
  {m:['frbank','hoodi','sl'],l:[0,3]},
  {m:['mas','bdf','sl','sgt','sgbank','frbank'],l:[5,6,3,4]},
 ];
-// le transfert compte un pas de plus depuis le 16 septembre, le refus : le noeud evalue avec la source des
-// credentials, et rien ne part vers le reseau public.
+// the transfer counts one more step since 16 September, the refusal: the node evaluates with the source of the
+// credentials, and nothing leaves toward the public network.
 const PHY_TRANSFER=[...PHY_ALL.slice(0,3),{m:['frbank','gleif'],l:[7]},...PHY_ALL.slice(3,9),PHY_ALL[9]];
 const PHY_PAR_CAS={transfer:PHY_TRANSFER};
 // The stablecoin page has no physical list of its own: it reads the first nine entries of PHY_ALL, one per step of
@@ -877,25 +878,25 @@ function buildPhysical(){
       g.appendChild(el('text',{x:c.x+14,y:c.y+34,class:'mt'},c.t));
       if(c.s)g.appendChild(el('title',{},c.s));}
     svg.appendChild(g);}
-  // LES TRAITS D'ABORD, LES LIBELLES ENSUITE : un libelle pose entre deux traits se faisait recouvrir par
-  // le trait du lien suivant, et son halo blanc n'y pouvait rien puisqu'il etait dessous.
+  // THE LINES FIRST, THE LABELS AFTER: a label placed between two lines was being covered by the line of the
+  // next link, and its white halo could do nothing about it since it was below.
   LINKS.forEach((L,i)=>{if(!M[L[0]]||!M[L[1]])return;const d='M'+L[3].map(p=>p.join(',')).join(' L');
     svg.appendChild(el('path',{d,class:'link',id:'lk-'+i,'marker-end':'url(#ar-p)'}));});
-  // UN LIBELLE SE POSE A COTE DE SON TRAIT, PAS DESSUS. Il se posait au milieu du deuxieme segment, choisi
-  // par son rang : sur « EUR bridge » c'etait le decrochement vertical de vingt unites, et le trait passait
-  // au milieu du mot. On prend le segment le PLUS LONG, et on se range : au-dessus s'il est horizontal, a sa
-  // droite s'il est vertical.
+  // A LABEL PLACES BESIDE ITS LINE, NOT ON IT. It was landing in the middle of the second segment, chosen by
+  // its rank: on "EUR bridge" it was the vertical drop of twenty units, and the line passed through the middle
+  // of the word. We take the LONGEST segment, and we line up: above if it is horizontal, to its right if it is
+  // vertical.
   LINKS.forEach((L,i)=>{if(!M[L[0]]||!M[L[1]])return;const pts=L[3],lp=L[4];
     const segs=[];for(let k=0;k+1<pts.length;k++)segs.push([pts[k],pts[k+1]]);
     const longueur=([p,q])=>Math.abs(q[0]-p[0])+Math.abs(q[1]-p[1]);
     segs.sort((u,v)=>longueur(v)-longueur(u));
     const [a1,a2]=segs[0];const horiz=Math.abs(a1[1]-a2[1])<0.5;
-    // UN LIBELLE VIT DANS LE COULOIR ENTRE LES DEUX FORMES QU'IL RELIE. Centre sur son segment, il
-    // debordait sur la forme des que le texte est passe a 18 : « wrapped legs » fait 120 unites pour un
-    // segment de 100. On le ramene donc dans l'espace libre entre les deux formes, six unites de marge
-    // de chaque bord ; s'il n'y a pas de couloir horizontal (deux formes l'une au-dessus de l'autre),
-    // rien a ramener, le libelle se range deja a droite du trait. Dix unites de marge : c'est l'air que
-    // le controle geometrique exige entre un texte et une forme qui n'est pas la sienne.
+    // A LABEL LIVES IN THE CORRIDOR BETWEEN THE TWO SHAPES IT CONNECTS. Centred on its segment, it overflowed
+    // onto the shape as soon as the text went to 18: "wrapped legs" spans 120 units for a segment of 100. We
+    // therefore bring it back into the free space between the two shapes, six units of margin from each edge;
+    // if there is no horizontal corridor (two shapes one above the other), nothing to bring back, the label
+    // already lines up to the right of the line. Ten units of margin: it is the air that the geometric check
+    // requires between a text and a shape that is not its own.
     const A=M[L[0]],B=M[L[1]];
     const g0=Math.min(A.x+A.w,B.x+B.w)+10, g1=Math.max(A.x,B.x)-10;
     let x=lp?lp[0]:(horiz?(a1[0]+a2[0])/2:a1[0]+10);
@@ -911,21 +912,21 @@ function buildPhysical(){
 let step=0;
 function render(){
   const s=STEPS[step];
-  // MODE SPECTATEUR (proprietaire, 15 septembre au soir) : le titre de l'etape seul, sa description en info-bulle
+  // SPECTATOR MODE (owner, 15 September in the evening): the title of the step alone, its description in a tooltip
   document.getElementById('sN').textContent=`Step ${step} / ${STEPS.length-1}`;
   document.getElementById('sScr').textContent='screen '+s.scr;
   const sT=document.getElementById('sT');sT.textContent=s.t;sT.title=`${s.scr} · ${s.c}`;sT.classList.toggle('ko',!!s.refus);
   document.getElementById('sC').textContent=s.c;
   const allumees=s.litA||s.lit;
   for(const id in C){const shape=document.querySelector('#c-'+id+' .box, #c-'+id+' .circ, #c-'+id+' .coin');shape.classList.toggle('lit',allumees.includes(id));const b=document.getElementById('b-'+id);if(b){const stat=(s.badge&&s.badge[id])||'';const txt=stat?(badgeVivant(id,stat)||stat):'';b.textContent=txt;b.classList.toggle('on',!!txt);
-    // UN BADGE PLUS LARGE QUE SA BOITE PASSE DESSOUS (17 septembre) : « PvP · 1.4712 SGD/EUR » fait 180 unites
-    // pour une boite de 134 et sortait par la droite, dans le couloir. Sous la boite, centre, il se lit comme
-    // le badge d'une piece, qui vit deja la. La boite garde son badge dedans quand il y tient : rien ne bouge
-    // pour les autres. Le rang se decide a chaque etape, parce que le texte change d'une etape a l'autre.
+    // A BADGE WIDER THAN ITS BOX PASSES BELOW (17 September): "PvP · 1.4712 SGD/EUR" spans 180 units for a box
+    // of 134 and left on the right, into the corridor. Under the box, centred, it reads like the badge of a
+    // coin, which already lives there. The box keeps its badge inside when it fits: nothing moves for the
+    // others. The row is decided at each step, because the text changes from one step to the next.
     if(txt){const g=POSE_BADGE.get(step+'/'+id)||boiteBadge(C[id],txt);b.setAttribute('x',g.x);b.setAttribute('y',g.y);b.setAttribute('text-anchor',g.anchor);}}}
-  // LES BANDES HORS JEU S'ATTENUENT (16 septembre) : l'oeil va ou l'etape se passe, sans qu'on le lui dise. Une
-  // bande est en jeu si elle porte une forme allumee, ou si un flux de l'etape la traverse. Au pas zero, rien
-  // n'est allume et rien ne s'attenue : le decor entier se lit.
+  // THE BANDS OUT OF PLAY FADE (16 September): the eye goes where the step happens, without being told. A band
+  // is in play if it carries a lit shape, or if a flow of the step crosses it. At step zero, nothing is lit and
+  // nothing fades: the whole set reads.
   const enJeu=new Set();
   for(const id of allumees){const c=C[id];if(c)enJeu.add(bandeDe(c.y+c.h/2));}
   for(const f of F)if(f.step===step){for(let k=Math.min(f.bi0,f.bi1);k<=Math.max(f.bi0,f.bi1);k++)enJeu.add(k);}
@@ -939,8 +940,8 @@ function render(){
   document.querySelectorAll('#list button').forEach((b,i)=>b.classList.toggle('on',i===step));
   document.querySelectorAll('#etapes .et').forEach((e,i)=>e.classList.toggle('on',i+1===step));
 }
-// LES BADGES VIVANTS : quand une operation est suivie, les chiffres du storyboard laissent la place aux siens
-// (montant instruit et regle, taux), sur le badge de la meme etape et du meme etat seulement.
+// THE LIVING BADGES: when an operation is followed, the numbers of the storyboard give way to its own
+// (instructed and settled amount, rate), on the badge of the same step and the same state only.
 const nombre=(v,d)=>Number(v).toLocaleString('en-US',{minimumFractionDigits:d===undefined?2:d,maximumFractionDigits:d===undefined?2:d});
 function badgeVivant(id,stat){
   if(typeof ops!=='object')return null;
@@ -951,12 +952,11 @@ function badgeVivant(id,stat){
 function go(n){step=Math.max(0,Math.min(STEPS.length-1,n));render();}
 function setView(v){document.getElementById('figLog').classList.toggle('hidden',v!=='log');document.getElementById('figPhy').classList.toggle('hidden',v!=='phy');document.getElementById('bLog').classList.toggle('on',v==='log');document.getElementById('bPhy').classList.toggle('on',v==='phy');ajusterFigures();}
 function full(){const fig=document.getElementById('figLog').classList.contains('hidden')?document.getElementById('figPhy'):document.getElementById('figLog');if(document.fullscreenElement){document.exitFullscreen();}else if(fig.requestFullscreen){fig.requestFullscreen();}}
-// LA FIGURE TIENT DANS L'ECRAN (proprietaire, 17 septembre) : la derniere bande restait hors champ sur un
-// MacBook a la resolution par defaut, sans defilement, alors que cette page sert de second ecran pendant
-// une seance live. La hauteur disponible se MESURE (la banniere LIVE, le bandeau de cas, les moments
-// varient en hauteur d'un cas a l'autre), jamais devinee par un nombre fixe. Si la largeur pleine tient
-// dans la hauteur restante, rien ne change (grands ecrans) ; sinon la largeur cede a son tour, par le
-// ratio intrinseque du viewBox, jamais etiree.
+// THE FIGURE FITS IN THE SCREEN (owner, 17 September): the last band stayed out of frame on a MacBook at the
+// default resolution, without scrolling, while this page serves as a second screen during a live session. The
+// available height is MEASURED (the LIVE banner, the case band, the moments vary in height from one case to the
+// next), never guessed by a fixed number. If the full width fits in the remaining height, nothing changes (large
+// screens); otherwise the width yields in its turn, by the intrinsic ratio of the viewBox, never stretched.
 function ajusterFigures(){
   for(const fig of document.querySelectorAll('figure')){
     if(fig.classList.contains('hidden'))continue;
@@ -976,9 +976,9 @@ window.addEventListener('resize',ajusterFigures);
 document.addEventListener('fullscreenchange',ajusterFigures);
 document.getElementById('svgLog').setAttribute('viewBox',`0 0 1600 ${HAUTEUR}`);
 buildLogical();buildPhysical();
-// Le cas du stablecoin etait route sans titre depuis le 16 septembre : l'en-tete servait un h1 VIDE et
-// l'onglet retombait sur « PC Concept ». Une page de cas ajoutee se declare a DEUX endroits, la route
-// et le titre ; la route seule rend une page qui marche et qui ne se nomme pas.
+// The stablecoin case was routed without a title since 16 September: the header was serving an EMPTY h1 and the
+// tab fell back onto "PC Concept". An added case page declares itself at TWO places, the route and the title; the
+// route alone renders a page that works and does not name itself.
 // THE CASES, NAMED AS IN THE APPLICATION AND THE STORYBOARD (app/src/cas.ts; owner, 21 September): two fund transfer
 // cases, a tokenised deposit settled in cash tokens and stablecoins; each concept screen announces its case.
 // 1A, 1B: the digit is the use case, the letter the case. The page with no case is the overview of use case 1.
@@ -986,11 +986,11 @@ const CAS_NOMS={transfer:{code:'1A',uc:'Use case 1 · Cross-border fund transfer
   stablecoin:{code:'1B',uc:'Use case 1 · Cross-border fund transfer',t:'stablecoins, on the public network'}};
 const TITRES={all:'PC · Concept · fund transfer, case 1A',transfer:'PC · Case 1A · Fund transfer, tokenised deposit in cash tokens',stablecoin:'PC · Case 1B · Fund transfer, stablecoins'};
 document.querySelector('header h1').textContent=TITRES[UC];
-// Le nom du cas et ce qu'il montre, poses avant le deroulement. `SOUS_TITRES` reprend mot pour mot la
-// phrase que le storyboard emploie pour ce cas, pour que le document et l'ecran disent la meme chose.
+// The name of the case and what it shows, placed before the running. `SOUS_TITRES` repeats word for word the
+// sentence the storyboard uses for this case, so that the document and the screen say the same thing.
 const SOUS_TITRES={transfer:'French FI to Singapore FI, four legs: a tokenised deposit wrapped, settled in wholesale cash tokens across the two ledgers, delivered as a tokenised deposit',
   stablecoin:'French FI to Singapore FI through an FX dealer, EURX in and SGDX out: two legs under policy, directly on the public network, no bridge and no cash-token ledger'};
-// Les controles annonces, par cas, sous leur nom du whitepaper.
+// The announced checks, per case, under their whitepaper name.
 const CONTROLES={
   transfer:['customer due diligence (KYB)','sanctions screening','transaction threshold'],
   stablecoin:['customer due diligence (KYB)','sanctions screening','transaction threshold'],
@@ -1021,17 +1021,16 @@ document.getElementById('bNext').addEventListener('click',()=>go(step+1));
 document.getElementById('bLog').addEventListener('click',()=>setView('log'));
 document.getElementById('bPhy').addEventListener('click',()=>setView('phy'));
 document.getElementById('bFull').addEventListener('click',full);
-// LE CONCEPT ANIME PAR LE REEL (lot 8) : servie par le service avec ?live (toujours sur une page de cas), la page
-// ecoute son flux d'evenements (SSE) et avance a l'etape que la demonstration vient de passer ; sans ?live, le
-// clavier. Chaque evenement du service est traduit en etape de CETTE page ; un reglement, que le service ne
-// connait qu'a la fin, se rejoue etape par etape. La bande du haut dit l'etat du direct et le dernier evenement.
+// THE CONCEPT ANIMATED BY THE REAL RUN (batch 8): served by the service with ?live (always on a case page), the
+// page listens to its event stream (SSE) and moves to the step the demonstration just passed; without ?live, the
+// keyboard. Each service event is translated into a step of THIS page; a settlement, which the service only knows
+// at the end, replays step by step. The top band says the state of the live run and the last event.
 const LIVE=UC!=='all'||new URLSearchParams(location.search).has('live');
-// LE DIRECT SE JOUE EN FILE, une etape toutes les trois secondes (methode mesuree sur le concept settlement le
-// 15 septembre) : le service emet l'enveloppe, l'attestation et le depart du reglement dans la meme seconde,
-// plus vite que l'oeil, et un reglement rejoue en cinq pas pouvait etre coupe par l'operation suivante. Un
-// evenement AJOUTE ses etapes a la file, il ne la coupe pas ; la page suit le service avec quelques secondes
-// de retard, jamais en sautant un pas. Une etape deja en attente, ou deja affichee quand la file est vide,
-// ne s'ajoute pas.
+// THE LIVE RUN PLAYS IN A QUEUE, one step every three seconds (a method measured on the settlement concept on 15
+// September): the service emits the envelope, the attestation and the start of the settlement in the same second,
+// faster than the eye, and a settlement replayed in five steps could be cut by the next operation. An event ADDS
+// its steps to the queue, it does not cut it; the page follows the service with a few seconds of lag, never
+// skipping a step. A step already waiting, or already displayed when the queue is empty, does not add itself.
 let fileLive=[],fileTimer=null;
 function enfiler(etapes){
   for(const e of etapes){if(!fileLive.includes(e)&&!(e===step&&!fileLive.length))fileLive.push(e);}
@@ -1046,8 +1045,8 @@ function etapesDe(ev){
     if(t==='attestation')return [2];
     if(t==='attestation-reject'||t==='refused')return [3];
     if(t==='settling')return [4];
-    // LE REGLEMENT AVANCE A L'ECRAN (16 septembre) : le noeud traverse les deux ponts l'un apres l'autre, une
-    // minute chacun ; chaque traversee posee allume son etape au lieu de laisser la page figee deux minutes.
+    // THE SETTLEMENT MOVES ON SCREEN (16 September): the node crosses the two bridges one after another, one
+    // minute each; each crossing placed lights its step instead of leaving the page frozen for two minutes.
     if(t==='settling-progress')return ({'bridge-eur':[5],'bridge-sgd':[6],'unwrap-sgd':[7]})[(ev.detail||{}).phase]||null;
     if(t==='settled')return [5,6,7,8,9,10];
     return null;
@@ -1056,8 +1055,8 @@ function etapesDe(ev){
     if(t==='stablecoin-envelope')return [1];
     if(t==='stablecoin-attestation')return [2];
     if(t==='stablecoin-attestation-reject')return [3];
-    // NEUF PAS DEPUIS « FURTHER HANDLING » (pas 4) : un reglement en cours se jouait sur le pas de la revue
-    // manuelle, et le reglement fini s'arretait avant l'etape des records (vu au tournage du 21 septembre).
+    // NINE STEPS SINCE "FURTHER HANDLING" (step 4): a settlement in progress was playing on the manual review
+    // step, and the finished settlement stopped before the records step (seen at the shoot of 21 September).
     if(t==='stablecoin-settling')return [5];
     if(t==='stablecoin-settled')return [6,7,8];
     if(t==='stablecoin-refused')return [5];
@@ -1073,11 +1072,11 @@ function etapesDe(ev){
 }
 function etatLive(txt,cls){const b=document.getElementById('live');if(!b)return;b.textContent=txt;b.className='live '+(cls||'');}
 
-// ---------- LES PANNEAUX D'UN CAS : lancer, suivre, constater ----------
-// Le bouton lance le scenario COTE SERVICE (POST /api/run/<scenario>, 202) ; la page suit le flux : chaque pas du
-// scenario s'ecrit dans le journal, chaque evenement de la transaction relit l'operation (ses jambes, ses
-// attestations, ses records) et les positions, et les range sous l'etape qu'ils prouvent. Un hash est un lien
-// vers l'explorateur de sa chaine (Hoodi, Shared Ledger) ; un identifiant (UETR, attestation, record) s'affiche tel quel.
+// ---------- THE PANELS OF A CASE: launch, follow, witness ----------
+// The button launches the scenario ON THE SERVICE SIDE (POST /api/run/<scenario>, 202); the page follows the
+// stream: each step of the scenario is written in the journal, each transaction event rereads the operation (its
+// legs, its attestations, its records) and the positions, and files them under the step they prove. A hash is a
+// link to the explorer of its chain (Hoodi, Shared Ledger); an identifier (UETR, attestation, record) displays as is.
 const APPIA='https://appia.shared-ledger.eu/ecms-ui/';
 const PANNEAUX={
   transfer:{
@@ -1089,17 +1088,17 @@ const PANNEAUX={
     wrappers:['wCBDC-SGD','wDT-SGD','wCBDC-EUR'],
     etapes:{1:{ids:['uetr'],records:['envelope-construction','eligibility-decision']},2:{att:'pass',records:['compliance-evaluation']},3:{att:'reject',records:['compliance-evaluation']},4:{noeud:true,legs:['legs']},5:{legs:['bridge-eur']},6:{legs:['bridge-sgd','legs']},7:{legs:['unwrap-sgd','legs'],records:['transfer-under-policy','transfer-refused']},8:{livres:['rtgs','meps']},9:{records:'*'},10:{livres:['rtgs','meps']}},
     ecrans:(op)=>[
-      ['Transfer',`${RACINE}transfer${op?`?id=${encodeURIComponent(op.id)}`:''}`],
-      ['Records',`${RACINE}records${op?`?id=${encodeURIComponent(op.id)}`:''}`],
+      ['Transfer',`${ROOT}transfer${op?`?id=${encodeURIComponent(op.id)}`:''}`],
+      ['Records',`${ROOT}records${op?`?id=${encodeURIComponent(op.id)}`:''}`],
       ['T2 RTGS',`${APPIA}rtgs/`],
       ['SGD Testnet',`${APPIA}meps/`],
-      ['Policy Manager',`${RACINE}policy-manager`],
-      ['Transaction Flow',op?`${RACINE}flow?ref=${encodeURIComponent(op.id)}&kind=transfer`:`${RACINE}flow`],
-      ['Concept, all steps',`${RACINE}concept`],
+      ['Policy Manager',`${ROOT}policy-manager`],
+      ['Transaction Flow',op?`${ROOT}flow?ref=${encodeURIComponent(op.id)}&kind=transfer`:`${ROOT}flow`],
+      ['Concept, all steps',`${ROOT}concept`],
     ],
   },
-  // LE SECOND CAS DE TRANSFERT (16 septembre) : EURX et SGDX directement sur Hoodi, sans pont ni Shared Ledger,
-  // le dealer FX comme intermediaire, une attestation par jambe (proche de l'UC2b de settlement).
+  // THE SECOND TRANSFER CASE (16 September): EURX and SGDX directly on Hoodi, with no bridge nor Shared Ledger,
+  // the FX dealer as the intermediary, one attestation per leg (close to the UC2b of settlement).
   stablecoin:{
     scenarios:[{id:'stablecoin',label:'Run case 1B, stablecoins',hint:'French FI → FX dealer → Singapore FI · EURX in, SGDX out · two legs under policy, directly on Hoodi'}],
     ops:[{id:'stablecoin:initiate',label:'Initiate',n:1,hint:'M2 · Transaction Envelope, French FI → FX dealer → Singapore FI'},{id:'stablecoin:evaluate',label:'Evaluate',n:2,hint:'M3 · Compliance Rules Engine, one Compliance Attestation per leg'},{id:'stablecoin:settle',label:'Settle',n:3,hint:'M4 · wrap what is short, then each leg under policy, directly on Hoodi'},{sep:true},{id:'stablecoin:refused',label:'Refused · above the threshold',hint:'the same envelope with an amount above the transaction threshold: REJECT at evaluation, nothing submitted on chain'}],
@@ -1109,25 +1108,25 @@ const PANNEAUX={
     wrappers:['wEURX','wSGDX'],
     etapes:{1:{ids:['uetr'],records:['envelope-construction','eligibility-decision']},2:{atts:['leg1','leg2'],records:['compliance-evaluation']},3:{records:['compliance-evaluation']},4:{records:['compliance-evaluation']},5:{legs:['wrap']},6:{legs:['leg1'],records:['transfer-under-policy','transfer-refused']},7:{legs:['leg2'],records:['transfer-under-policy','transfer-refused']},8:{records:'*'}},
     ecrans:(op)=>[
-      ['Stablecoin transfer',`${RACINE}stablecoin${op?`?id=${encodeURIComponent(op.id)}`:''}`],
-      ['Records',`${RACINE}records${op?`?id=${encodeURIComponent(op.id)}`:''}`],
-      ['Policy Manager',`${RACINE}policy-manager`],
-      ['Transaction Flow',op?`${RACINE}flow?ref=${encodeURIComponent(op.id)}&kind=stablecoin`:`${RACINE}flow`],
+      ['Stablecoin transfer',`${ROOT}stablecoin${op?`?id=${encodeURIComponent(op.id)}`:''}`],
+      ['Records',`${ROOT}records${op?`?id=${encodeURIComponent(op.id)}`:''}`],
+      ['Policy Manager',`${ROOT}policy-manager`],
+      ['Transaction Flow',op?`${ROOT}flow?ref=${encodeURIComponent(op.id)}&kind=stablecoin`:`${ROOT}flow`],
       ...AUTRES_CAS(),
     ],
   },
 };
 // The two cases link to each other, and to the overview.
 const CAS_LIENS=[['Case 1A · fund transfer, tokenised deposit','transfer'],['Case 1B · fund transfer, stablecoins','stablecoin']];
-const AUTRES_CAS=()=>[...CAS_LIENS.filter(([,u])=>u!==UC).map(([t,u])=>[t,`${RACINE}concept/${u}?live`]),['Concept, all steps',`${RACINE}concept`]];
-// LE NOM D'UNE CHAINE VIENT DE LA JAMBE (16 septembre) : le service l'y met, parce qu'une monnaie peut prendre
-// sa propre chaine. Cette table n'est plus qu'un repli pour les operations d'avant ce changement.
+const AUTRES_CAS=()=>[...CAS_LIENS.filter(([,u])=>u!==UC).map(([t,u])=>[t,`${ROOT}concept/${u}?live`]),['Concept, all steps',`${ROOT}concept`]];
+// THE NAME OF A CHAIN COMES FROM THE LEG (16 September): the service puts it there, because a currency may take
+// its own chain. This table is no more than a fallback for the operations from before this change.
 const CHAINE={560048:'Hoodi',6565:'Shared Ledger'};
 const nomChaine=(x)=>(x&&x.chaine)||CHAINE[x&&x.chainId]||(x&&x.chainId?`chain ${x.chainId}`:'chain');
 const court=(h)=>h&&h.length>14?`${h.slice(0,10)}…${h.slice(-6)}`:(h||'');
 const ops={};        // the operations followed, by case: transfer, stablecoin
-let avant=null;      // les positions au depart du scenario
-let derniere=null;   // les dernieres positions lues
+let avant=null;      // the positions at the start of the scenario
+let derniere=null;   // the last positions read
 let occupe=false;
 function h(tag,attrs,...enfants){const e=document.createElement(tag);for(const k in attrs||{}){if(k==='class')e.className=attrs[k];else if(k==='text')e.textContent=attrs[k];else e.setAttribute(k,attrs[k]);}for(const c of enfants){if(c==null)continue;e.appendChild(typeof c==='string'?document.createTextNode(c):c);}return e;}
 const lienTx=(l)=>h('a',{class:'tx mono',href:l.explorer||'#',target:'_blank',rel:'noopener',title:l.tx},court(l.tx));
@@ -1137,13 +1136,13 @@ function itemsDe(i){
   const out=[];
   if(cfg.noeud&&op&&op.noeud)out.push(h('li',{},h('span',{class:'k',text:'node pre-validation'}),' ',h('span',{class:'mono',text:op.noeud.preValidationId}),op.noeud.route?` · ${op.noeud.route}`:''));
   if(cfg.ids&&op)for(const k of cfg.ids){if(op[k])out.push(h('li',{},h('span',{class:'k',text:k.toUpperCase()}),' ',h('span',{class:'mono',text:op[k]})));}
-  // `att:'pass'` ou `att:'reject'` : l'attestation ne se range que sous le pas de son verdict, sinon les deux
-  // pas de l'evaluation (le passe et le refus) montreraient la meme ligne.
+  // `att:'pass'` or `att:'reject'`: the attestation only files under the step of its verdict, otherwise the two
+  // steps of the evaluation (the pass and the refusal) would show the same line.
   if(cfg.att&&op&&op.attestation&&!(cfg.att==='pass'&&op.attestation.outcome!=='PASS')&&!(cfg.att==='reject'&&op.attestation.outcome==='PASS')){const a=op.attestation;out.push(h('li',{},h('span',{class:'k',text:'Compliance Attestation'}),' ',h('span',{class:'mono',text:a.id}),' ',h('span',{class:'chip '+(a.outcome==='PASS'?'ok':'ko'),text:a.outcome}),` · ${a.results.map((r)=>`${(a.labels&&a.labels[r.check])||r.check} ${r.outcome}`).join(' · ')}`));}
   if(cfg.atts&&op)for(const a of (op.attestations||[]).filter((a)=>cfg.atts.includes(a.leg)))out.push(h('li',{},h('span',{class:'k',text:`${a.leg} leg`}),' ',h('span',{class:'mono',text:a.attestation.id}),' ',h('span',{class:'chip '+(a.attestation.outcome==='PASS'?'ok':'ko'),text:a.attestation.outcome}),` · ${a.amount} ${a.symbol}`));
   if(cfg.legs&&op)for(const l of (op.legs||[]).filter((l)=>cfg.legs.includes(l.phase||'')))out.push(h('li',{},h('span',{class:'k',text:nomChaine(l)}),' ',lienTx(l),l.block?h('span',{class:'muted',text:` block ${l.block.toLocaleString('en-US')}`}):null,h('span',{class:'muted',text:` · ${l.name}`})));
   if(cfg.records){
-    if(cfg.records==='*'){const tous=Object.values(ops).flatMap((o)=>o.records||[]);if(tous.length)out.push(h('li',{},h('span',{class:'k',text:'records'}),` ${tous.length} for this session · `,h('a',{href:`${RACINE}records`,target:'_blank',rel:'noopener',text:'open X1'})));}
+    if(cfg.records==='*'){const all=Object.values(ops).flatMap((o)=>o.records||[]);if(all.length)out.push(h('li',{},h('span',{class:'k',text:'records'}),` ${all.length} for this session · `,h('a',{href:`${ROOT}records`,target:'_blank',rel:'noopener',text:'open X1'})));}
     else if(op)for(const r of (op.records||[]).filter((r)=>cfg.records.includes(r.actionType))){const l=(op.legs||[]).find((x)=>x.tx===r.tx);out.push(h('li',{},h('span',{class:'k',text:r.actionType}),' ',h('span',{class:'mono',text:r.id}),r.tx?' ':null,r.tx?lienTx({tx:r.tx,explorer:l?l.explorer:''}):null,h('span',{class:'muted',text:` · ${r.outcome.split(',')[0].slice(0,48)}`})));}
   }
   if(cfg.livres)for(const b of cfg.livres)out.push(h('li',{},h('span',{class:'k',text:'book'}),' ',h('a',{href:`${APPIA}${b}/`,target:'_blank',rel:'noopener',text:b==='rtgs'?'T2 RTGS':'SGD Testnet'}),h('span',{class:'muted',text:' · End-to-End ID = UETR'})));
@@ -1173,32 +1172,32 @@ function rendreEcrans(){
   const legs=Object.values(ops).flatMap((o)=>o.legs||[]);
   for(const l of legs)ul.appendChild(h('li',{},h('span',{class:'k',text:nomChaine(l)}),' explorer · ',lienTx(l),h('span',{class:'muted',text:` · ${l.name}`})));
 }
-async function lirePositions(){try{const r=await fetch(`${RACINE}api/positions`,{cache:'no-store'});if(!r.ok)return;derniere=await r.json();if(!avant)avant=derniere;rendrePositions();}catch{}}
+async function lirePositions(){try{const r=await fetch(`${ROOT}api/positions`,{cache:'no-store'});if(!r.ok)return;derniere=await r.json();if(!avant)avant=derniere;rendrePositions();}catch{}}
 let relectureTimer=null;
-function relire(cle,id){
-  // une relecture par evenement, groupee sur une demi-seconde : l'operation puis les positions
+function relire(key,id){
+  // one reread per event, grouped on half a second: the operation then the positions
   if(relectureTimer)clearTimeout(relectureTimer);
   relectureTimer=setTimeout(async()=>{relectureTimer=null;try{
-    const r=await fetch(`${RACINE}api/${UC}/${encodeURIComponent(id)}`,{cache:'no-store'});if(r.ok){ops[cle]=await r.json();rendreEtapes();rendreEcrans();render();}
+    const r=await fetch(`${ROOT}api/${UC}/${encodeURIComponent(id)}`,{cache:'no-store'});if(r.ok){ops[key]=await r.json();rendreEtapes();rendreEcrans();render();}
     await lirePositions();
   }catch{}},500);
 }
 let enCours=null; // {scenario,total,faites,bouton,ref}
-// OU REGARDER, sous chaque pas du journal (methode d'Appia) : les ecrans qui bougent avec ce pas, par ecran du
-// storyboard nomme en tete de la ligne, et le parcours de la transaction.
+// WHERE TO LOOK, under each journal step (Appia method): the screens that move with this step, per storyboard
+// screen named at the head of the line, and the journey of the transaction.
 const OU={M2:['transfer','records'],M3:['transfer','records'],M4:['transfer','records','rtgs','meps','flow'],S2:['stablecoin','records'],S3:['stablecoin','records'],S4:['stablecoin','records','flow']};
-function ecransDe(cle,ref){const id=ref?`?id=${encodeURIComponent(ref)}`:'';
-  return {transfer:['Transfer',`${RACINE}transfer${id}`],stablecoin:['Stablecoin transfer',`${RACINE}stablecoin${id}`],records:['Records',`${RACINE}records${id}`],rtgs:['T2',`${APPIA}rtgs/`],meps:['SGD Testnet',`${APPIA}meps/`],flow:['Transaction Flow',`${RACINE}flow?ref=${encodeURIComponent(ref||'')}&kind=${UC}`]}[cle];}
-function pastilles(cles,ref){const d=h('div',{class:'chips'});for(const k of cles){const e=ecransDe(k,ref);if(!e)continue;d.appendChild(h('a',{href:e[1],target:'_blank',rel:'noopener',text:e[0]+' ↗'}));}return d;}
+function ecransDe(key,ref){const id=ref?`?id=${encodeURIComponent(ref)}`:'';
+  return {transfer:['Transfer',`${ROOT}transfer${id}`],stablecoin:['Stablecoin transfer',`${ROOT}stablecoin${id}`],records:['Records',`${ROOT}records${id}`],rtgs:['T2',`${APPIA}rtgs/`],meps:['SGD Testnet',`${APPIA}meps/`],flow:['Transaction Flow',`${ROOT}flow?ref=${encodeURIComponent(ref||'')}&kind=${UC}`]}[key];}
+function pastilles(keys,ref){const d=h('div',{class:'chips'});for(const k of keys){const e=ecransDe(k,ref);if(!e)continue;d.appendChild(h('a',{href:e[1],target:'_blank',rel:'noopener',text:e[0]+' ↗'}));}return d;}
 function journal(txt,ok,quand,ref){const j=document.getElementById('journal');if(!j)return;if(ok!==null)j.querySelectorAll('.lj.run:not(.passe)').forEach((e)=>e.classList.add('passe'));const l=h('div',{class:'lj '+(ok===true?'ok':ok===false?'ko':'run')},h('span',{class:'mono muted',text:quand||new Date().toISOString().slice(11,19)}),h('span',{class:'lt',text:txt}));const m=/^(M\d)\b/.exec(txt);if(ok===true&&m&&OU[m[1]])l.appendChild(pastilles(OU[m[1]],ref));j.appendChild(l);j.scrollTop=j.scrollHeight;}
-// LE RESULTAT d'une operation : ce qui a change, relu sur le service (l'operation suivie et les positions).
+// THE RESULT of an operation: what changed, reread on the service (the followed operation and the positions).
 async function resultat(ok){
   const j=document.getElementById('journal');if(!j)return;
-  // L'ETAT FINAL SE RELIT ICI, il ne s'attend pas : la relecture du flux est groupee sur une demi-seconde et
-  // son aller-retour peut depasser le delai du bloc ; le repo clos s'affichait alors « EVALUATED, 0 legs »
-  // (mesure du 16 septembre en production). On redemande l'operation, puis les positions, avant d'ecrire.
+  // THE FINAL STATE REREADS HERE, it does not wait: the reread of the stream is grouped on half a second and
+  // its round trip may exceed the block delay; the closed repo then displayed "EVALUATED, 0 legs" (measured on
+  // 16 September in production). We ask for the operation again, then the positions, before writing.
   if(enCours&&enCours.ref){const ref0=enCours.ref;
-    try{const r=await fetch(`${RACINE}api/${UC}/${encodeURIComponent(ref0)}`,{cache:'no-store'});if(r.ok){ops[UC]=await r.json();rendreEtapes();rendreEcrans();render();}}catch{}
+    try{const r=await fetch(`${ROOT}api/${UC}/${encodeURIComponent(ref0)}`,{cache:'no-store'});if(r.ok){ops[UC]=await r.json();rendreEtapes();rendreEcrans();render();}}catch{}
     await lirePositions();}
   const op=ops[UC];
   const lignes=[];
@@ -1211,9 +1210,9 @@ async function resultat(ok){
   bloc.appendChild(pastilles(UC==='transfer'?['transfer','records','rtgs','meps','flow']:UC==='stablecoin'?['stablecoin','records','flow']:['records','flow'],id));
   j.appendChild(bloc);j.scrollTop=j.scrollHeight;
 }
-// LE REFUS EST UN TEMPS FORT (16 septembre), pas une ligne d'une seconde : ce qui a ete tente, le controle qui a
-// echoue, l'attestation REJECT, et la phrase qui compte, rien n'a ete presente au Policy Wrapper. La page va au
-// pas de refus de son cas.
+// THE REFUSAL IS A STRONG MOMENT (16 September), not a one-second line: what was attempted, the check that
+// failed, the attestation REJECT, and the sentence that counts, nothing was presented to the Policy Wrapper. The
+// page goes to the refusal step of its case.
 function blocRefus(txt,ref){
   const j=document.getElementById('journal');if(!j)return;refusVu=true;
   const op=ops[UC];
@@ -1228,11 +1227,11 @@ function blocRefus(txt,ref){
   j.appendChild(bloc);j.scrollTop=j.scrollHeight;
   const pr=(PANNEAUX[UC]||{}).pasRefus;if(pr!==undefined)enfiler([pr]);
 }
-// PENDANT L'ATTENTE D'UN REGLEMENT (16 septembre) : le temps mort devient la politique que la transaction est en
-// train d'eprouver, lue sur la chaine par le service, avec le lien vers le Policy Manager.
+// WHILE A SETTLEMENT WAITS (16 September): the dead time becomes the policy the transaction is in the middle of
+// testing, read on the chain by the service, with the link to the Policy Manager.
 let refusVu=false;
 let politiques=null;
-async function chargerPolitiques(){if(politiques)return politiques;try{const r=await fetch(`${RACINE}api/policy-manager`,{cache:'no-store'});if(r.ok)politiques=await r.json();}catch{}return politiques;}
+async function chargerPolitiques(){if(politiques)return politiques;try{const r=await fetch(`${ROOT}api/policy-manager`,{cache:'no-store'});if(r.ok)politiques=await r.json();}catch{}return politiques;}
 async function carteAttente(txt){
   const zone=document.getElementById('attente');if(!zone)return;
   const voulus=(PANNEAUX[UC]||{}).wrappers||[];const d=await chargerPolitiques();
@@ -1245,18 +1244,18 @@ async function carteAttente(txt){
     const ol=h('ol',{});for(const q of (w.policies||[]))ol.appendChild(h('li',{text:q.name}));
     bloc.appendChild(ol);zone.appendChild(bloc);
   }
-  zone.appendChild(h('a',{href:`${RACINE}policy-manager`,target:'_blank',rel:'noopener',text:'Policy Manager ↗'}));
+  zone.appendChild(h('a',{href:`${ROOT}policy-manager`,target:'_blank',rel:'noopener',text:'Policy Manager ↗'}));
 }
 function cacherAttente(){const zone=document.getElementById('attente');if(zone)zone.hidden=true;}
 function progresser(fin){const p=document.getElementById('progression');if(!p||!enCours)return;p.hidden=false;const part=fin?1:Math.min(1,enCours.faites/Math.max(1,enCours.total));p.querySelector('.barre i').style.width=`${Math.round(part*100)}%`;p.querySelector('.etat').textContent=fin?`${enCours.scenario} · done`:`${enCours.scenario} · ${enCours.faites} / ${enCours.total}`;}
 const boutons=()=>document.querySelectorAll('#ops button');
 async function lancer(scenario,bouton){
   if(occupe)return;occupe=true;boutons().forEach((b)=>{b.disabled=true;b.classList.remove('done','failed');});
-  const corps={amount:(scenario==='transfer:refused'||scenario==='stablecoin:refused')?'9000000':(document.getElementById('montant').value||'50')};
+  const corps={amount:(scenario==='transfer:refused'||scenario==='stablecoin:refused')?'9000000':(document.getElementById('amount').value||'50')};
   const j0=document.getElementById('journal');if(j0)j0.textContent='';cacherAttente();refusVu=false;
   enCours={scenario,total:(PANNEAUX[UC].total||{})[scenario]||1,faites:0,bouton};if(bouton)bouton.classList.add('running');progresser(false);
   avant=null;await lirePositions();
-  try{const r=await fetch(`${RACINE}api/run/${scenario}`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(corps)});const j=await r.json().catch(()=>({}));
+  try{const r=await fetch(`${ROOT}api/run/${scenario}`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(corps)});const j=await r.json().catch(()=>({}));
     if(!r.ok){journal(`not started: ${j.error||r.status}`,false);finDeRun(false,true);return;}
   }catch(e){journal(`not started: ${e.message}`,false);finDeRun(false,true);}
 }
@@ -1264,34 +1263,35 @@ function finDeRun(ok,silencieux){occupe=false;boutons().forEach((b)=>{b.disabled
 function poserPanneaux(){
   const P=PANNEAUX[UC];if(!P)return;
   document.getElementById('panneaux').hidden=false;
-  // LA BARRE DES OPERATIONS, en tete de page (proprietaire, 15 septembre au soir) : ce que l'operateur peut faire,
-  // une operation par bouton, puis le scenario complet ; le bouton en cours tourne, fini il se coche.
-  // `barre`, pas `ops` : `ops` est la carte des operations suivies, et un nom local qui l'eclipse envoyait
-  // l'operation lue sur l'element de la barre au lieu de la carte (mesure le 15 au soir, panneaux vides).
+  // THE OPERATIONS BAR, at the top of the page (owner, 15 September in the evening): what the operator can do,
+  // one operation per button, then the full scenario; the running button spins, finished it ticks itself.
+  // `barre`, not `ops`: `ops` is the map of the followed operations, and a local name that eclipsed it was
+  // sending the read operation onto the bar element instead of the map (measured on the 15th in the evening,
+  // empty panels).
   const barre=document.getElementById('ops');barre.hidden=false;
   const grp=(lib)=>{const g=h('div',{class:'grp'});if(lib)g.appendChild(h('span',{class:'lib',text:lib}));barre.appendChild(g);return g;};
   const bouton=(o,cls,g)=>{const b=h('button',{class:cls,title:o.hint||''});if(o.n)b.appendChild(h('span',{class:'n',text:String(o.n)}));b.appendChild(document.createTextNode(o.label));b.addEventListener('click',()=>lancer(o.id,b));g.appendChild(b);};
   const g1=grp('Operations');
-  g1.appendChild(h('label',{class:'champ'},'Amount (EUR) ',h('input',{id:'montant',value:'50',inputmode:'decimal'})));
+  g1.appendChild(h('label',{class:'champ'},'Amount (EUR) ',h('input',{id:'amount',value:'50',inputmode:'decimal'})));
   for(const o of P.ops){if(o.sep){g1.appendChild(h('span',{class:'sep'}));continue;}bouton(o,'op',g1);}
   barre.appendChild(h('span',{class:'sep'}));
   const g2=grp('Scenario');for(const o of P.tout)bouton(o,'tout'+(/non happy/i.test(o.label)?' nonheureux':''),g2);
   rendreEtapes();rendreEcrans();lirePositions();
-  // l'operation la plus recente du service, pour constater sans relancer
-  fetch(`${RACINE}api/${UC}`,{cache:'no-store'}).then((r)=>r.ok?r.json():[]).then((l)=>{if(!Array.isArray(l)||!l.length)return;ops[UC]=l[0];rendreEtapes();rendreEcrans();render();}).catch(()=>{});
+  // the most recent operation of the service, to witness without relaunching
+  fetch(`${ROOT}api/${UC}`,{cache:'no-store'}).then((r)=>r.ok?r.json():[]).then((l)=>{if(!Array.isArray(l)||!l.length)return;ops[UC]=l[0];rendreEtapes();rendreEcrans();render();}).catch(()=>{});
 }
 if(LIVE){
   document.getElementById('live').hidden=false;
   try{
-    const es=new EventSource(`${RACINE}api/events`);
+    const es=new EventSource(`${ROOT}api/events`);
     etatLive('LIVE · connecting to the service…','wait');
     es.onopen=()=>etatLive('LIVE · connected to the service · waiting for a transaction','ok');
-    // UN RUN D'UN AUTRE CAS NE PARLE PAS ICI (21 septembre). Le flux rejoue ses dix derniers evenements a la
-    // connexion, et une page de cas ouverte juste apres la liquidation du repo recevait les lignes « refused at
-    // evaluation » de CE run-la : blocRefus l'envoyait sur son propre pas de refus, rail au rouge, badge REJECT,
-    // avant meme que l'operateur ait clique. Vu au tournage : la page des stablecoins ouvrait sur « Refused »
-    // pour un transfert qui allait passer. A run line is therefore read only when its scenario belongs to the case
-    // of the page (UC); the chain events have their own filter (etapesDe).
+    // A RUN OF ANOTHER CASE DOES NOT SPEAK HERE (21 September). The stream replays its ten last events at
+    // connection, and a case page opened just after the repo liquidation received the "refused at evaluation"
+    // lines of THAT run: blocRefus sent it onto its own refusal step, red rail, REJECT badge, before the
+    // operator had even clicked. Seen at the shoot: the stablecoins page opened on "Refused" for a transfer
+    // that was going to pass. A run line is therefore read only when its scenario belongs to the case of the
+    // page (UC); the chain events have their own filter (etapesDe).
     const familleDe=(sc)=>String(sc||'').split(':')[0];
     const runEtranger=(ev,d)=>/^run(-start|-done)?$/.test(ev.type||'')&&d.scenario&&familleDe(d.scenario)!==UC;
     es.onmessage=e=>{try{
@@ -1316,11 +1316,11 @@ if(UC!=='all')poserPanneaux();
 document.addEventListener('keydown',e=>{if(e.target.tagName==='BUTTON'&&e.key===' ')return;if(e.target.tagName==='INPUT')return;if(e.key==='ArrowRight'||e.key===' '||e.key==='PageDown'){e.preventDefault();go(step+1);}else if(e.key==='ArrowLeft'||e.key==='PageUp'){e.preventDefault();go(step-1);}else if(e.key==='l'||e.key==='L')setView('log');else if(e.key==='p'||e.key==='P')setView('phy');else if(e.key==='f'||e.key==='F')full();else if(e.key==='Home')go(0);});
 render();
 ajusterFigures();
-// LA POLICE ARRIVE APRES LA PREMIERE MISE EN PAGE. Le document appelle the ledger view Plex Sans chez Google : au moment
-// ou ce script s'execute, le navigateur mesure encore la police de repli, et toutes les largeurs sont fausses
-// de quelques pour cent. On refait donc la mise en page une fois la police prete, et SEULEMENT si la mesure a
-// change : la mise en page est idempotente (chaque rangee se repartit depuis le bord de son cadre, jamais
-// depuis les positions courantes), donc la refaire ne derive pas.
+// THE FONT ARRIVES AFTER THE FIRST LAYOUT. The document calls the ledger view Plex Sans at Google: at the moment
+// this script runs, the browser still measures the fallback font, and all the widths are wrong by a few percent.
+// We therefore redo the layout once the font is ready, and ONLY if the measurement changed: the layout is
+// idempotent (each row spreads again from the edge of its frame, never from the current positions), so redoing
+// it does not drift.
 if(document.fonts&&document.fonts.ready)document.fonts.ready.then(()=>{
   const avant=largeurTexte('wCBDC-EUR',700,24);
   CACHE_TEXTE=new Map();

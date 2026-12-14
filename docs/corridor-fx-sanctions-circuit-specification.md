@@ -1,85 +1,85 @@
-# Corridor FX : circuit de sanctions par preuve à divulgation nulle, spécification
+# Corridor FX : zero-knowledge proof sanctions circuit, specification
 
-Interne (atelier). État au 2026-10-18. Le circuit, sa cérémonie de démonstration, le vérificateur et la politique sont écrits et testés. Le vérificateur et le registre de racines sont déployés sur Sepolia et Arbitrum Sepolia. La politique n'est pas déployée : le corridor attend son redéploiement complet. Aucune remise du corridor n'a encore passé par une preuve de sanctions en ligne. La formule « zk vivant » reste interdite.
+Internal (workshop). State at 2026-10-18. The circuit, its demonstration ceremony, the verifier and the policy are written and tested. The verifier and the root registry are deployed on Sepolia and Arbitrum Sepolia. The policy is not deployed: the corridor waits for its full redeployment. No corridor delivery has yet gone through an on-line sanctions proof. The "live zk" formula stays forbidden.
 
-## 1. Énoncé prouvé
+## 1. Proven statement
 
-L'identifiant (type, id) n'appartient pas à la liste dont la racine est R.
+The identifier (type, id) does not belong to the list whose root is R.
 
-| Élément | Valeur |
+| Element | Value |
 |---|---|
-| Système | Groth16 sur BN254, outil gnark 0.16.3 |
-| Preuve | 256 octets, sans engagement de Pedersen |
-| Circuit | `zk/sanctions/circuit.go`, 19 041 contraintes, profondeur 16 |
-| Fonction de hachage du circuit | MiMC de gnark (même construction côté Go, `gnark-crypto`), choisie parce que gnark la fournit des deux côtés. Poseidon aurait demandé une seconde implémentation à auditer. |
+| System | Groth16 on BN254, gnark 0.16.3 tool |
+| Proof | 256 bytes, without Pedersen commitment |
+| Circuit | `zk/sanctions/circuit.go`, 19 041 constraints, depth 16 |
+| Circuit hash function | gnark's MiMC (same construction on the Go side, `gnark-crypto`), chosen because gnark provides it on both sides. Poseidon would have required a second implementation to audit. |
 
-## 2. Décisions du propriétaire, telles qu'appliquées
+## 2. The owner's decisions, as applied
 
-| # | Décision | Application |
+| # | Decision | Application |
 |---|---|---|
-| D1 | gnark, patron de settlement-zkp | gnark oui. Le patron de settlement est du PLONK avec une SRS de développement ; le contrat existant attend du Groth16. Le pack est donc réécrit en Groth16 avec la cérémonie multi-contributeurs de gnark. Aucune ligne de settlement n'est copiée (voir section 8). |
-| D2 | LEI pour le film, adresse pour les listes de portefeuilles | Deux types : 1 adresse (entier de 160 bits), 2 LEI (par son CCID, voir ci-dessous). La politique est configurée par sujet sur l'un des deux. |
-| D3 | Les deux parties, troisième entrée publique | Une preuve par partie, payeur puis bénéficiaire. Les entrées publiques sont quatre, pas trois (section 4). |
-| D4 | Liste de démonstration étiquetée, entrée de test à nous | Cinq adresses de `compliance-ref.ts` de settlement-onchain, deux entrées de test de l'atelier (une adresse, un LEI fictif). |
-| D5 | Plusieurs contributeurs de l'atelier, étiquetée démonstration | Trois machines par phase. Voir `corridor-fx-ceremonie-sanctions.md`. |
-| D6 | Le nœud de l'institution produit la preuve avant l'envoi | Outil `prouver-sanctions` en ligne de commande. |
-| D7 | Niveau 1 seul | Non-appartenance d'identifiants exacts. Le niveau 2 (noms, enclave SAN01 et SAN02) n'est pas branché. |
+| D1 | gnark, the settlement-zkp pattern | gnark yes. The settlement pattern is PLONK with a development SRS; the existing contract expects Groth16. The pack is therefore rewritten in Groth16 with gnark's multi-contributor ceremony. No settlement line is copied (see section 8). |
+| D2 | LEI for the film, address for the wallet lists | Two types: 1 address (160-bit integer), 2 LEI (by its CCID, see below). The policy is configured per subject on one of the two. |
+| D3 | Both parties, third public input | One proof per party, payer then beneficiary. The public inputs are four, not three (section 4). |
+| D4 | Labelled demonstration list, a test entry of ours | Five addresses from settlement-onchain's `compliance-ref.ts`, two test entries of the workshop (one address, one fictitious LEI). |
+| D5 | Several workshop contributors, labelled demonstration | Three machines per phase. See `corridor-fx-sanctions-ceremony.md`. |
+| D6 | The institution's node produces the proof before the send | `prove-sanctions` command-line tool. |
+| D7 | Level 1 alone | Non-membership of exact identifiers. Level 2 (names, SAN01 and SAN02 enclave) is not wired. |
 
-Le CCID est ce que l'IdentityRegistry du pack conserve d'un LEI : `keccak256(abi.encodePacked(bytes20 lei))`. Le registre ne garde pas le LEI en clair. L'identifiant filtré pour le type 2 est donc `ccid mod p`, que la politique relit en chaîne.
+The CCID is what the pack's IdentityRegistry keeps of a LEI: `keccak256(abi.encodePacked(bytes20 lei))`. The registry does not keep the LEI in clear. The identifier screened for type 2 is therefore `ccid mod p`, which the policy re-reads on chain.
 
-## 3. L'arbre
+## 3. The tree
 
-La liste est un arbre de Merkle d'intervalles, pas d'identifiants.
+The list is a Merkle tree of intervals, not of identifiers.
 
-- Chaque entrée devient un point `x = MiMC(type, id)`. Les points sont triés et dédoublonnés.
-- Les bornes sont 0 et p moins 1 (p est l'ordre du corps BN254). Les n points définissent n plus un intervalles ouverts consécutifs.
-- La feuille de l'intervalle (bas, haut) vaut `MiMC(bas, haut)`. L'arbre a 2^16 feuilles, complétées par zéro.
-- Capacité : 65 535 identifiants. Une liste plus grande demande un autre circuit, donc une autre cérémonie.
-- Un point sous le plus petit identifiant, au-dessus du plus grand, une liste vide ou d'un seul élément tombent dans un intervalle d'extrémité : aucun cas particulier dans le circuit.
+- Each entry becomes a point `x = MiMC(type, id)`. The points are sorted and deduplicated.
+- The bounds are 0 and p minus 1 (p is the order of the BN254 field). The n points define n plus one consecutive open intervals.
+- The leaf of the interval (low, high) is `MiMC(low, high)`. The tree has 2^16 leaves, completed by zero.
+- Capacity: 65 535 identifiers. A larger list requires another circuit, so another ceremony.
+- A point below the smallest identifier, above the largest, an empty list or a single-element list fall into an end interval: no special case in the circuit.
 
-Le circuit vérifie que x est strictement entre bas et haut (comparaison sur le corps entier) et que `MiMC(bas, haut)` est une feuille sous la racine. Un identifiant présent dans la liste n'est strictement à l'intérieur d'aucun intervalle : il n'a pas de témoin.
+The circuit verifies that x is strictly between low and high (comparison on the whole field) and that `MiMC(low, high)` is a leaf under the root. An identifier present in the list is strictly inside no interval: it has no witness.
 
-## 4. Entrées de la preuve
+## 4. Proof inputs
 
-| Entrée | Nature | Contenu |
+| Input | Nature | Content |
 |---|---|---|
-| Root | publique | racine courante, lue au registre par la politique, jamais fournie par l'appelant |
-| Binding | publique | `keccak256(wrapper, uetr, payeur, bénéficiaire, montant, chainid)` modulo le corps. Une preuve faite pour un autre transfert, une autre chaîne ou un autre wrapper est refusée. |
-| IdType | publique | 1 adresse, 2 LEI |
-| Id | publique | l'identifiant de la partie filtrée, calculé par la politique depuis la partie du transfert |
-| Low, High, Index, Path | privées | l'intervalle, sa position, les seize frères |
+| Root | public | current root, read at the registry by the policy, never provided by the caller |
+| Binding | public | `keccak256(wrapper, uetr, payer, beneficiary, amount, chainid)` modulo the field. A proof made for another transfer, another chain or another wrapper is refused. |
+| IdType | public | 1 address, 2 LEI |
+| Id | public | the identifier of the screened party, computed by the policy from the transfer's party |
+| Low, High, Index, Path | private | the interval, its position, the sixteen siblings |
 
-Écart avec le format du prompt : le prompt fixait deux entrées publiques, racine et liaison, avec l'identifiant privé. Avec un identifiant privé, rien ne lie la preuve à la partie : un payeur listé pourrait prouver la non-appartenance d'un autre identifiant propre, et la preuve passerait. L'identifiant doit donc être public. Cela ne coûte aucune confidentialité, le payeur étant public dans le transfert. C'est aussi ce qui tient lieu de « partie filtrée » de D3.
+Gap with the prompt's format: the prompt fixed two public inputs, root and binding, with the identifier private. With a private identifier, nothing binds the proof to the party: a listed payer could prove the non-membership of another clean identifier, and the proof would pass. The identifier must therefore be public. This costs no confidentiality, the payer being public in the transfer. This is also what stands for D3's "screened party".
 
-## 5. Forme dans le contexte et lien avec la politique
+## 5. Form in the context and link with the policy
 
-`AtelierZkSanctionsPolicy` lit les deux premiers items `kind = 2` du contexte, le premier pour le payeur, le second pour le bénéficiaire. Les huit mots de la preuve occupent `orgId, canonicalDataHash, policyRef, timestamp, r, s, qx, qy` (tous de 256 bits, sans perte). `uetr` du premier item porte l'identifiant du transfert ; il est consommé au `postRun`, un rejeu est refusé.
+`AtelierZkSanctionsPolicy` reads the first two `kind = 2` items of the context, the first for the payer, the second for the beneficiary. The eight words of the proof occupy `orgId, canonicalDataHash, policyRef, timestamp, r, s, qx, qy` (all 256 bits, without loss). The first item's `uetr` carries the transfer's identifier; it is consumed at the `postRun`, a replay is refused.
 
-La politique refuse, avec la raison lue : aucune preuve, une seule preuve, preuve invalide pour ce transfert, racine absente, racine périmée (`maxRootAge`, 24 h en démonstration), preuve déjà utilisée, partie sans identité (mode LEI).
+The policy refuses, with the read reason: no proof, a single proof, proof invalid for this transfer, absent root, stale root (`maxRootAge`, 24 h in demonstration), proof already used, party without identity (LEI mode).
 
-Le vérificateur généré par gnark expose `verifyProof(bytes, uint256[4])` et revert sur une mauvaise preuve au lieu de renvoyer un booléen. `Groth16ZkAdapter` (forme snarkjs) ne s'y applique pas. `GnarkSanctionsAdapter` le ramène à `verify(bytes, uint256[]) returns (bool)` et plafonne l'appel à 400 000 gaz : un mot de preuve hors de la courbe fait échouer le précompilé, qui brûle tout le gaz transmis (mesuré : 1,0 milliard de gaz en test sans plafond, 545 592 avec).
+The verifier generated by gnark exposes `verifyProof(bytes, uint256[4])` and reverts on a bad proof instead of returning a boolean. `Groth16ZkAdapter` (snarkjs form) does not apply to it. `GnarkSanctionsAdapter` brings it back to `verify(bytes, uint256[]) returns (bool)` and caps the call at 400 000 gas: a proof word off the curve makes the precompile fail, which burns all the transmitted gas (measured: 1.0 billion gas in test without a cap, 545 592 with).
 
-## 6. Ce que la preuve ne fait pas
+## 6. What the proof does not do
 
-- Elle ne cache pas le payeur ni le bénéficiaire : ils sont publics dans le transfert. Sa valeur est la vérification succincte en chaîne et l'absence de liste publiée.
-- Elle ne couvre que des identifiants exacts. Une personne ou une entité listée sous un autre identifiant (un autre portefeuille, un LEI non listé) n'est pas vue.
-- Elle ne dit rien d'un nom. Le criblage flou de noms reste le niveau 2 (SAN01, SAN02 de settlement, attestation d'enclave), non branché ici.
-- Elle vaut ce que vaut la liste. La liste de démonstration n'est ni complète, ni à jour, ni officielle.
+- It does not hide the payer nor the beneficiary: they are public in the transfer. Its value is the succinct on-chain verification and the absence of a published list.
+- It only covers exact identifiers. A person or an entity listed under another identifier (another wallet, an unlisted LEI) is not seen.
+- It says nothing of a name. The fuzzy screening of names stays level 2 (SAN01, SAN02 of settlement, enclave attestation), not wired here.
+- It is worth what the list is worth. The demonstration list is neither complete, nor up to date, nor official.
 
-## 7. Que se passe-t-il quand la liste change
+## 7. What happens when the list changes
 
-| Événement | Effet |
+| Event | Effect |
 |---|---|
-| Nouvelle liste compilée hors chaîne | `prouver-sanctions racine` recalcule la racine, reproductible : même snapshot, même racine |
-| Publication d'une nouvelle racine | `racines-sanctions.mjs publier`, au plus une fois par heure, version strictement croissante. Les deux chaînes reçoivent la même racine, la garde relit et échoue si racine, version ou horodatage divergent. |
-| Preuve en vol | Perdue : la racine est une entrée publique relue à la vérification. L'émetteur reprouve (47 ms de preuve mesurés, plus la construction de l'arbre). |
-| Personne ne publie | Au-delà de `maxRootAge`, la politique refuse. Une racine périmée ne prouve plus rien. |
-| Liste de plus de 65 535 identifiants | Autre profondeur, donc autre circuit et autre cérémonie |
+| New list compiled off-chain | `prove-sanctions root` recomputes the root, reproducible: same snapshot, same root |
+| Publication of a new root | `sanctions-roots.mjs publish`, at most once an hour, strictly increasing version. Both chains receive the same root, the guard re-reads and fails if root, version or timestamp diverge. |
+| Proof in flight | Lost: the root is a public input re-read at verification. The issuer re-proves (47 ms of proof measured, plus the tree construction). |
+| Nobody publishes | Beyond `maxRootAge`, the policy refuses. A stale root proves nothing more. |
+| List of more than 65 535 identifiers | Another depth, so another circuit and another ceremony |
 
-## 8. Licence de settlement
+## 8. Settlement licence
 
-Le fichier `LICENSE` de `settlement-monorepo` fait 158 octets : il nomme la licence BISIHL-1.0 sans en porter le texte. Ce qu'elle autorise pour PC-pc (privé) et pour programmable-compliance (public) n'a donc pas pu être lu ici. Conséquence appliquée : aucune ligne de `settlement-zkp` n'est copiée. Le circuit, l'arbre, la cérémonie et l'outil de preuve sont écrits à partir de la bibliothèque gnark publique (Apache-2.0). De settlement, on a lu le principe (bundle de circuit, deux niveaux de criblage), pas le code. Avant de publier ce répertoire dans programmable-compliance, obtenir le texte de BISIHL-1.0 et confirmer qu'il n'y a rien à lever.
+The `LICENSE` file of `settlement-monorepo` is 158 bytes: it names the BISIHL-1.0 licence without carrying its text. What it authorises for PC-pc (private) and for programmable-compliance (public) could therefore not be read here. Applied consequence: no line of `settlement-zkp` is copied. The circuit, the tree, the ceremony and the proof tool are written from the public gnark library (Apache-2.0). From settlement, we read the principle (circuit bundle, two screening levels), not the code. Before publishing this repository in programmable-compliance, obtain the text of BISIHL-1.0 and confirm there is nothing to clear.
 
-## 9. Ce que ce travail ne prétend pas
+## 9. What this work does not claim
 
-Ni production, ni audit, ni conformité réglementaire. Le setup est une démonstration, la liste est une démonstration. Le niveau 2 n'existe pas.
+Neither production, nor audit, nor regulatory compliance. The setup is a demonstration, the list is a demonstration. Level 2 does not exist.

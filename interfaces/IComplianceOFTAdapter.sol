@@ -5,10 +5,10 @@ import {MessagingFee, MessagingReceipt} from "@layerzerolabs/lz-evm-protocol-v2/
 import {SendParam, OFTReceipt} from "@layerzerolabs/lz-evm-oapp-v2/contracts/oft/interfaces/IOFT.sol";
 
 /// @title IComplianceOFTAdapter
-/// @notice La surface de reglage du point d'accroche cross-chain, hors OFT/LayerZero : ce que le
-///         composeur et la pose appellent. La pose (le script, puis l'Orchestrator) s'y adosse.
-/// @dev Declaree sous le profil `lz` uniquement : la brique n'entre pas dans la CI ni dans le zip
-///      des participants (mesure du 08/10 : `lib/` n'y est pas).
+/// @notice The adjustment surface of the cross-chain anchor point, outside OFT/LayerZero: what the
+///         composer and the placement call. The placement (the script, then the Orchestrator) leans on it.
+/// @dev Declared under the `lz` profile only: the brick enters neither the CI nor the participants'
+///      zip (measure of 08/10: `lib/` is not in it).
 interface IComplianceOFTAdapter {
     function policyWrapper() external view returns (address);
     function setComposer(address composer, bool allowed) external;
@@ -19,7 +19,7 @@ interface IComplianceOFTAdapter {
     function recordDelivery(bytes32 guid, address beneficiary, uint256 amountLD) external;
     function stageContext(bytes calldata context) external;
     function underlyingToken() external view returns (address);
-    /// @dev Le retour des fonds refuses passe par le pont : le composeur renvoie son wEURX a la source.
+    /// @dev Refused funds return over the bridge: the composer sends its wEURX back to the source.
     function send(SendParam calldata sendParam, MessagingFee calldata fee, address refundAddress)
         external
         payable

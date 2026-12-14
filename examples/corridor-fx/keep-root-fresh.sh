@@ -21,7 +21,7 @@ read -r age version <<<"$(printf '%s' "$etat" | "$NODE" -e '
 let s = ""; process.stdin.on("data", d => s += d).on("end", () => {
   try {
     const j = JSON.parse(s), t = Math.floor(Date.now() / 1000);
-    console.log(t - Math.max(...j.lus.map(r => Number(r.publishedAt))), Math.max(...j.lus.map(r => Number(r.listVersion))));
+    console.log(t - Math.max(...j.read.map(r => Number(r.publishedAt))), Math.max(...j.read.map(r => Number(r.listVersion))));
   } catch { console.log("-1 -1"); }
 });')"
 
@@ -32,10 +32,10 @@ fi
 
 if [ "${1:-}" = "--check" ]; then
   # the same reader as the publication (trust rule C, a private key as the value); only its verdict is printed
-  cle="$("$NODE" --input-type=module -e '
+  key="$("$NODE" --input-type=module -e '
 import { cleDepuis } from "./examples/corridor-fx/key-file.mjs";
 try { cleDepuis(process.env.KEY_FROM); console.log("accepted"); } catch (e) { console.log(`refused (${e.message})`); }')"
-  echo "root version $version, age $((age / 3600)) h (republish from ${MIN_AGE_H} h, stale at 168 h); publisher key $cle"
+  echo "root version $version, age $((age / 3600)) h (republish from ${MIN_AGE_H} h, stale at 168 h); publisher key $key"
   exit 0
 fi
 

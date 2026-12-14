@@ -1,9 +1,9 @@
-// Temoin de non-derive des DEUX agents de route, sur la chaine : `choose-route.mjs` (ethers, garde, --force-route)
-// et `scripts/demo/route-agent.mjs` (sans dependance, ce que lit la contrepartie). Les deux cotent le
-// MEME bloc, par le MEME RPC, et doivent rendre les memes cotations au wei, le meme choix et le meme plancher.
-// L'agent sans dependance FAIT FOI (c'est lui que lit l'exterieur) ; choose-route.mjs y ajoute la garde partagee et la route
-// forcee.
-// Test VIVANT (reseau) : il n'est pas ramasse par `node --test examples/corridor-fx/`, on le lance a la demande :
+// Witness of non-drift of the TWO route agents, on the chain: `choose-route.mjs` (ethers, guard, --force-route)
+// and `scripts/demo/route-agent.mjs` (no dependency, what the counterparty reads). Both quote the
+// SAME block, through the SAME RPC, and must return the same quotes to the wei, the same choice and the same floor.
+// The dependency-free agent CARRIES THE TRUTH (it is what the outside reads); choose-route.mjs adds to it the shared guard and the
+// forced route.
+// LIVE test (network): it is not picked up by `node --test examples/corridor-fx/`, we run it on demand:
 //   ARBITRUM_SEPOLIA_RPC_URL=... node --test examples/corridor-fx/route-agent-derive.live.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -16,23 +16,23 @@ import { fournisseur } from './txutil.mjs';
 const here = dirname(fileURLToPath(import.meta.url));
 const publicAgent = join(here, '..', '..', 'scripts', 'demo', 'route-agent.mjs');
 
-function lire(sortie) {
-  const l = sortie.split('\n').filter((x) => x.startsWith('PC_FX_ROUTE=')).pop();
-  assert.ok(l, 'aucune ligne PC_FX_ROUTE dans la sortie');
+function read(output) {
+  const l = output.split('\n').filter((x) => x.startsWith('PC_FX_ROUTE=')).pop();
+  assert.ok(l, 'no PC_FX_ROUTE line in the output');
   return JSON.parse(l.slice('PC_FX_ROUTE='.length));
 }
 
-test('les deux agents rendent les memes cotations, le meme choix et le meme plancher sur le meme bloc', { skip: !process.env.ARBITRUM_SEPOLIA_RPC_URL ? 'ARBITRUM_SEPOLIA_RPC_URL absente : derive NON mesuree' : !existsSync(publicAgent) ? `agent public absent (${publicAgent})` : false }, async () => {
+test('the two agents return the same quotes, the same choice and the same floor on the same block', { skip: !process.env.ARBITRUM_SEPOLIA_RPC_URL ? 'ARBITRUM_SEPOLIA_RPC_URL absent : drift NOT measured' : !existsSync(publicAgent) ? `public agent absent (${publicAgent})` : false }, async () => {
   const rpc = process.env.ARBITRUM_SEPOLIA_RPC_URL;
-  const bloc = (await fournisseur('arbitrum').getBlockNumber()) - 3;
-  const prive = lire(execFileSync('node', [join(here, 'choose-route.mjs'), '--amount', '50', '--block', String(bloc)], { env: process.env, encoding: 'utf8' }));
-  const publi = lire(execFileSync('node', [publicAgent, '--amount', '50', '--block', String(bloc), '--rpc-arbitrum', rpc], { encoding: 'utf8' }));
-  for (const k of ['amountIn', 'route', 'convertAmount', 'minOut']) assert.equal(String(prive[k]), String(publi[k]), `${k} differe au bloc ${bloc}`);
+  const block = (await fournisseur('arbitrum').getBlockNumber()) - 3;
+  const priv = read(execFileSync('node', [join(here, 'choose-route.mjs'), '--amount', '50', '--block', String(block)], { env: process.env, encoding: 'utf8' }));
+  const publ = read(execFileSync('node', [publicAgent, '--amount', '50', '--block', String(block), '--rpc-arbitrum', rpc], { encoding: 'utf8' }));
+  for (const k of ['amountIn', 'route', 'convertAmount', 'minOut']) assert.equal(String(priv[k]), String(publ[k]), `${k} differs at block ${block}`);
   assert.deepEqual(
-    prive.quotes.map((q) => ({ route: q.route, out: q.out, gas: q.gas })),
-    publi.quotes.map((q) => ({ route: q.route, out: q.out, gas: q.gas })),
-    `les cotations different au bloc ${bloc}`,
+    priv.quotes.map((q) => ({ route: q.route, out: q.out, gas: q.gas })),
+    publ.quotes.map((q) => ({ route: q.route, out: q.out, gas: q.gas })),
+    `the quotes differ at block ${block}`,
   );
-  assert.equal(publi.quotes.length, 2, 'les deux routes sont cotees (un test a une seule route ne prouve rien)');
-  assert.ok(publi.quotes.every((q) => q.out !== null), 'les deux routes cotent');
+  assert.equal(publ.quotes.length, 2, 'both routes are quoted (a test with a single route proves nothing)');
+  assert.ok(publ.quotes.every((q) => q.out !== null), 'both routes quote');
 });

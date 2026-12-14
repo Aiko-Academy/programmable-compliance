@@ -111,11 +111,11 @@ const guard = spawnSync('node', [join(CFX, 'sanctions-roots.mjs'), 'guard'], { c
 let g = null;
 try { g = JSON.parse(guard.stdout.trim().split('\n').pop()); } catch { /* unreadable guard */ }
 if (mode !== 'refusal-root-stale' && !g?.ok) {
-  finish({ mode, refused: `sanctions root SAN01 not valid on both chains (${g ? JSON.stringify(g.ecarts) : 'guard unreadable'}): republish it with examples/corridor-fx/republish-root.sh` }, 69);
+  finish({ mode, refused: `sanctions root SAN01 not valid on both chains (${g ? JSON.stringify(g.gaps) : 'guard unreadable'}): republish it with examples/corridor-fx/republish-root.sh` }, 69);
 }
-if (g?.lus?.length) {
-  const end = Math.min(...g.lus.map((l) => Number(l.publishedAt) * 1000)) + MAX_ROOT_AGE_MS;
-  say(`sanctions root SAN01 version ${g.lus[0].listVersion} valid until ${new Date(end).toISOString()}${end - Date.now() < SOON_MS ? ', less than 48 h left: republish' : ''}`);
+if (g?.read?.length) {
+  const end = Math.min(...g.read.map((l) => Number(l.publishedAt) * 1000)) + MAX_ROOT_AGE_MS;
+  say(`sanctions root SAN01 version ${g.read[0].listVersion} valid until ${new Date(end).toISOString()}${end - Date.now() < SOON_MS ? ', less than 48 h left: republish' : ''}`);
 }
 const liaisons = join(VLEI, 'sorties', 'liaisons');
 const bindEnds = readdirSync(liaisons).filter((f) => f.startsWith('fi-'))
@@ -167,7 +167,7 @@ if (!NO_START.has(mode) && !flag('--dry')) {
 async function nonces() {
   const { listeRpc, CHAINES } = await import(pathToFileURL(join(CFX, 'txutil.mjs')).href);
   const tracker = readJson(process.env.PC_FX_TRACKER || join(TK, 'test-layerzero', 'deployments-leg', 'fx-corridor.json'));
-  const addrs = [tracker?.parties?.adresses?.payeur, tracker?.parties?.adresses?.beneficiaire].filter(Boolean);
+  const addrs = [tracker?.parties?.addresses?.payer, tracker?.parties?.addresses?.beneficiary].filter(Boolean);
   const rpc = async (url, method, params) => {
     const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(8000),
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });

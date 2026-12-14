@@ -5,20 +5,20 @@
   "subject_wSGDX_PolicyWrapper": "0xd8b0f8795141a0B2736BeF452726A39d55638f40",
   "composer_configure": "0x36145Dd3E3b8f5dFa4b4044B1d80Ee5c5b9f356a",
   "SAN01": {
-    "registre": "0x68A4a9172e4858BA8cF2fb714EcEB7CEf1528C44",
+    "registry": "0x68A4a9172e4858BA8cF2fb714EcEB7CEf1528C44",
     "listId": "0xd4259fbd480afaf4d2b32d7bed87e39f3f171cce5fdd42d5a80923ccabcfddc7",
-    "liste": "demo-sanctions-v1",
-    "publicateur": "deployeur de demonstration",
+    "list": "demo-sanctions-v1",
+    "publisher": "demo deployer",
     "maxRootAge": 86400
   },
   "SAN02": {
-    "registre": "0x7Fde5100DAe3213DeDe23e6b4A50D36660176be3",
+    "registry": "0x7Fde5100DAe3213DeDe23e6b4A50D36660176be3",
     "listId": "0xbbfcc9b4fbc00143240a7861d5cc633739b695c6381a12753ddc1a5a7f4bdf24",
-    "liste": "fi-sg-private-demo-v1",
-    "publicateur": "0xadEe31407e2AdcA6B0f25Bd039DCe047B80AfAde (FI SG, BANK_SG1)",
-    "racine": "0x1076ee3d0a623f3ef1b1402c860d60e369aa6d5a148203a9a60fbb2e33cf5a9f",
+    "list": "fi-sg-private-demo-v1",
+    "publisher": "0xadEe31407e2AdcA6B0f25Bd039DCe047B80AfAde (FI SG, BANK_SG1)",
+    "root": "0x1076ee3d0a623f3ef1b1402c860d60e369aa6d5a148203a9a60fbb2e33cf5a9f",
     "maxRootAge": 86400
   },
-  "statut": "OBSOLETE (2026-10-18) : remplacee par AtelierZkSanctionsWrapperPolicy, voir 421614-sanctions-wrapper.json. Ne pas installer.",
-  "mesure": "2026-10-18 08:37"
+  "status": "OBSOLETE (2026-10-18): replaced by AtelierZkSanctionsWrapperPolicy, see 421614-sanctions-wrapper.json. Do not install.",
+  "measured": "2026-10-18 08:37"
 }

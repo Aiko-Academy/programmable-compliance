@@ -1,7 +1,7 @@
 {
   "previous_generation": "PREVIOUS GENERATION (2026-10-17, 50 EURX, composer and receiver replaced on 2026-10-18) : do not use as a result of the current corridor ; the 1000 EURX passes are live-result.json, live-result-refusal.json, live-result-sanctions-refusal.json, live-result-return.json, live-result-refusal-proof-forged.json and live-result-replay.json",
   "measured_at": "2026-10-17",
-  "composeur": "0x6fC68FcA0f9FcAe4fCd3D2C36b5D05323EeF85f4",
+  "composer": "0x6fC68FcA0f9FcAe4fCd3D2C36b5D05323EeF85f4",
   "return_receiver": "0xeCD17DCe61F0d62452a8add68241b093E1b243fb",
   "passes": {
     "compliant_direct": {

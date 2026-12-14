@@ -142,7 +142,7 @@ contract PipelineTest is Test {
         vm.stopPrank();
     }
 
-    // ── aides ──────────────────────────────────────────────────────────────────────────────────────────
+    // ── helpers ──────────────────────────────────────────────────────────────────────────────────────────
     function _vleiPayload(bytes20 lei) internal pure returns (bytes memory) {
         return abi.encodePacked(lei, keccak256("schema"), keccak256("cred"), uint8(1));
     }
@@ -196,7 +196,7 @@ contract PipelineTest is Test {
         vm.stopPrank();
         assertEq(wrapper.balanceOf(BANK_B), AMOUNT);
         assertEq(wrapper.balanceOf(BANK_A), 0);
-        assertEq(cash.balanceOf(address(wrapper)), AMOUNT, "le sous-jacent reste verrouille dans le wrapper");
+        assertEq(cash.balanceOf(address(wrapper)), AMOUNT, "the underlying stays locked in the wrapper");
     }
 
     function test_unwrapReleasesTheUnderlying() public {
@@ -213,10 +213,10 @@ contract PipelineTest is Test {
 
     function test_policyVersionAndScope() public view {
         assertEq(manager.policyVersionLabel(address(wrapper)), "2026.09-01");
-        assertGt(manager.policyVersion(address(wrapper)), 8, "une version par changement de configuration");
-        assertEq(manager.scopeOf(address(wrapper)).length, 2, "transfer et transferFrom");
+        assertGt(manager.policyVersion(address(wrapper)), 8, "one version per configuration change");
+        assertEq(manager.scopeOf(address(wrapper)).length, 2, "transfer and transferFrom");
         assertEq(manager.getPolicies(address(wrapper), IERC20.transfer.selector).length, 4);
-        assertEq(manager.getPolicies(address(wrapper), IERC20.transfer.selector)[0], address(required), "presence en position 0");
+        assertEq(manager.getPolicies(address(wrapper), IERC20.transfer.selector)[0], address(required), "presence at position 0");
     }
 
     // ── the refusals, one per policy ────────────────────────────────────────────────────────────────────

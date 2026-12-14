@@ -9,7 +9,7 @@
 //                        MODEL_<NAME> for every predecessor and NEW_<NAME> for every successor recorded. Refused, with
 //                        nothing printed, when the pin file is absent, a name is pinned on both chains, or a value is
 //                        not an address.
-// Any other flag (the plan's old --reprise among them), and before --extra any argument that is not one of the two
+// Any other flag (the plan's old --resume among them), and before --extra any argument that is not one of the two
 // flags, is refused, exit 2 with nothing printed: a silent fallback to the tracker's exports would let the eval run on
 // with the wrong set. After --extra (given once, with at least one pair) every argument but --redeploy is NAME=value,
 // NAME matching [A-Z][A-Z0-9_]* and the value an address; anything else is refused, naming it.
@@ -74,7 +74,7 @@ function tracker() {
     WRAP_DST: d.wSGDX_delivery_PolicyWrapper, EURX_ARBITRUM: d.EURX_reception_TokenRep, SGDX_ARBITRUM: d.SGDX_delivery_TokenRep,
     USDX_ARBITRUM: d.USDX_pivot_TokenRep, COMPOSER_ARBITRUM_FX: d.COMPOSER_ARBITRUM_FX,
     ZK_POLICY_DST: d.AtelierZkSanctionsWrapperPolicy, SEAL_DST: d.TestSeal,
-    SWAP_ROUTER: uni.SwapRouter02 || uni.SwapRouter, PAYER: tr.parties.adresses.payeur, BENEFICIARY: tr.parties.adresses.beneficiaire,
+    SWAP_ROUTER: uni.SwapRouter02 || uni.SwapRouter, PAYER: tr.parties.addresses.payer, BENEFICIARY: tr.parties.addresses.beneficiary,
   };
 }
 

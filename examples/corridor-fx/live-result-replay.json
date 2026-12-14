@@ -51,7 +51,7 @@
   "no_funds_moved": true,
   "measured_at": "2026-10-18T07:26:27.898Z",
   "reason_read_from_the_transaction": "PolicyRunRejected(transferFrom, 0xB00C…3627, \"LegBindingPolicy: proof already used\"), read in the trace (cast run) on 2026-10-18",
-  "refusing_policy": "AtelierEnvelopeBindingPolicy / LegBindingPolicy (0xB00C…3627), single use of the source leg's linkage (subject, uetr, from, to, montant) : it is the SECOND policy of the chain and refuses before the sanctions policy ; the sanctions policy was not reached in the transaction",
+  "refusing_policy": "AtelierEnvelopeBindingPolicy / LegBindingPolicy (0xB00C…3627), single use of the source leg's linkage (subject, uetr, from, to, amount) : it is the SECOND policy of the chain and refuses before the sanctions policy ; the sanctions policy was not reached in the transaction",
   "sanctions_policy_would_have_refused_too": "The client pre-check (runFor of 0xE01A…3376, eth_call) also returns \"ZkSanctionsWrapperPolicy: proof already used\" : its own single-use registry is also filled by the compliant pass. That refusal is not the transaction's, it is a direct read of the policy",
   "gas_read_in_the_trace": {
     "manager_run": 124810,

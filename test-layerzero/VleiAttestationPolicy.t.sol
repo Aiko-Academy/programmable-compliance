@@ -111,7 +111,7 @@ contract VleiAttestationPolicyTest is Test {
 
     // ── the compliant path ──────────────────────────────────────────────────────────────────────────
 
-    function test_source_conforme_puis_trace_et_usage_unique() public {
+    function test_compliant_source_then_trace_and_single_use() public {
         bytes memory ctx = _ctx(_sign(_att(payer, WSRC), verifierKey));
         assertEq(uint8(_run(WSRC, payer, ADAPTER, AMOUNT, ctx)), uint8(IPolicy.PolicyResult.Continue));
 
@@ -127,44 +127,44 @@ contract VleiAttestationPolicyTest is Test {
         _run(WSRC, payer, ADAPTER, AMOUNT, ctx);
     }
 
-    function test_arrivee_controle_le_beneficiaire() public {
+    function test_arrival_checks_the_beneficiary() public {
         bytes memory ctx = _ctx(_sign(_att(benef, WARR), verifierKey));
         assertEq(uint8(_run(WARR, COMPOSER, benef, 1469e18, ctx)), uint8(IPolicy.PolicyResult.Continue));
     }
 
-    function test_runFor_rend_le_meme_verdict() public view {
+    function test_runFor_returns_the_same_verdict() public view {
         bytes memory ctx = _ctx(_sign(_att(payer, WSRC), verifierKey));
         assertEq(uint8(pol.runFor(WSRC, payer, ADAPTER, AMOUNT, ctx)), uint8(IPolicy.PolicyResult.Continue));
     }
 
     // ── each refusal ────────────────────────────────────────────────────────────────────────────────
 
-    function test_refus_sans_attestation_vlei() public {
+    function test_refusal_without_a_vlei_attestation() public {
         _expectReject("no vLEI attestation supplied");
         _run(WSRC, payer, ADAPTER, AMOUNT, abi.encode(_items(UETR)));
     }
 
-    function test_refus_verificateur_inconnu() public {
+    function test_refusal_unknown_verifier() public {
         bytes memory ctx = _ctx(_sign(_att(payer, WSRC), 0xBAD));
         _expectReject("not signed by a registered vLEI verifier");
         _run(WSRC, payer, ADAPTER, AMOUNT, ctx);
     }
 
-    function test_refus_champ_altere_apres_signature() public {
+    function test_refusal_field_altered_after_signature() public {
         VleiAttestationPolicy.VleiProof memory p = _sign(_att(payer, WSRC), verifierKey);
         p.att.lei = bytes20("DEMO00OTHER000000099");
         _expectReject("not signed by a registered vLEI verifier");
         _run(WSRC, payer, ADAPTER, AMOUNT, _ctx(p));
     }
 
-    function test_refus_verificateur_revoque() public {
+    function test_refusal_revoked_verifier() public {
         bytes memory ctx = _ctx(_sign(_att(payer, WSRC), verifierKey));
         pol.setVerifier(verifier, false);
         _expectReject("not signed by a registered vLEI verifier");
         _run(WSRC, payer, ADAPTER, AMOUNT, ctx);
     }
 
-    function test_refus_signature_malleable() public {
+    function test_refusal_malleable_signature() public {
         VleiAttestationPolicy.VleiProof memory p = _sign(_att(payer, WSRC), verifierKey);
         uint256 n = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141;
         p.s = bytes32(n - uint256(p.s));
@@ -173,19 +173,19 @@ contract VleiAttestationPolicyTest is Test {
         _run(WSRC, payer, ADAPTER, AMOUNT, _ctx(p));
     }
 
-    function test_refus_autre_transfert() public {
+    function test_refusal_another_transfer() public {
         bytes memory ctx = abi.encode(_items(bytes16(uint128(1))), _sign(_att(payer, WSRC), verifierKey));
         _expectReject("attestation is for another transfer");
         _run(WSRC, payer, ADAPTER, AMOUNT, ctx);
     }
 
-    function test_refus_autre_actif() public {
+    function test_refusal_another_asset() public {
         bytes memory ctx = _ctx(_sign(_att(payer, WARR), verifierKey));
         _expectReject("attestation is for another asset or chain");
         _run(WSRC, payer, ADAPTER, AMOUNT, ctx);
     }
 
-    function test_refus_autre_chaine() public {
+    function test_refusal_another_chain() public {
         VleiAttestationPolicy.VleiAttestation memory a = _att(payer, WSRC);
         a.chainId = 421614;
         bytes memory ctx = _ctx(_sign(a, verifierKey));
@@ -193,13 +193,13 @@ contract VleiAttestationPolicyTest is Test {
         _run(WSRC, payer, ADAPTER, AMOUNT, ctx);
     }
 
-    function test_refus_attestation_volee_par_un_autre_wallet() public {
+    function test_refusal_attestation_stolen_by_another_wallet() public {
         bytes memory ctx = _ctx(_sign(_att(payer, WSRC), verifierKey));
         _expectReject("attestation is for another wallet");
         _run(WSRC, address(0x5602), ADAPTER, AMOUNT, ctx);
     }
 
-    function test_refus_autre_racine() public {
+    function test_refusal_another_root() public {
         VleiAttestationPolicy.VleiAttestation memory a = _att(payer, WSRC);
         a.rootAid = keccak256("EanotherRoot");
         bytes memory ctx = _ctx(_sign(a, verifierKey));
@@ -207,7 +207,7 @@ contract VleiAttestationPolicyTest is Test {
         _run(WSRC, payer, ADAPTER, AMOUNT, ctx);
     }
 
-    function test_refus_role_non_accepte() public {
+    function test_refusal_role_not_accepted() public {
         VleiAttestationPolicy.VleiAttestation memory a = _att(payer, WSRC);
         a.role = 2; // ECR: the source only accepts OOR and agent
         bytes memory ctx = _ctx(_sign(a, verifierKey));
@@ -215,14 +215,14 @@ contract VleiAttestationPolicyTest is Test {
         _run(WSRC, payer, ADAPTER, AMOUNT, ctx);
     }
 
-    function test_refus_verification_trop_ancienne() public {
+    function test_refusal_verification_too_old() public {
         bytes memory ctx = _ctx(_sign(_att(payer, WSRC), verifierKey));
         vm.warp(block.timestamp + 3600);
         _expectReject("vLEI verification is too old");
         _run(WSRC, payer, ADAPTER, AMOUNT, ctx);
     }
 
-    function test_refus_verification_dans_le_futur() public {
+    function test_refusal_verification_in_the_future() public {
         VleiAttestationPolicy.VleiAttestation memory a = _att(payer, WSRC);
         a.verifiedAt = uint64(block.timestamp + 301);
         bytes memory ctx = _ctx(_sign(a, verifierKey));
@@ -230,7 +230,7 @@ contract VleiAttestationPolicyTest is Test {
         _run(WSRC, payer, ADAPTER, AMOUNT, ctx);
     }
 
-    function test_agent_sous_mandat_puis_au_dela() public {
+    function test_agent_under_a_mandate_then_above() public {
         VleiAttestationPolicy.VleiAttestation memory a = _att(payer, WSRC);
         a.role = 3;
         a.mandateSaid = keccak256("EmandateSaid");
@@ -241,7 +241,7 @@ contract VleiAttestationPolicyTest is Test {
         _run(WSRC, payer, ADAPTER, 2000e18 + 1, ctx);
     }
 
-    function test_refus_agent_sans_mandat() public {
+    function test_refusal_agent_without_a_mandate() public {
         VleiAttestationPolicy.VleiAttestation memory a = _att(payer, WSRC);
         a.role = 3;
         bytes memory ctx = _ctx(_sign(a, verifierKey));
@@ -249,22 +249,22 @@ contract VleiAttestationPolicyTest is Test {
         _run(WSRC, payer, ADAPTER, AMOUNT, ctx);
     }
 
-    function test_conduit_non_controle() public {
+    function test_an_unchecked_conduit() public {
         assertEq(uint8(_run(WSRC, RETURN_RECEIVER, payer, AMOUNT, "")), uint8(IPolicy.PolicyResult.Continue));
     }
 
-    function test_desactivee_laisse_passer() public {
+    function test_disabled_lets_it_pass() public {
         pol.disable(WSRC);
         assertEq(uint8(_run(WSRC, payer, ADAPTER, AMOUNT, "")), uint8(IPolicy.PolicyResult.Continue));
     }
 
-    function test_seul_le_gestionnaire_ecrit() public {
+    function test_only_the_manager_writes() public {
         bytes memory ctx = _ctx(_sign(_att(payer, WSRC), verifierKey));
         vm.expectRevert(VleiAttestationPolicy.Unauthorized.selector);
         pol.postRun(ADAPTER, WSRC, SEL, _params(payer, ADAPTER, AMOUNT), ctx);
     }
 
-    function test_seul_le_proprietaire_administre() public {
+    function test_only_the_owner_administers() public {
         vm.prank(address(0xDEAD));
         vm.expectRevert(VleiAttestationPolicy.NotOwner.selector);
         pol.setVerifier(address(0xDEAD), true);
@@ -272,7 +272,7 @@ contract VleiAttestationPolicyTest is Test {
 
     // ── reliance terms ────────────────────────────────────────────────────────────────────────
 
-    function test_refus_termes_differents_de_ceux_epingles() public {
+    function test_refusal_terms_different_from_the_pinned_ones() public {
         VleiAttestationPolicy.VleiAttestation memory a = _att(payer, WSRC);
         a.termsHash = keccak256("DEMO other terms");
         bytes memory ctx = _ctx(_sign(a, verifierKey));
@@ -280,7 +280,7 @@ contract VleiAttestationPolicyTest is Test {
         _run(WSRC, payer, ADAPTER, AMOUNT, ctx);
     }
 
-    function test_refus_allocation_differente_de_celle_epinglee() public {
+    function test_refusal_an_allocation_different_from_the_pinned_one() public {
         VleiAttestationPolicy.VleiAttestation memory a = _att(payer, WSRC);
         a.allocation = 2;
         bytes memory ctx = _ctx(_sign(a, verifierKey));
@@ -288,7 +288,7 @@ contract VleiAttestationPolicyTest is Test {
         _run(WSRC, payer, ADAPTER, AMOUNT, ctx);
     }
 
-    function test_refus_reference_de_litige_differente() public {
+    function test_refusal_a_different_dispute_reference() public {
         VleiAttestationPolicy.VleiAttestation memory a = _att(payer, WSRC);
         a.disputeRef = keccak256("DEMO other route");
         bytes memory ctx = _ctx(_sign(a, verifierKey));
@@ -296,27 +296,27 @@ contract VleiAttestationPolicyTest is Test {
         _run(WSRC, payer, ADAPTER, AMOUNT, ctx);
     }
 
-    function test_source_consultee_est_signee_et_non_controlee() public {
+    function test_the_consulted_source_is_signed_and_not_checked() public {
         VleiAttestationPolicy.VleiAttestation memory a = _att(payer, WSRC);
         a.sourceRef = keccak256("DEMO another registry");
         assertEq(uint8(_run(WSRC, payer, ADAPTER, AMOUNT, _ctx(_sign(a, verifierKey)))), uint8(IPolicy.PolicyResult.Continue));
     }
 
-    function test_refus_configuration_sans_termes() public {
+    function test_refusal_configuration_without_terms() public {
         vm.expectRevert(bytes("vlei: bad config"));
         pol.setConfig(WSRC, 0, 3600, 2, ROOT, bytes32(0), ALLOC, DISPUTE);
         vm.expectRevert(bytes("vlei: bad config"));
         pol.setConfig(WSRC, 0, 3600, 2, ROOT, TERMS, ALLOC, bytes32(0));
     }
 
-    function test_refus_schema_d_allocation_inconnu() public {
+    function test_refusal_unknown_allocation_scheme() public {
         vm.expectRevert(bytes("vlei: unknown allocation scheme"));
         pol.setConfig(WSRC, 0, 3600, 2, ROOT, TERMS, 0, DISPUTE);
         vm.expectRevert(bytes("vlei: unknown allocation scheme"));
         pol.setConfig(WSRC, 0, 3600, 2, ROOT, TERMS, 5, DISPUTE);
     }
 
-    function test_configOf_rend_les_termes() public view {
+    function test_configOf_returns_the_terms() public view {
         VleiAttestationPolicy.Config memory c = pol.configOf(WSRC);
         assertEq(c.termsHash, TERMS);
         assertEq(c.allocation, ALLOC);
@@ -324,7 +324,7 @@ contract VleiAttestationPolicyTest is Test {
     }
 
     /// @dev A version 1 proof (12 fields, offset at 15 words) does not pass: it is rejected as an absence of proof.
-    function test_refus_preuve_de_version_1() public {
+    function test_refusal_a_version_1_proof() public {
         ComplianceTypes.AttestationItem[] memory items = _items(UETR);
         V1Proof memory old = V1Proof(
             V1Attestation(UETR, payer, LEI, 1, keccak256("c"), keccak256("h"), ROOT, bytes32(0), 0, WSRC, block.chainid, uint64(block.timestamp - 60)),
@@ -358,15 +358,15 @@ contract VleiAttestationPolicyTest is Test {
 
     // ── compatibility: the policies already installed read the same array in the extended context ─────────────
 
-    function test_contexte_etendu_decode_comme_le_tableau_seul() public view {
+    function test_the_extended_context_decodes_like_the_array_alone() public view {
         ComplianceTypes.AttestationItem[] memory items = _items(UETR);
-        bytes memory etendu = abi.encode(items, _sign(_att(payer, WSRC), verifierKey));
-        ComplianceTypes.AttestationItem[] memory lu = abi.decode(etendu, (ComplianceTypes.AttestationItem[]));
-        assertEq(keccak256(abi.encode(lu)), keccak256(abi.encode(items)));
-        assertEq(uint256(bytes32(this._premierMot(etendu))), 32 + 19 * 32);
+        bytes memory extended = abi.encode(items, _sign(_att(payer, WSRC), verifierKey));
+        ComplianceTypes.AttestationItem[] memory read = abi.decode(extended, (ComplianceTypes.AttestationItem[]));
+        assertEq(keccak256(abi.encode(read)), keccak256(abi.encode(items)));
+        assertEq(uint256(bytes32(this._firstWord(extended))), 32 + 19 * 32);
     }
 
-    function _premierMot(bytes calldata b) external pure returns (bytes32) {
+    function _firstWord(bytes calldata b) external pure returns (bytes32) {
         return bytes32(b[0:32]);
     }
 }

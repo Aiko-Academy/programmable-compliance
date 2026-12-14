@@ -13,9 +13,9 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const RACINE = join(dirname(fileURLToPath(import.meta.url)), '..');
-const SCRIPT = join(RACINE, 'scripts', 'check-bytecode-corridor.mjs');
-const REF = join(RACINE, 'deployments', 'corridor-reference.json');
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const SCRIPT = join(ROOT, 'scripts', 'check-bytecode-corridor.mjs');
+const REF = join(ROOT, 'deployments', 'corridor-reference.json');
 
 // Runtime code: body, then a CBOR trace whose length sits in the last two bytes (as solc writes it).
 const cbor = (n) => 'a2' + 'ee'.repeat(n - 1) + n.toString(16).padStart(4, '0');
@@ -64,7 +64,7 @@ function rpcServer(chainId, codes, { status = 200 } = {}) {
 
 function run(args, env) {
   return new Promise((ok) => {
-    const p = spawn(process.execPath, [SCRIPT, ...args], { cwd: RACINE, env: { ...process.env, ...env } });
+    const p = spawn(process.execPath, [SCRIPT, ...args], { cwd: ROOT, env: { ...process.env, ...env } });
     let out = '', err = '';
     p.stdout.on('data', (c) => { out += c; });
     p.stderr.on('data', (c) => { err += c; });
@@ -216,7 +216,7 @@ test('an entry built with other optimizer runs is read from its own build folder
 
 // The build first checks the pinned dependencies (scripts/fetch-corridor-deps.mjs --check), so this case needs them
 // fetched in the repository root; without them it is skipped and says why.
-const DEPS_PRESENT = spawnSync(process.execPath, [join(RACINE, 'scripts', 'fetch-corridor-deps.mjs'), '--check'], { cwd: RACINE }).status === 0;
+const DEPS_PRESENT = spawnSync(process.execPath, [join(ROOT, 'scripts', 'fetch-corridor-deps.mjs'), '--check'], { cwd: ROOT }).status === 0;
 test('the build ignores the caller\'s FOUNDRY_ settings and says which it ignored',
   { skip: !DEPS_PRESENT && 'the corridor dependencies are not fetched: run node scripts/fetch-corridor-deps.mjs first' }, () => {
   const d = mkdtempSync(join(tmpdir(), 'corridor-build-'));
@@ -230,7 +230,7 @@ test('the build ignores the caller\'s FOUNDRY_ settings and says which it ignore
     const ref = join(d, 'ref.json');
     writeFileSync(ref, JSON.stringify({ entries: [{ kind: 'reused', chain: 11155111, name: 'a', address: ADDR(1), artifact: 'A.sol:A' }] }));
     const r = spawnSync(process.execPath, [SCRIPT, '--reference', ref, '--out', join(d, 'out')], {
-      cwd: RACINE, encoding: 'utf8',
+      cwd: ROOT, encoding: 'utf8',
       env: { ...process.env, HOME: d, PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`, FOUNDRY_REMAPPINGS: 'x/=y/', FOUNDRY_OPTIMIZER_RUNS: '1', FOUNDRY_PROFILE: 'default' },
     });
     const seen = readFileSync(log, 'utf8');
@@ -264,13 +264,13 @@ function ownTree() {
   const d = realpathSync.native(mkdtempSync(join(tmpdir(), 'corridor-tree-')));
   chmodSync(d, 0o700);
   mkdirSync(join(d, 'scripts'));
-  for (const f of ['check-bytecode-corridor.mjs', 'fetch-corridor-deps.mjs']) copyFileSync(join(RACINE, 'scripts', f), join(d, 'scripts', f));
+  for (const f of ['check-bytecode-corridor.mjs', 'fetch-corridor-deps.mjs']) copyFileSync(join(ROOT, 'scripts', f), join(d, 'scripts', f));
   // R2b-2h: both scripts name an unknown argument through examples/corridor-fx/shown.mjs, so the tree carries it too
   mkdirSync(join(d, 'examples', 'corridor-fx'), { recursive: true });
-  copyFileSync(join(RACINE, 'examples', 'corridor-fx', 'shown.mjs'), join(d, 'examples', 'corridor-fx', 'shown.mjs'));
+  copyFileSync(join(ROOT, 'examples', 'corridor-fx', 'shown.mjs'), join(d, 'examples', 'corridor-fx', 'shown.mjs'));
   // R2b-2m, ruling 8: the script filters a node's text through scripts/demo/server-text.mjs, so the tree carries it too
   mkdirSync(join(d, 'scripts', 'demo'));
-  copyFileSync(join(RACINE, 'scripts', 'demo', 'server-text.mjs'), join(d, 'scripts', 'demo', 'server-text.mjs'));
+  copyFileSync(join(ROOT, 'scripts', 'demo', 'server-text.mjs'), join(d, 'scripts', 'demo', 'server-text.mjs'));
   // the digest follows the formula scripts/corridor-deps.json states: sha256 of the sorted lines "F <path> <sha256>"
   const content = 'a pinned dependency of the fixture\n';
   const tree = sha256(`F README.txt ${sha256(content)}`);

@@ -6,12 +6,12 @@ import {RepresentedStablecoin} from "../contracts/mocks/RepresentedStablecoin.so
 
 /**
  * @title DeployStablecoinAssets
- * @notice Le second cas de transfert (16 septembre) : EURX chez French FI, SGDX chez le dealer FX (son
- *         inventaire), aucun homologue de SGDX sur ce reseau (meme motif que le collateral du repo, lot 6). Les
- *         Policy Wrappers wEURX et wSGDX se posent ensuite par DeployWrapper. Ecrit
- *         deployments/<chainId>-EURX-token.json et deployments/<chainId>-SGDX-token.json.
+ * @notice The second transfer case (16 September): EURX at French FI, SGDX at the FX dealer (its
+ *         inventory), no SGDX counterpart on this network (same reason as the repo's collateral, lot 6). The
+ *         Policy Wrappers wEURX and wSGDX are then placed by DeployWrapper. Writes
+ *         deployments/<chainId>-EURX-token.json and deployments/<chainId>-SGDX-token.json.
  *
- *         Variables : HOLDER_EURX (French FI), HOLDER_SGDX (le dealer FX), AMOUNT (1 000 000 par defaut, 18 dec).
+ *         Variables : HOLDER_EURX (French FI), HOLDER_SGDX (the FX dealer), AMOUNT (1 000 000 by default, 18 dec).
  */
 contract DeployStablecoinAssets is Script {
     function run() external returns (RepresentedStablecoin eurx, RepresentedStablecoin sgdx) {

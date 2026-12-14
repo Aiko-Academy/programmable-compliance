@@ -26,7 +26,7 @@ contract ZkSanctionsWrapperPolicyGovTest is Test {
         vm.stopPrank();
     }
 
-    function test_setMaxRootAge_change_une_seule_fenetre() public {
+    function test_setMaxRootAge_changes_a_single_window() public {
         vm.prank(owner);
         pol.setMaxRootAge(wrapper, 0, 3600);
         ZkSanctionsWrapperPolicyGov.ListCfg[] memory l = pol.listsOf(wrapper);
@@ -36,7 +36,7 @@ contract ZkSanctionsWrapperPolicyGovTest is Test {
         assertEq(l[0].label, "SAN01");
     }
 
-    function test_removeList_retire_une_liste_et_garde_l_autre() public {
+    function test_removeList_removes_one_list_and_keeps_the_other() public {
         vm.prank(owner);
         pol.removeList(wrapper, 0);
         ZkSanctionsWrapperPolicyGov.ListCfg[] memory l = pol.listsOf(wrapper);
@@ -45,7 +45,7 @@ contract ZkSanctionsWrapperPolicyGovTest is Test {
         assertTrue(pol.configOf(wrapper).enabled, "the configuration remains");
     }
 
-    function test_removeList_garde_l_ordre() public {
+    function test_removeList_keeps_the_order() public {
         vm.startPrank(owner);
         pol.addList(wrapper, regA, keccak256("C"), 86400, "SAN03");
         pol.removeList(wrapper, 0);
@@ -56,14 +56,14 @@ contract ZkSanctionsWrapperPolicyGovTest is Test {
         assertEq(l[1].label, "SAN03");
     }
 
-    function test_seul_le_proprietaire() public {
+    function test_only_the_owner() public {
         vm.expectRevert(ZkSanctionsWrapperPolicyGov.NotOwner.selector);
         pol.removeList(wrapper, 0);
         vm.expectRevert(ZkSanctionsWrapperPolicyGov.NotOwner.selector);
         pol.setMaxRootAge(wrapper, 0, 1);
     }
 
-    function test_index_inconnu_et_fenetre_nulle_refuses() public {
+    function test_unknown_index_and_null_window_refuse() public {
         vm.startPrank(owner);
         vm.expectRevert("zk-sanctions: no such list");
         pol.removeList(wrapper, 2);
@@ -75,7 +75,7 @@ contract ZkSanctionsWrapperPolicyGovTest is Test {
     }
 
     /// @dev Finding on the deployed version: `setConfig` already erases all the lists of a subject.
-    function test_setConfig_efface_toutes_les_listes() public {
+    function test_setConfig_erases_all_the_lists() public {
         vm.prank(owner);
         pol.setConfig(wrapper, false);
         assertEq(pol.listsOf(wrapper).length, 0);

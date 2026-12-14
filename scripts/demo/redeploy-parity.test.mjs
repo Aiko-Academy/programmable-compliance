@@ -118,8 +118,8 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Interface, AbiCoder, keccak256, toUtf8Bytes, zeroPadValue, ZeroAddress, ZeroHash, toBeHex, id as hashOf } from 'ethers';
 
-const RACINE = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const SCRIPT = join(RACINE, 'scripts', 'demo', 'redeploy-parity.mjs');
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const SCRIPT = join(ROOT, 'scripts', 'demo', 'redeploy-parity.mjs');
 const NAME = 'redeploy-parity';
 const ABI = AbiCoder.defaultAbiCoder();
 
@@ -234,7 +234,7 @@ const COMPOSERS_FROM = { [SEP]: 11_935_064, [ARB]: 320_119_792 }; // the public 
 
 // ── the contracts' read surface ──────────────────────────────────────────────────────────────────────────────────
 const abiJson = (n) => {
-  const j = JSON.parse(readFileSync(join(RACINE, 'abi', `${n}.json`), 'utf8'));
+  const j = JSON.parse(readFileSync(join(ROOT, 'abi', `${n}.json`), 'utf8'));
   return new Interface(Array.isArray(j) ? j : j.abi);
 };
 const ULN = 'tuple(uint64 confirmations, uint8 requiredDVNCount, uint8 optionalDVNCount, uint8 optionalDVNThreshold, address[] requiredDVNs, address[] optionalDVNs)';
@@ -966,7 +966,7 @@ function writeTree(world) {
 // A run against the stubs takes seconds; a script that hangs on a silent RPC is killed and fails its test.
 function run(args, env, timeoutMs = 60_000) {
   return new Promise((ok) => {
-    const p = spawn(process.execPath, [SCRIPT, ...args], { cwd: RACINE, env: { ...process.env, ...env } });
+    const p = spawn(process.execPath, [SCRIPT, ...args], { cwd: ROOT, env: { ...process.env, ...env } });
     let out = '';
     let err = '';
     const timer = setTimeout(() => p.kill('SIGKILL'), timeoutMs);
@@ -2430,7 +2430,7 @@ for (const [kind, make] of [['a 64-hex marker', marker64], ['a base64url marker'
       const m = make();
       const base = mkdtempSync(join(tmpdir(), 'redeploy-parity-r2b2i-'));
       try {
-        assert.ok(!existsSync(join(RACINE, m)), 'fixture: the working folder holds no file named by the marker');
+        assert.ok(!existsSync(join(ROOT, m)), 'fixture: the working folder holds no file named by the marker');
         lay(m, base);
         const before = treeOf(base);
         const r = await play(makeWorld('none'), argsOf(m, base));
@@ -2438,7 +2438,7 @@ for (const [kind, make] of [['a 64-hex marker', marker64], ['a base64url marker'
         assert.match(r.err, new RegExp(`^${NAME}: refused: \\S`, 'm'), `the refusal line\n${show(r)}`);
         assertNotEchoed(r, m, `${what} (${kind})`);
         assert.deepEqual(treeOf(base), before, `${what}: nothing is written or changed in the folder`);
-        assert.ok(!existsSync(join(RACINE, m)), `${what}: nothing is written in the working folder`);
+        assert.ok(!existsSync(join(ROOT, m)), `${what}: nothing is written in the working folder`);
       } finally { rmSync(base, { recursive: true, force: true }); }
     });
   }

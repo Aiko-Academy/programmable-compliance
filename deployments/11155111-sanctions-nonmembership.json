@@ -3,10 +3,10 @@
   "SanctionsNonMembershipVerifier": "0x6952Fcd2A6421aF320167433BccA4D8299ff36ED",
   "SanctionsRootRegistry": "0xf3E3218B2E7d17d84F02537C80F57578253CbfBC",
   "SanctionsRootRegistryMinInterval": 3600,
-  "SanctionsRootRegistryPublisher": "deployeur de demonstration (DEPLOYER_PRIVATE_KEY)",
+  "SanctionsRootRegistryPublisher": "demo deployer (DEPLOYER_PRIVATE_KEY)",
   "block": 11938138,
   "circuit": "sanctions-non-membership-v1",
-  "note": "deploye par cast send avec --gas-limit fixe : sur Sepolia la creation du verificateur coute 11311607 gaz (adaptateur 1687439), les estimations de forge (2,1 a 3,2 M) echouent en OutOfGas",
-  "statut": "setup de demonstration, pas de production",
+  "note": "deployed by cast send with a fixed --gas-limit: on Sepolia the verifier creation costs 11311607 gas (adapter 1687439); the forge estimates (2.1 to 3.2 M) fail in OutOfGas",
+  "status": "demo setup, not production",
   "verifierCodehash": "0xbda38b3cc03ba8266402c883b0b873de32c0cfe1fc41bcb8885cc348ab56bb20"
 }

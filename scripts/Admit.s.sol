@@ -41,7 +41,7 @@ contract Admit is Script {
         bytes32 ccid = ids.getIdentity(account);
         if (ccid == bytes32(0)) {
             ccid = ids.registerIdentity(account, lei20);
-            console.log("identite posee", account);
+            console.log("identity placed", account);
         }
         if (!creds.validate(ccid, kyb)) {
             bytes memory payload = abi.encodePacked(lei20, schemaSaid, credentialSaid, uint8(1));
@@ -50,7 +50,7 @@ contract Admit is Script {
             } else {
                 creds.renewCredential(ccid, kyb, expiresAt);
             }
-            console.log("credential KYB pose pour", lei);
+            console.log("KYB credential placed for", lei);
         }
         vm.stopBroadcast();
         require(ids.getIdentity(account) == ccid && creds.validate(ccid, kyb), "admit: not admitted");
@@ -69,6 +69,6 @@ contract Admit is Script {
         vm.startBroadcast();
         zk.setVerifier(checkCode, adapter);
         vm.stopBroadcast();
-        console.log("verificateur pose pour", checkCode, adapter);
+        console.log("verifier placed for", checkCode, adapter);
     }
 }

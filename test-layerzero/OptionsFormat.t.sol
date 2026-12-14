@@ -9,10 +9,10 @@ import {LzOptionsGas} from "./LzOptionsGas.sol";
 contract OptionsFormatTest is Test {
     using OptionsBuilder for bytes;
 
-    function test_options_de_retour_du_runner_sont_celles_d_optionsbuilder() public pure {
+    function test_the_runner_return_options_are_those_of_optionsbuilder() public pure {
         bytes memory b =
             OptionsBuilder.newOptions().addExecutorLzReceiveOption(1_500_000, 0).addExecutorLzComposeOption(0, 9_000_000, 0);
-        // the string written by optionsRetour() of examples/corridor-fx/live-pass.mjs
+        // the string written by returnOptions() of examples/corridor-fx/live-pass.mjs
         assertEq(b, hex"0003010011010000000000000000000000000016e36001001303000000000000000000000000000000895440");
         (uint256 r, uint256 c) = LzOptionsGas.gas(b);
         assertEq(r, 1_500_000);

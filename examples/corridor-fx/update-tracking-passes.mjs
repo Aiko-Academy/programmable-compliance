@@ -1,61 +1,61 @@
 #!/usr/bin/env node
-// Ajoute au suivi public (`programmable-compliance/deployments/fx-corridor.json`, `demonstration_passes`) l'entree d'une passe REFUSEE
-// a la source, a partir de son fichier de resultat `live-result-*.json`. Remplace les petits scripts jetables ecrits a la main a
-// chaque passe. Sans --execute : imprime l'entree et le diff, n'ecrit rien. Refuse d'ecraser une cle existante.
+// Adds to the public tracking (`programmable-compliance/deployments/fx-corridor.json`, `demonstration_passes`) the entry of a pass REFUSED
+// at the source, from its result file `live-result-*.json`. Replaces the small disposable scripts written by hand at
+// each pass. Without --execute : prints the entry and the diff, writes nothing. Refuses to overwrite an existing key.
 //
 //   node examples/corridor-fx/update-tracking-passes.mjs <live-result.json> --name refused_stale_root_safe_2dvn \
 //        --model refused_invalid_signature_source_safe_2dvn --reason "..." --note "..." \
 //        --error PolicyRunRejected --selector transferFrom --policy zk.source.ZkSanctionsWrapperPolicy --contains "sanctions root is stale" \
-//        [--remove-unplayed "stale root"] [--tracking <chemin du fx-corridor.json>] [--execute]
+//        [--remove-unplayed "stale root"] [--tracking <path of the fx-corridor.json>] [--execute]
 //
-// Le hash de la transaction refusee vient du fichier de resultat (jambe `send-refuse`), jamais d'une saisie ; les parties et la
-// forme viennent du `--model`, une entree existante. Apres --execute : regenerer le MANIFEST du depot public et lancer
-// `node scripts/ci/tous.mjs --fast` et le verificateur (voir RUNBOOK).
+// The hash of the refused transaction comes from the result file (`send-refuse` leg), never from a typing ; the parties and the
+// shape come from the `--model`, an existing entry. After --execute : regenerate the public repository's MANIFEST and run
+// `node scripts/ci/all.mjs --fast` and the verifier (see RUNBOOK).
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HASH = /^0x[0-9a-f]{64}$/;
 
-/** Logique pure. Rend { nom, entree, suivi } ; leve une Error si la demande n'est pas sure. */
-export function construire(suivi, resultat, o) {
-  const passes = suivi.demonstration_passes;
-  if (!passes) throw new Error('demonstration_passes absent du suivi');
-  if (!o.nom) throw new Error('--name manquant');
-  if (o.nom in passes) throw new Error(`la cle ${o.nom} existe deja : on n'ecrase pas une passe`);
-  const modele = passes[o.modele];
-  if (!modele || !Array.isArray(modele.legs)) throw new Error(`--model ${o.modele} inconnu ou sans jambes`);
-  for (const c of ['reason', 'note', 'error', 'contains']) if (!o[c]) throw new Error(`--${c} manquant`);
-  if (resultat.no_funds_moved !== true) throw new Error('le resultat ne dit pas aucun_fonds_deplace: true : ce n\'est pas un refus propre');
-  const jambe = (resultat.legs || []).find((j) => j.leg === 'send-refuse');
-  if (!jambe) throw new Error('aucune jambe send-refuse dans le resultat');
-  if (jambe.status !== 'reverted') throw new Error(`la jambe send-refuse est ${jambe.status}, not reverted`);
-  if (!HASH.test(jambe.tx || '')) throw new Error(`hash invalide dans le resultat : ${jambe.tx}`);
-  const legModele = modele.legs.find((l) => l.phase === 'expect_revert');
-  if (!legModele) throw new Error('le modele n\'a pas de jambe expect_revert');
-  const entree = JSON.parse(JSON.stringify(modele));
-  entree.reason = o.reason;
-  entree.note = o.note;
-  entree.legs = [{
-    ...legModele,
-    tx: jambe.tx,
-    what: o.what || legModele.what,
+/** Pure logic. Returns { name, entry, tracking } ; throws an Error if the request is not safe. */
+export function build(tracking, result, o) {
+  const passes = tracking.demonstration_passes;
+  if (!passes) throw new Error('demonstration_passes absent from the tracking');
+  if (!o.name) throw new Error('--name missing');
+  if (o.name in passes) throw new Error(`the key ${o.name} already exists : a pass is not overwritten`);
+  const model = passes[o.model];
+  if (!model || !Array.isArray(model.legs)) throw new Error(`--model ${o.model} unknown or without legs`);
+  for (const c of ['reason', 'note', 'error', 'contains']) if (!o[c]) throw new Error(`--${c} missing`);
+  if (result.no_funds_moved !== true) throw new Error('the result does not say no_funds_moved: true : this is not a clean refusal');
+  const leg = (result.legs || []).find((j) => j.leg === 'send-refuse');
+  if (!leg) throw new Error('no send-refuse leg in the result');
+  if (leg.status !== 'reverted') throw new Error(`the send-refuse leg is ${leg.status}, not reverted`);
+  if (!HASH.test(leg.tx || '')) throw new Error(`invalid hash in the result : ${leg.tx}`);
+  const modelLeg = model.legs.find((l) => l.phase === 'expect_revert');
+  if (!modelLeg) throw new Error('the model has no expect_revert leg');
+  const entry = JSON.parse(JSON.stringify(model));
+  entry.reason = o.reason;
+  entry.note = o.note;
+  entry.legs = [{
+    ...modelLeg,
+    tx: leg.tx,
+    what: o.what || modelLeg.what,
     expected_revert: { error: o.error, ...(o.selector ? { selector: o.selector } : {}), ...(o.policy ? { policy: o.policy } : {}), contains: o.contains },
   }];
-  const suiviNouveau = JSON.parse(JSON.stringify(suivi));
-  suiviNouveau.demonstration_passes[o.nom] = entree;
-  if (o.retirerNonJoue) {
-    const avant = suiviNouveau.demonstration_passes.not_played || [];
-    const apres = avant.filter((l) => !l.includes(o.retirerNonJoue));
-    if (apres.length === avant.length) throw new Error(`--remove-unplayed "${o.retirerNonJoue}" ne correspond a aucune ligne de not_played`);
-    suiviNouveau.demonstration_passes.not_played = apres;
+  const newTracking = JSON.parse(JSON.stringify(tracking));
+  newTracking.demonstration_passes[o.name] = entry;
+  if (o.removeUnplayed) {
+    const before = newTracking.demonstration_passes.not_played || [];
+    const after = before.filter((l) => !l.includes(o.removeUnplayed));
+    if (after.length === before.length) throw new Error(`--remove-unplayed "${o.removeUnplayed}" matches no line of not_played`);
+    newTracking.demonstration_passes.not_played = after;
   }
-  return { nom: o.nom, entree, suivi: suiviNouveau };
+  return { name: o.name, entry, tracking: newTracking };
 }
 
 // The command-line flags (the usage above) and the keys the code reads.
-const DRAPEAUX = { name: 'nom', model: 'modele', reason: 'reason', note: 'note', error: 'error', selector: 'selector',
-  policy: 'policy', contains: 'contains', what: 'what', 'remove-unplayed': 'retirerNonJoue', tracking: 'suivi' };
+const FLAGS = { name: 'name', model: 'model', reason: 'reason', note: 'note', error: 'error', selector: 'selector',
+  policy: 'policy', contains: 'contains', what: 'what', 'remove-unplayed': 'removeUnplayed', tracking: 'tracking' };
 
 /** Reads the command line; a flag outside the usage is refused, so a typo never falls back to the public tracker. */
 export function options(argv) {
@@ -64,30 +64,30 @@ export function options(argv) {
     const a = argv[i];
     if (a === '--execute') o.execute = true;
     else if (a.startsWith('--')) {
-      const k = Object.hasOwn(DRAPEAUX, a.slice(2)) ? DRAPEAUX[a.slice(2)] : undefined;
-      if (!k) throw new Error(`option inconnue : ${a}`);
+      const k = Object.hasOwn(FLAGS, a.slice(2)) ? FLAGS[a.slice(2)] : undefined;
+      if (!k) throw new Error(`unknown option : ${a}`);
       o[k] = argv[++i];
     } else rest.push(a);
   }
-  o.fichier = rest[0];
+  o.file = rest[0];
   return o;
 }
 
 /** The public tracker of this repository, written in place unless --tracking names another file. */
-export const SUIVI_DEFAUT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'deployments', 'fx-corridor.json');
+export const DEFAULT_TRACKING = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'deployments', 'fx-corridor.json');
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  let o, chemin;
+  let o, path;
   try {
     o = options(process.argv.slice(2));
-    chemin = o.suivi || SUIVI_DEFAUT;
-    if (!o.fichier) throw new Error('fichier de resultat manquant');
-    const suivi = JSON.parse(readFileSync(chemin, 'utf8'));
-    const r = construire(suivi, JSON.parse(readFileSync(o.fichier, 'utf8')), o);
-    console.log(JSON.stringify({ [r.nom]: r.entree }, null, 2));
-    if (o.retirerNonJoue) console.log(`not_played : ligne contenant "${o.retirerNonJoue}" retiree`);
-    if (!o.execute) { console.log('\n(sans --execute : rien n\'est ecrit)'); process.exit(0); }
-    writeFileSync(chemin, JSON.stringify(r.suivi, null, 2) + '\n');
-    console.log(`\necrit : ${chemin}`);
-  } catch (e) { console.error('refus : ' + e.message); process.exit(1); }
+    path = o.tracking || DEFAULT_TRACKING;
+    if (!o.file) throw new Error('result file missing');
+    const tracking = JSON.parse(readFileSync(path, 'utf8'));
+    const r = build(tracking, JSON.parse(readFileSync(o.file, 'utf8')), o);
+    console.log(JSON.stringify({ [r.name]: r.entry }, null, 2));
+    if (o.removeUnplayed) console.log(`not_played : line containing "${o.removeUnplayed}" removed`);
+    if (!o.execute) { console.log('\n(without --execute : nothing is written)'); process.exit(0); }
+    writeFileSync(path, JSON.stringify(r.tracking, null, 2) + '\n');
+    console.log(`\nwritten : ${path}`);
+  } catch (e) { console.error('refused : ' + e.message); process.exit(1); }
 }

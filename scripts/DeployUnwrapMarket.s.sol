@@ -8,8 +8,8 @@ import {IMorphoBlue, MarketParams} from "../contracts/market/IMorphoBlue.sol";
 
 /**
  * @title DeployUnwrapMarket
- * @notice The second mode of case 2D (owner, 18 November 2026: « un wrap vers policy wrapper, transfer du wrapper
- *         puis unwrap à la volée pour les déplacer dans Morpho Blue Market », and the same for the liquidation): a
+ * @notice The second mode of case 2D (owner, 18 November 2026: "a wrap to a policy wrapper, transfer of the wrapper
+ *         then unwrap on the fly to move them into a Morpho Blue Market", and the same for the liquidation): a
  *         Morpho Blue market on the UNDERLYING tokens (the collateral's underlying, EURX as the loan), and its
  *         `UnwrapMarketGate`, which takes each party's wrapper tokens under policy and unwraps them on the fly into
  *         the market, and wraps what the market pays before the party's leg out. In order:
@@ -74,6 +74,6 @@ contract DeployUnwrapMarket is Script {
         string memory json = vm.serializeAddress(j, "MarketGate", address(gate));
         vm.writeJson(json, out);
         console.log("unwrap gate", address(gate));
-        console.log("ecrit", out);
+        console.log("written", out);
     }
 }

@@ -94,7 +94,7 @@ contract OptimContextTransientTest is Test {
         }
     }
 
-    function test_les_deux_rendent_le_meme_contexte_dans_une_transaction() public {
+    function test_both_render_the_same_context_in_one_transaction() public {
         bytes memory c = _ctx(1613);
         (, , bytes memory a) = d.viaStorage(s, c);
         (, , bytes memory b) = d.viaTransient(t, c);
@@ -105,7 +105,7 @@ contract OptimContextTransientTest is Test {
     }
 
     /// @dev Lengths that do not fall on a word boundary: 1, 31, 32, 33, 1600, 1613.
-    function test_longueurs_limites() public {
+    function test_boundary_lengths() public {
         uint256[6] memory ns = [uint256(1), 31, 32, 33, 1600, 1613];
         for (uint256 i = 0; i < ns.length; i++) {
             bytes memory c = _ctx(ns[i]);
@@ -115,7 +115,7 @@ contract OptimContextTransientTest is Test {
     }
 
     /// @dev A consumed context is empty: a second `take` in the same transaction returns nothing.
-    function test_un_contexte_consomme_est_vide() public {
+    function test_a_consumed_context_is_empty() public {
         bytes memory c = _ctx(1613);
         d.viaTransient(t, c);
         assertEq(t.take().length, 0);
@@ -123,12 +123,12 @@ contract OptimContextTransientTest is Test {
 
     /// @dev A context set and forgotten does not survive the transaction: two top-level calls are two
     ///      transactions for Foundry, and the second finds nothing.
-    function test_un_contexte_oublie_ne_survit_pas_a_la_transaction() public {
+    function test_a_forgotten_context_does_not_survive_the_transaction() public {
         t.set(_ctx(1613));
         assertEq(t.take().length, 0);
     }
 
-    function test_gaz_compare_sur_1613_octets() public {
+    function test_gas_compared_on_1613_bytes() public {
         bytes memory c = _ctx(1613);
         (uint256 sSet, uint256 sTake,) = d.viaStorage(s, c);
         (uint256 tSet, uint256 tTake,) = d.viaTransient(t, c);

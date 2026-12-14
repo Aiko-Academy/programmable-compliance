@@ -1,18 +1,18 @@
 {
-  "corridor": "FX cross-chain EURX -> SGDX (change reel au pivot d'arrivee par Uniswap V3)",
+  "corridor": "FX cross-chain EURX -> SGDX (real exchange at the arrival pivot by Uniswap V3)",
   "deployed": "2026-10-14",
   "parties": {
-    "note": "les parties sont des portefeuilles d'institutions financieres de demonstration (clefs detenues par l'operateur). Le 2026-10-14 elles ont ete inscrites au registre d'identite atelier (LEI controle en forme et KYB, appele alors vLEI a tort ; politique retiree des wrappers le 2026-10-18). Depuis le 2026-10-22, leur identite de contrepartie est controlee par vLEI sur un ecosysteme de TEST (racine de test, LEI fictifs DEMO00FIFRPAYER00119 et DEMO00FISG1BENEF0172), voir la generation vlei",
-    "originatingFI_payeur_EUR": "BANK FR 0x7C0984484391D6cD7bFc68d12D1fD3c48f1BbB38 (LEI FR, identifie sur Sepolia)",
-    "beneficiaryFI_recoit_SGD": "BANK SG 0xadEe31407e2AdcA6B0f25Bd039DCe047B80AfAde (LEI SG, identifie sur Arbitrum)",
-    "adresses": {
-      "payeur": "0x7C0984484391D6cD7bFc68d12D1fD3c48f1BbB38",
-      "beneficiaire": "0xadEe31407e2AdcA6B0f25Bd039DCe047B80AfAde",
-      "_lecture": "adresses lues par reset.mjs (jamais d'une variable d'environnement, FR_VASP_ADDRESS et BENEFICIARY de .env sont perimees) ; la clef sourcee par nom doit en deriver, sinon le runner refuse"
+    "note": "the parties are wallets of demonstration financial institutions (keys held by the operator). On 2026-10-14 they were entered in the workshop identity registry (LEI checked in form and KYB, then wrongly called vLEI; policy withdrawn from the wrappers on 2026-10-18). Since 2026-10-22, their counterparty identity is checked by vLEI on a TEST ecosystem (test root, fictional LEIs DEMO00FIFRPAYER00119 and DEMO00FISG1BENEF0172), see the vlei generation",
+    "originatingFI_payer_EUR": "BANK FR 0x7C0984484391D6cD7bFc68d12D1fD3c48f1BbB38 (LEI FR, identified on Sepolia)",
+    "beneficiaryFI_receives_SGD": "BANK SG 0xadEe31407e2AdcA6B0f25Bd039DCe047B80AfAde (LEI SG, identified on Arbitrum)",
+    "addresses": {
+      "payer": "0x7C0984484391D6cD7bFc68d12D1fD3c48f1BbB38",
+      "beneficiary": "0xadEe31407e2AdcA6B0f25Bd039DCe047B80AfAde",
+      "_read": "addresses read by reset.mjs (never from an environment variable; FR_VASP_ADDRESS and BENEFICIARY of .env are stale); the key sourced by name must derive from them, otherwise the runner refuses"
     },
-    "demo_vasp_superseded": "FR_VASP 0xC9217e9BeBAad53bB37E13ed4dC7b265f0362FdE et SG_VASP 0x3130329efEBabf794990156aeFeaD22105dB5042 (ancienne demo ; 201,32 wSGDX echoues chez le SG_VASP, clef non detenue)"
+    "demo_vasp_superseded": "FR_VASP 0xC9217e9BeBAad53bB37E13ed4dC7b265f0362FdE and SG_VASP 0x3130329efEBabf794990156aeFeaD22105dB5042 (former demo; 201.32 wSGDX stranded at the SG_VASP, key not held)"
   },
-  "note": "OFT EURX DEDIE au corridor FX (couple d'adapters propre) ; le corridor 1:1 des traceurs 11155111.json / 421614.json reste intact. Le change se fait a la destination dans le composeur, gate par la conformite. TokenRep de demonstration, PAS de monnaie de banque centrale.",
+  "note": "OFT EURX DEDICATED to the FX corridor (its own pair of adapters); the 1:1 corridor of the trackers 11155111.json / 421614.json stays intact. The exchange happens at the destination in the composer, gated by compliance. Demonstration TokenRep, NOT central bank money.",
   "reference_fx": {
     "pair": "EUR/SGD",
     "sgd_per_eur": 1.4335,
@@ -26,32 +26,32 @@
       "sgd_per_eur": 1.4699548386,
       "eur_usd": 1.1600672375,
       "usd_sgd": 1.267129,
-      "source": "table de taux de reference d'aout 2026 (pivot USD) : EUR->USD 1.1600672375 x USD->SGD 1.2671290000",
-      "measured_quote": "pool calibre fee 0,01 % : 50 EURX -> 73.490124119750509285 SGDX = 1.469802 SGD/EUR (ecart -1.04 bps = le palier)"
+      "source": "August 2026 reference rate table (USD pivot): EUR->USD 1.1600672375 x USD->SGD 1.2671290000",
+      "measured_quote": "pool calibrated at fee 0.01 %: 50 EURX -> 73.490124119750509285 SGDX = 1.469802 SGD/EUR (gap -1.04 bps = the step)"
     }
   },
   "calibration": {
-    "microstructure": "calquee EURC/USDC : pool neuf au palier 0,01 % initialise au prix de reference, liquidite CONCENTREE +/- 100 bps [-3953, -3753], fournie par les LP USUELS LP1 et LP2 (pas un self-mint deployeur)",
+    "microstructure": "modelled on EURC/USDC: fresh pool at the 0.01 % step initialised at the reference price, CONCENTRATED liquidity +/- 100 bps [-3953, -3753], provided by the USUAL LPs LP1 and LP2 (not a deployer self-mint)",
     "pool_EURX_SGDX_fee100": "0x224a6c394d6B5307964E18E6A43Bb3b7984fe9AD",
     "COMPOSER_ARBITRUM_FX_fee100": "0x6fC68FcA0f9FcAe4fCd3D2C36b5D05323EeF85f4",
     "LP1": "0x3210D96762DCb8c579057C03F4A8A5c198CABaBe",
     "LP2": "0xd1820e080BE28D5FC639DdC7Ee8CC59366C4d1e6",
-    "runner": "examples/corridor-fx/calibrate.mjs (LP keys sourcees par nom)",
+    "runner": "examples/corridor-fx/calibrate.mjs (LP keys sourced by name)",
     "superseded": {
-      "pool_fee500_fullrange_deployer": "0xa91d98A26f95bF7fF71a1A50CF2cBFeFc7F5D8c4 (prix herite 1.558, pleine plage, auto-finance : premiere demo seulement)",
+      "pool_fee500_fullrange_deployer": "0xa91d98A26f95bF7fF71a1A50CF2cBFeFc7F5D8c4 (inherited price 1.558, full range, self-funded: first demo only)",
       "composer_fee500": "0xB017626c462D8e81e6512Ead7F2b30C3A1A2Fb92",
-      "composer_fee100_une_route": "0x6eAA1d03fb6D1E9AAC3524a88eB6BB34Beb275DF (route unique, charge sans octet de route)",
-      "composer_fee100_deux_routes_v2": "0xd10E2bE83F8dAEb25d568E8f850Ec95222DE5511 (deux routes, sans chemin de retour des fonds refuses ; remplace le 2026-10-17 par le composeur a chemin de retour) ; les trois anciens composeurs sont desenregistres de l'adaptateur d'arrivee le 2026-10-17 (tx 0x1d676b37, 0x2046aa14, 0x9f8d4d26), leur stock de wEURX n'a aucune sortie)",
-      "composer_fee100_v3_retour_des_fonds": "0xe3A33643Eef095FB9894b2A7C600C5005cB392fa (v3 : deux routes, retour des fonds refuses, charge SANS montant atteste ; desenregistre de l'adaptateur d'arrivee le 2026-10-17 a 16:46 UTC, tx 0xb1aa0f95, apres accord du proprietaire ; stock nul : solde wEURX 0 et ses deux refus rendus, etat 2)"
+      "composer_fee100_one_route": "0x6eAA1d03fb6D1E9AAC3524a88eB6BB34Beb275DF (single route, charge without a route byte)",
+      "composer_fee100_two_routes_v2": "0xd10E2bE83F8dAEb25d568E8f850Ec95222DE5511 (two routes, without a return path for refused funds; replaced on 2026-10-17 by the composer with a return path); the three former composers were deregistered from the arrival adapter on 2026-10-17 (tx 0x1d676b37, 0x2046aa14, 0x9f8d4d26), their wEURX stock has no output",
+      "composer_fee100_v3_return_of_funds": "0xe3A33643Eef095FB9894b2A7C600C5005cB392fa (v3: two routes, return of refused funds, charge WITHOUT an attested amount; deregistered from the arrival adapter on 2026-10-17 at 16:46 UTC, tx 0xb1aa0f95, after the owner's agreement; zero stock: wEURX balance 0 and its two refusals returned, state 2)"
     },
     "pivot_pools": {
-      "note": "route 1 (pivot USD) : EURX/USDX et SGDX/USDX au palier 0,01 %, +/-100 bps, LP1+LP2, prix de reference pivot USD d'aout 2026",
+      "note": "route 1 (USD pivot): EURX/USDX and SGDX/USDX at the 0.01 % step, +/-100 bps, LP1+LP2, August 2026 USD pivot reference price",
       "runner": "examples/corridor-fx/calibrate-pivot.mjs",
       "EUR_USD": 1.1600672375,
       "USD_SGD": 1.267129
     },
     "recentered_2026-11-11": {
-      "why": "owner, 2026-11-11: « Vérifie les taux EUR/SGD », then « Recenter on ECB »: the pools sat on the snapshot of a reference rate table (EUR/SGD 1.4699548386, August 2026 levels), +248 bps above the ECB rate of 2026-11-10",
+      "why": "owner, 2026-11-11: \"Check the EUR/SGD rates\", then \"Recentre on ECB\": the pools sat on the snapshot of a reference rate table (EUR/SGD 1.4699548386, August 2026 levels), +248 bps above the ECB rate of 2026-11-10",
       "runner": "examples/corridor-fx/recenter.mjs (LP1 and LP2 positions withdrawn but for a dust, the price moved by LP1 with a capped swap to the target, the liquidity laid again +/- 100 bps)",
       "result": "examples/corridor-fx/recenter-result-2026-11-11.json (48 transactions, exit 0)",
       "pools": {
@@ -92,7 +92,7 @@
       "SRC_ADAPTER_FX": "0x6ad8F75cfef4BA21499106acE487c3273902eD91",
       "RETURN_RECEIVER": "0xf17029e6129C3dAc1DE2663f3e8761ef45FE6Cc4",
       "TestSeal": "0x8b924387CB4425B5Bf171AC3235EBfFB670B9Db0",
-      "RETURN_RECEIVER_v3_superseded": "0x4e6d56d8f40B06fE3dF48B271328Cbed1aeBF983 (lie au composeur v3 ; desenregistre de l'adaptateur source le 2026-10-17 a 16:46 UTC, tx 0x7e547b7f, et exemption retiree de la porte d'identite, tx 0x7d59a272)",
+      "RETURN_RECEIVER_v3_superseded": "0x4e6d56d8f40B06fE3dF48B271328Cbed1aeBF983 (bound to composer v3; deregistered from the source adapter on 2026-10-17 at 16:46 UTC, tx 0x7e547b7f, and the exemption withdrawn from the identity gate, tx 0x7d59a272)",
       "AtelierIds": "0x279f48B33cAe3C886A795275AEbfb270CEf7320c",
       "AtelierCreds": "0xF6D517Bf9FeaddCA12D2eE3cE77619938C184688",
       "ERC20TransferExtractor": "0x7828990979591e8A0fCBf5EBc62270Ca6dbc5F1C",
@@ -152,10 +152,10 @@
       "0x4e6d56d8f40B06fE3dF48B271328Cbed1aeBF983"
     ],
     "date": "2026-10-17",
-    "note": "les trois premiers desenregistres a 15:10 UTC, le v3 et l'ancien recepteur a 16:46 UTC ; seuls le composeur v4 et son recepteur restent enregistres",
-    "note_2026_10_18": "0x0d38...fe9E : composeur deploye avec une adresse de recepteur de retour erronee (adresse predite par une simulation, nonce decale), desenregistre de l adaptateur d arrivee le 2026-10-18, jamais utilise"
+    "note": "the first three deregistered at 15:10 UTC, v3 and the former receiver at 16:46 UTC; only composer v4 and its receiver stay registered",
+    "note_2026_10_18": "0x0d38...fe9E : composer deployed with a wrong return-receiver address (address predicted by a simulation, nonce shifted), deregistered from the arrival adapter on 2026-10-18, never used"
   },
-  "pairing": "SRC_ADAPTER_FX.peers(40231) = RECV_ADAPTER_EUR ; RECV_ADAPTER_EUR.peers(40161) = SRC_ADAPTER_FX (verifie on-chain)",
+  "pairing": "SRC_ADAPTER_FX.peers(40231) = RECV_ADAPTER_EUR ; RECV_ADAPTER_EUR.peers(40161) = SRC_ADAPTER_FX (verified on-chain)",
   "zk": {
     "source": {
       "chainId": 11155111,
@@ -173,13 +173,13 @@
       "HolderKycGroth16Verifier": "0x00C2266243744790C31532fB1fff1C9b1502c46f",
       "HolderKycAdapter": "0x117b1cBEe8e3e262014b49fAC6A321e1B322c29b"
     },
-    "statut": "Verificateurs poses le 2026-10-17, relus on-chain (verifierOf des deux codes). A cette date, aucune preuve vivante : le corridor restait en attestations signees ; le prouveur (zk/sanctions/cmd/prove-sanctions) et la cle de preuve de la ceremonie sont venus ensuite."
+    "status": "Verifiers placed on 2026-10-17, re-read on-chain (verifierOf of both codes). At that date, no living proof: the corridor stayed on signed attestations; the prover (zk/sanctions/cmd/prove-sanctions) and the ceremony proof key came afterwards."
   },
   "generations": [
     {
       "date": "2026-10-18T02:14:48.313Z",
-      "etape": "dest",
-      "remplace": {
+      "step": "dest",
+      "replaces": {
         "TestSeal": "0xfab1730f5569fdaeaecef4b231a5a50f80944a63",
         "AtelierIdentityGatedPolicy": "0x9da5cc7bcc0c0236d46004bf4e0952c09252bf20",
         "wSGDX_delivery_PolicyWrapper": "0x50ac4aa1a067dfb22f56f61e04ac048d6ea1f2de",
@@ -189,15 +189,15 @@
     },
     {
       "date": "2026-10-18T02:15:37.896Z",
-      "etape": "composeur",
-      "remplace": {
+      "step": "composer",
+      "replaces": {
         "COMPOSER_ARBITRUM_FX": "0x6fC68FcA0f9FcAe4fCd3D2C36b5D05323EeF85f4"
       }
     },
     {
       "date": "2026-10-18T02:18:39.932Z",
-      "etape": "source",
-      "remplace": {
+      "step": "source",
+      "replaces": {
         "TestSeal": "0x958286a08a640cfab82736eb9e2b6e2a83e66db1",
         "AtelierIdentityGatedPolicy": "0xfab1730f5569fdaeaecef4b231a5a50f80944a63",
         "wEURX_PolicyWrapper": "0x3d546a7df13581d46f3cdf6d19a19241d23dc54a",
@@ -207,162 +207,162 @@
     },
     {
       "date": "2026-10-18T02:19:28.671Z",
-      "etape": "composeur",
-      "remplace": {
+      "step": "composer",
+      "replaces": {
         "COMPOSER_ARBITRUM_FX": "0x0d3857608634A15a6c92b4947A9BE6e3e858fe9E"
       }
     },
     {
       "date": "2026-10-18T02:49:08.636Z",
-      "etape": "miroir",
-      "remplace": {
+      "step": "mirror",
+      "replaces": {
         "BeneficiaryMirrorGate": "0x9D34d99A6d51697832839F292950e22F2C2c4924"
       }
     },
     {
       "date": "2026-10-18T02:55:27.465Z",
-      "etape": "adaptateur",
-      "remplace": {
+      "step": "adapter",
+      "replaces": {
         "SRC_ADAPTER_FX": "0x21AD6DC26A2F727A7b329cEB1279Ffe64e2AC269",
         "RETURN_RECEIVER": "0x481f3a553F5481553A6a8dA1D5708A4c91f9aD78"
       }
     },
     {
       "date": "2026-10-18T02:55:42.302Z",
-      "etape": "composeur",
-      "remplace": {
+      "step": "composer",
+      "replaces": {
         "COMPOSER_ARBITRUM_FX": "0xc26Db3D550212e8E7F0dFAF872d135bfbe440147"
       }
     },
     {
       "date": "2026-10-18T06:08:40.478Z",
-      "etape": "miroir",
-      "remplace": {
+      "step": "mirror",
+      "replaces": {
         "BeneficiaryMirrorGate": "0x2e8f756EbA69229195f4209f3345Ba20ddA08ECc"
       }
     },
     {
       "date": "2026-10-18T06:45:28.756Z",
-      "etape": "requis",
-      "remplace": {
+      "step": "required",
+      "replaces": {
         "AtelierRequiredChecksPolicy_destination": "0x9756f5be3166Da5438207E5D257b980853A780FF",
         "AtelierRequiredChecksPolicy_source": "0x1F6d4C190fe0447dBd53C2D3a613C7b8bAFf955e",
         "AtelierIdentityGatedPolicy_destination": "0x2a22D2bb0Dd4462E965fD0A72726175D954c71D6",
         "AtelierIdentityGatedPolicy_source": "0x8d5b17F616D71445E8Cf4D423106533481CEB178"
       },
-      "note": "IdentityGatedPolicy retiree des wrappers le 2026-10-18 (modele de reference) ; RequiredChecksPolicy remplacee par l'instance corrigee (un item kind 2 ne tient plus lieu d'attestation signee)"
+      "note": "IdentityGatedPolicy withdrawn from the wrappers on 2026-10-18 (reference model); RequiredChecksPolicy replaced by the corrected instance (a kind-2 item no longer stands for a signed attestation)"
     },
     {
       "date": "2026-10-18T06:58:40.191Z",
-      "etape": "miroir",
-      "remplace": {
+      "step": "mirror",
+      "replaces": {
         "BeneficiaryMirrorGate": "0x7A884D4C2E6F277dff40f91022c9F8c33ce5eaC0"
       }
     },
     {
       "date": "2026-10-18",
-      "etape": "sanctions-wrapper",
-      "note": "Politique de sanctions ZK universelle installee sur wEURX (Sepolia, exact, conduits adaptateur et recepteur) et wSGDX (Arbitrum, fourchette, conduit composeur), selecteurs transfer et transferFrom. L'ancienne politique source 0xC77C…5860, lue par la garde, est abandonnee : le Policy Wrapper concentre tout le criblage.",
-      "remplace": {
+      "step": "sanctions-wrapper",
+      "note": "Universal ZK sanctions policy installed on wEURX (Sepolia, exact, adapter and receiver conduits) and wSGDX (Arbitrum, range, composer conduit), transfer and transferFrom selectors. The former source policy 0xC77C...5860, read by the guard, is abandoned: the Policy Wrapper concentrates the whole screening.",
+      "replaces": {
         "AtelierZkSanctionsPolicy_source": "0xC77C8887a2694e876ad416045287Fbe2B6c15860"
       }
     },
     {
-      "nom": "vlei",
+      "name": "vlei",
       "date": "2026-10-22",
-      "note": "Politique d'identite vLEI posee en fin de liste sur le wEURX source (partie controlee : le payeur, conduit : le recepteur de retour) et sur le wSGDX de remise (partie controlee : le beneficiaire). Elle verifie une VleiAttestation EIP-712 signee par l'attesteur 0x87aa85fc706B9DFe39482787edc4450dCd9C0CD6 apres verification KERI/ACDC hors chaine (racine de TEST epinglee EN1XCUaHSyD1jyL2KE_CaSw5teI2KHtQqE_8f-X8P-vQ, keccak256 0x91e842c4...b686 ; LEI fictifs DEMO). Fraicheur 3600 s, usage unique, evenement VleiReliedUpon. Script : test-layerzero/PoseVlei.s.sol (poser, retirer).",
+      "note": "vLEI identity policy placed at the end of the list on the source wEURX (checked party: the payer, conduit: the return receiver) and on the delivery wSGDX (checked party: the beneficiary). It verifies a VleiAttestation EIP-712 signed by the attester 0x87aa85fc706B9DFe39482787edc4450dCd9C0CD6 after off-chain KERI/ACDC verification (TEST root pinned EN1XCUaHSyD1jyL2KE_CaSw5teI2KHtQqE_8f-X8P-vQ, keccak256 0x91e842c4...b686 ; fictional DEMO LEIs). Freshness 3600 s, single use, event VleiReliedUpon. Script: test-layerzero/PoseVlei.s.sol (place, withdraw).",
       "sepolia": [
         {
-          "quoi": "creation VleiAttestationPolicy",
+          "what": "creation VleiAttestationPolicy",
           "tx": "0x3535fe76ce0792c6e0d57b93094aee4e5517651bafa06db814672f06839b2afc",
           "nonce": 271,
-          "bloc": 11965986,
-          "statut": 1
+          "block": 11965986,
+          "status": 1
         },
         {
-          "quoi": "setVerifier(address,bool)",
+          "what": "setVerifier(address,bool)",
           "tx": "0x4a65e449dd4851ae0ddf742f0c80367752c75a81704f5643d4c076e2ab188548",
           "nonce": 272,
-          "bloc": 11965986,
-          "statut": 1
+          "block": 11965986,
+          "status": 1
         },
         {
-          "quoi": "setConfig(address,uint8,uint32,uint8,bytes32)",
+          "what": "setConfig(address,uint8,uint32,uint8,bytes32)",
           "tx": "0x90efff7d8afda5ce6defdbd3d7ad78242108aaae18d4ac04f81f12bf00665bc5",
           "nonce": 273,
-          "bloc": 11965986,
-          "statut": 1
+          "block": 11965986,
+          "status": 1
         },
         {
-          "quoi": "setConduit(address,address,bool)",
+          "what": "setConduit(address,address,bool)",
           "tx": "0xd7a19f34d7d471dd5b38710d32d79b2daed5550d41ea1ec3fb439064398c11b5",
           "nonce": 274,
-          "bloc": 11965986,
-          "statut": 1
+          "block": 11965986,
+          "status": 1
         },
         {
-          "quoi": "addPolicy(address,bytes4,address,bytes32[])",
+          "what": "addPolicy(address,bytes4,address,bytes32[])",
           "tx": "0x3ac5c446d9f3ad5fbc2019318adbb56e7962cd7c09cfe3b31904540d3f6da0fa",
           "nonce": 275,
-          "bloc": 11965986,
-          "statut": 1
+          "block": 11965986,
+          "status": 1
         },
         {
-          "quoi": "addPolicy(address,bytes4,address,bytes32[])",
+          "what": "addPolicy(address,bytes4,address,bytes32[])",
           "tx": "0xc44f5a2df4212f0ac38f4deb0beff2e3aecf0ff7459ebef55c23a8b6efa3c52f",
           "nonce": 276,
-          "bloc": 11965986,
-          "statut": 1
+          "block": 11965986,
+          "status": 1
         }
       ],
       "arbitrum_sepolia": [
         {
-          "quoi": "creation VleiAttestationPolicy",
+          "what": "creation VleiAttestationPolicy",
           "tx": "0xe356c5720a387b25e9c02adfe17afcbb2542544e985deec24d9a51c45ff3b95a",
           "nonce": 317,
-          "bloc": 321558108,
-          "statut": 1
+          "block": 321558108,
+          "status": 1
         },
         {
-          "quoi": "setVerifier(address,bool)",
+          "what": "setVerifier(address,bool)",
           "tx": "0xb1eccf2927ac003410304b6d2dc1f08149895495a56a1714374d692c3591905f",
           "nonce": 318,
-          "bloc": 321558116,
-          "statut": 1
+          "block": 321558116,
+          "status": 1
         },
         {
-          "quoi": "setConfig(address,uint8,uint32,uint8,bytes32)",
+          "what": "setConfig(address,uint8,uint32,uint8,bytes32)",
           "tx": "0x0c5a875aee70507feafde2181321cf82cf89e508385334f111df1dc387e75259",
           "nonce": 319,
-          "bloc": 321558126,
-          "statut": 1
+          "block": 321558126,
+          "status": 1
         },
         {
-          "quoi": "addPolicy(address,bytes4,address,bytes32[])",
+          "what": "addPolicy(address,bytes4,address,bytes32[])",
           "tx": "0x6f39800ce37bd7cdcc25e692a68c21bb061acb960a6d128e80101dff8f21e3c4",
           "nonce": 320,
-          "bloc": 321558131,
-          "statut": 1
+          "block": 321558131,
+          "status": 1
         },
         {
-          "quoi": "addPolicy(address,bytes4,address,bytes32[])",
+          "what": "addPolicy(address,bytes4,address,bytes32[])",
           "tx": "0xe822e6f150f5e45bb909f4e8ff96daf4f0d54cf2020b154f6f047e2857d7847c",
           "nonce": 321,
-          "bloc": 321558139,
-          "statut": 1
+          "block": 321558139,
+          "status": 1
         }
       ],
-      "source_des_libelles": "relus sur la chaine (nonce, selecteur, recu), pas dans le fichier de diffusion de forge dont les hash etaient decales"
+      "source_of_labels": "re-read on the chain (nonce, selector, receipt), not in forge's broadcast file whose hashes were shifted"
     },
     {
-      "nom": "vlei-v2",
+      "name": "vlei-v2",
       "date": "2026-10-23",
-      "note": "Politique vLEI en version 2 (termes de reliance epingles par la partie qui se fie : termsHash, allocation, disputeRef ; EIP-712 version 2, evenement VleiReliedUpon avec n-uplet terms). Remplace la version 1 sur le wEURX source et le wSGDX de remise : la v1 est retiree des deux selecteurs, la v2 posee en fin de liste, meme verificateur, meme racine, memes roles et fraicheur. Sur Sepolia la creation a demande 30 M de gaz (l estimation de forge etait insuffisante : plusieurs tentatives echouees, sans effet sur l etat des politiques).",
-      "remplace": {
+      "note": "vLEI policy in version 2 (reliance terms pinned by the party that relies: termsHash, allocation, disputeRef; EIP-712 version 2, event VleiReliedUpon with an n-tuple of terms). Replaces version 1 on the source wEURX and the delivery wSGDX: v1 is withdrawn from both selectors, v2 placed at the end of the list, same verifier, same root, same roles and freshness. On Sepolia the creation asked 30 M gas (forge's estimate was insufficient: several attempts failed, with no effect on the policies' state).",
+      "replaces": {
         "source.VleiAttestationPolicy": "0x7F2f0E02eE528B991fF527ceACBFef767BEbb237",
         "destination.VleiAttestationPolicy": "0x8fb6F7E53fdf3B9EFD707bc66a45869F99A5BfBc"
       },
-      "termes": {
+      "terms": {
         "termsHash": "0xf0d0eeff51175590b4e985e4386fd5a8003f8cb597244e3e4206d4e717bfa71f",
         "allocation": 1,
         "disputeRef": "0x88ea7df5eceeafe877dbbe7de2753f280ae89396fb34e11a004ea1f459d6664d",
@@ -370,118 +370,118 @@
       },
       "sepolia": [
         {
-          "quoi": "retrait v1 transfer",
+          "what": "withdraw v1 transfer",
           "tx": "0x35fe9e4866e7d291b66aa80277b958806b9b3b14c4f7de7bb90b712dcee7ef00",
           "nonce": 287,
-          "bloc": 11975932,
-          "statut": 1
+          "block": 11975932,
+          "status": 1
         },
         {
-          "quoi": "retrait v1 transferFrom",
+          "what": "withdraw v1 transferFrom",
           "tx": "0x4a7ce0c9ed01df739d4ea8e7abe425d98dfd349a6da0ee010848cdad7f73fb78",
           "nonce": 288,
-          "bloc": 11975932,
-          "statut": 1
+          "block": 11975932,
+          "status": 1
         },
         {
-          "quoi": "creation VleiAttestationPolicy v2",
+          "what": "creation VleiAttestationPolicy v2",
           "tx": "0xde40872fe207b617ec83e118db102e9dfa73c72dcad57af5197a6412fd47897c",
           "nonce": 297,
-          "bloc": 11975961,
-          "statut": 1
+          "block": 11975961,
+          "status": 1
         },
         {
-          "quoi": "setVerifier(address,bool)",
+          "what": "setVerifier(address,bool)",
           "tx": "0x321a656d57a5844a536678e53cb095342dfba9fe58ffa5f49ec1b307ad661d39",
           "nonce": 298,
-          "bloc": 11975962,
-          "statut": 1
+          "block": 11975962,
+          "status": 1
         },
         {
-          "quoi": "setConfig (termes epingles)",
+          "what": "setConfig (pinned terms)",
           "tx": "0xc27af6745032008731b4087be681f52d34de97272e808cfda6af3375c80b8c4e",
           "nonce": 299,
-          "bloc": 11975963,
-          "statut": 1
+          "block": 11975963,
+          "status": 1
         },
         {
-          "quoi": "setConduit(address,address,bool)",
+          "what": "setConduit(address,address,bool)",
           "tx": "0x8706d76fe8170df648497719f52dbc04019e2b01119e1916ee95a59d17c35775",
           "nonce": 300,
-          "bloc": 11975964,
-          "statut": 1
+          "block": 11975964,
+          "status": 1
         },
         {
-          "quoi": "addPolicy transfer",
+          "what": "addPolicy transfer",
           "tx": "0x559f4170bb9ca2dd4c94efe02e9e03f5e96c92b64e8f2c44f850f3070f9c7164",
           "nonce": 301,
-          "bloc": 11975965,
-          "statut": 1
+          "block": 11975965,
+          "status": 1
         },
         {
-          "quoi": "addPolicy transferFrom",
+          "what": "addPolicy transferFrom",
           "tx": "0xe34671d241997a1fa0a6030dc624fa1918645479fbf1c64874c400fc38985ded",
           "nonce": 302,
-          "bloc": 11975966,
-          "statut": 1
+          "block": 11975966,
+          "status": 1
         }
       ],
       "arbitrum-sepolia": [
         {
-          "quoi": "retrait v1 transfer",
+          "what": "withdraw v1 transfer",
           "tx": "0x0f157271c910e9c70db1c964833f18666670208128e0e22958142356116bf0ce",
           "nonce": 324,
-          "bloc": 322017909,
-          "statut": 1
+          "block": 322017909,
+          "status": 1
         },
         {
-          "quoi": "retrait v1 transferFrom",
+          "what": "withdraw v1 transferFrom",
           "tx": "0x23384f0a76a8a8ff502550adb3a0d9b33bbdabc9371c17c78595b42633f6ef09",
           "nonce": 325,
-          "bloc": 322017918,
-          "statut": 1
+          "block": 322017918,
+          "status": 1
         },
         {
-          "quoi": "creation VleiAttestationPolicy v2",
+          "what": "creation VleiAttestationPolicy v2",
           "tx": "0xc17b10c941a74d2357639ccaef9f6b94778611581099606a7d5eb6e2503e57c4",
           "nonce": 326,
-          "bloc": 322017949,
-          "statut": 1
+          "block": 322017949,
+          "status": 1
         },
         {
-          "quoi": "setVerifier(address,bool)",
+          "what": "setVerifier(address,bool)",
           "tx": "0xaca7fa61ca78e23fb82bcedfb37ba3c38e9681f67e6455bd211ff1db49e12124",
           "nonce": 327,
-          "bloc": 322017959,
-          "statut": 1
+          "block": 322017959,
+          "status": 1
         },
         {
-          "quoi": "setConfig (termes epingles)",
+          "what": "setConfig (pinned terms)",
           "tx": "0x5a88bc9db25c6db79d1415626ec8d1b2a0178665934824ae0e2b327f1476d08b",
           "nonce": 328,
-          "bloc": 322017969,
-          "statut": 1
+          "block": 322017969,
+          "status": 1
         },
         {
-          "quoi": "addPolicy transfer",
+          "what": "addPolicy transfer",
           "tx": "0xb3bf9fe4400429a3eed963694990a217fd127a9e2dd9821e01c78e30d20eabb6",
           "nonce": 329,
-          "bloc": 322017976,
-          "statut": 1
+          "block": 322017976,
+          "status": 1
         },
         {
-          "quoi": "addPolicy transferFrom",
+          "what": "addPolicy transferFrom",
           "tx": "0x40db4de487e0baebb88564d70d6e31840157c0fada29f72f6201f724c5abe6e9",
           "nonce": 330,
-          "bloc": 322017984,
-          "statut": 1
+          "block": 322017984,
+          "status": 1
         }
       ]
     }
   ],
   "zk_sanctions": {
     "circuit": "sanctions-non-membership-v1",
-    "statut": "setup de demonstration, liste de demonstration",
+    "status": "demo setup, demo list",
     "source": {
       "chainId": 11155111,
       "SanctionsRootRegistry": "0xf3E3218B2E7d17d84F02537C80F57578253CbfBC",
@@ -494,8 +494,8 @@
       "GnarkSanctionsAdapter": "0x7918B97EbDdA55b65Bfb0224BBc65a0Fab8f1519"
     },
     "listId": "keccak256(\"demo-sanctions-v1\")",
-    "politique_appelee_par": "garde pre-transaction de l'adaptateur source (BeneficiaryMirrorGate.screenSanctions), en lecture, non posee sur le wrapper : sur le wrapper source `to` est l'adaptateur",
-    "politique_wrapper": {
+    "policy_called_by": "pre-transaction guard of the source adapter (BeneficiaryMirrorGate.screenSanctions), in read, not placed on the wrapper: on the source wrapper `to` is the adapter",
+    "policy_wrapper": {
       "source": "0xE01A715f3C9bF529f50d93561ec9Ac369fe53376",
       "destination": "0xF06E68B2ba0596b6b5aceaf14A73e2df46D51057"
     }

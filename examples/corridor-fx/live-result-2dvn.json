@@ -28,7 +28,7 @@
       "chain": "sepolia",
       "tx": "0x",
       "bloc": 0,
-      "statut": "ok",
+      "status": "ok",
       "wEURX_before": "3000.0",
       "wEURX_after": "3000.0"
     },
@@ -37,7 +37,7 @@
       "chain": "sepolia",
       "tx": "0x0a4eb223401fe7c06480085304783bf886720eee10efe395f814d7b95dab4d75",
       "bloc": 11951497,
-      "statut": "ok",
+      "status": "ok",
       "note": "transferFrom payer to adapter, gated by the source leg's Policy Manager (identity, attestation, linkage)",
       "events": [
         {
@@ -95,7 +95,7 @@
       "chain": "sepolia",
       "tx": "0x0a4eb223401fe7c06480085304783bf886720eee10efe395f814d7b95dab4d75",
       "bloc": 11951497,
-      "statut": "ok",
+      "status": "ok",
       "note": "adapter's withdrawTo : the wEURX is burned, the EURX stays locked with the adapter",
       "events": [
         {
@@ -116,7 +116,7 @@
       "chain": "arbitrum-sepolia",
       "tx": "0xba3eb3c8aa34d63d12bb40900657a84d7f4e9cde09ef4d10946a8bcccf4cae1f",
       "bloc": 320880788,
-      "statut": "ok",
+      "status": "ok",
       "note": "first step : unwrapping the wEURX, EURX to the pool, SGDX returned to the composer (market, no control)",
       "events": [
         {
@@ -195,7 +195,7 @@
       "chain": "arbitrum-sepolia",
       "tx": "0xba3eb3c8aa34d63d12bb40900657a84d7f4e9cde09ef4d10946a8bcccf4cae1f",
       "bloc": 320880788,
-      "statut": "ok",
+      "status": "ok",
       "note": "second step : wrapping the SGDX then transferring the wSGDX to the beneficiary under the controls ; same transaction, therefore atomic",
       "events": [
         {
@@ -233,7 +233,7 @@
       "chain": "arbitrum-sepolia",
       "tx": "0x758949541634ab00387eff2ddaedafb0e8f9acac2f15d31f9473c8de1f700dd3",
       "bloc": 320880833,
-      "statut": "ok",
+      "status": "ok",
       "wSGDX_before": "1468.984827272098490649",
       "wSGDX_after": "0.0",
       "SGDX_before": "7934.699215167099333608",
@@ -244,14 +244,14 @@
     "source_policy": "0xE01A715f3C9bF529f50d93561ec9Ac369fe53376",
     "arrival_policy": "0xF06E68B2ba0596b6b5aceaf14A73e2df46D51057",
     "circuit": "sanctions-non-membership-v1",
-    "liste": "SAN01 demo-sanctions-v1 (public demonstration list)",
+    "list": "SAN01 demo-sanctions-v1 (public demonstration list)",
     "setup": "demonstration ceremony",
     "screened_parties": {
       "source": [
-        "payeur"
+        "payer"
       ],
       "arrival": [
-        "beneficiaire"
+        "beneficiary"
       ]
     },
     "conduits": "source adapter, return receiver, composer",
@@ -267,7 +267,7 @@
   "arrival": {
     "hash": "0xba3eb3c8aa34d63d12bb40900657a84d7f4e9cde09ef4d10946a8bcccf4cae1f",
     "bloc": 320880788,
-    "statut": 1,
+    "status": 1,
     "events": [
       {
         "adresse": "0x85711D76479fcB145Fa98de4322CA361b129BAe0",
@@ -393,5 +393,5 @@
     "beneficiary_SGDX": "9403.684042439197824257",
     "composer_wEURX": "0.0"
   },
-  "mesure": "2026-10-19T23:44:20.420Z"
+  "measured": "2026-10-19T23:44:20.420Z"
 }

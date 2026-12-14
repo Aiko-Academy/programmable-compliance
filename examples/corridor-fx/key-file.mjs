@@ -30,20 +30,20 @@ function gitRun(args) {
 export function cleDepuis(spec) {
   const i = spec.lastIndexOf(':');
   if (i < 1) throw new Error('--key-from expected: FILE:NAME');
-  const fichier = spec.slice(0, i), nom = spec.slice(i + 1);
-  if (!/^[A-Z0-9_]+$/.test(nom)) throw new Error('--key-from: the NAME is upper case letters, digits and _');
-  const s = lstatSync(fichier);
-  if (!s.isFile()) throw new Error(`--key-from: ${fichier} is not a regular file (a link is refused)`);
-  if (typeof process.getuid === 'function' && s.uid !== process.getuid()) throw new Error(`--key-from: ${fichier} is not this user's`);
-  if ((s.mode & 0o777) !== 0o600) throw new Error(`--key-from: ${fichier} must have mode 600`);
-  const racine = realpathSync(join(here, '..', '..'));
-  if (realpathSync(fichier).startsWith(racine + '/')
-    && gitRun(['-C', racine, 'check-ignore', '-q', '--', realpathSync(fichier)]).status !== 0) {
-    throw new Error(`--key-from: ${fichier} lies in this tree and is not ignored by git`);
+  const file = spec.slice(0, i), name = spec.slice(i + 1);
+  if (!/^[A-Z0-9_]+$/.test(name)) throw new Error('--key-from: the NAME is upper case letters, digits and _');
+  const s = lstatSync(file);
+  if (!s.isFile()) throw new Error(`--key-from: ${file} is not a regular file (a link is refused)`);
+  if (typeof process.getuid === 'function' && s.uid !== process.getuid()) throw new Error(`--key-from: ${file} is not this user's`);
+  if ((s.mode & 0o777) !== 0o600) throw new Error(`--key-from: ${file} must have mode 600`);
+  const root = realpathSync(join(here, '..', '..'));
+  if (realpathSync(file).startsWith(root + '/')
+    && gitRun(['-C', root, 'check-ignore', '-q', '--', realpathSync(file)]).status !== 0) {
+    throw new Error(`--key-from: ${file} lies in this tree and is not ignored by git`);
   }
-  const m = readFileSync(fichier, 'utf8').match(new RegExp(`^${nom}=(.*)$`, 'm'));
+  const m = readFileSync(file, 'utf8').match(new RegExp(`^${name}=(.*)$`, 'm'));
   const v = m ? m[1].trim().replace(/^["']|["']$/g, '') : '';
-  if (!v) throw new Error(`variable ${nom} introuvable dans ${fichier} (lue par nom)`);
-  if (!/^(0x)?[0-9a-fA-F]{64}$/.test(v)) throw new Error(`variable ${nom}: not a private key (64 hex digits); its value is not shown`);
+  if (!v) throw new Error(`variable ${name} not found in ${file} (read by name)`);
+  if (!/^(0x)?[0-9a-fA-F]{64}$/.test(v)) throw new Error(`variable ${name}: not a private key (64 hex digits); its value is not shown`);
   return v;
 }

@@ -86,6 +86,6 @@ contract DeployMarket is Script {
         vm.serializeUint(j, "block", block.number);
         string memory json = vm.serializeAddress(j, "MarketGate", address(gate));
         vm.writeJson(json, out);
-        console.log("ecrit", out);
+        console.log("written", out);
     }
 }

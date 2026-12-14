@@ -228,7 +228,7 @@ contract OriginForwarder {
 ///           transferFrom with the model's parameter names, only while NEW_WRAP's list is the model's list up to that
 ///           position. It sets only what differs: a rerun makes no call. It never calls the model: the two old vLEI
 ///           policies are owned by another account than S (PredecessorFacts fact 5), so no step writes to them.
-///         - R2b-5e: the two older hand-run functions, poser() and retirer(), are retired. They broadcast without
+///         - R2b-5e: the two older hand-run functions, place() and withdraw(), are retired. They broadcast without
 ///           SIGNER, check no chain and put their bytes32 values on chain, and no procedure calls them (searched on
 ///           2026-12-12: this tree, and the private predecessor's scripts, documents, runbooks, vLEI folder and renew
 ///           procedures). Neither selector is left in the compiled script's dispatcher, and a call of either is
@@ -1718,7 +1718,7 @@ contract VleiPolicyRedeployTest is ForkBase {
     }
 
     /// R2b-5e: the deployed script's runtime code dispatches deployPolicy() and configurePolicy() (control), and
-    /// neither poser() nor retirer(); a call of either is refused by the dispatcher itself, with no revert data (a call
+    /// neither place() nor withdraw(); a call of either is refused by the dispatcher itself, with no revert data (a call
     /// that reached the script would revert with the script's own reason, or run). No call of a redeploy function is
     /// made here: the variables other tests of this process set may still hold well-formed values.
     function _handRunFunctionsRetired() internal {
@@ -1727,7 +1727,7 @@ contract VleiPolicyRedeployTest is ForkBase {
         assertTrue(_dispatches(code, PoseVlei.deployPolicy.selector), "control: deployPolicy() is in the script's dispatcher");
         assertTrue(_dispatches(code, PoseVlei.configurePolicy.selector), "control: configurePolicy() is in the script's dispatcher");
 
-        string[2] memory retired = ["poser()", "retirer()"];
+        string[2] memory retired = ["place()", "withdraw()"];
         for (uint256 i; i < retired.length; ++i) {
             bytes4 sel = bytes4(keccak256(bytes(retired[i])));
             assertFalse(_dispatches(code, sel), string.concat(retired[i], " is still in the script's dispatcher"));

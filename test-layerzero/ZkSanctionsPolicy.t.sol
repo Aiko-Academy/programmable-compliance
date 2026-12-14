@@ -8,10 +8,10 @@ import {SanctionsRootRegistry} from "./SanctionsRootRegistry.sol";
 import {AtelierZkSanctionsPolicy, IZkVerifierLite, IIdentityLite} from "./AtelierZkSanctionsPolicy.sol";
 
 /// @dev Fake verifier, named as such. It proves nothing about the circuit (the real verifier is exercised in
-///      ZkSanctionsReelle.t.sol): it models the only property of a real verifier, a proof made for given public
+///      ZkSanctionsReal.t.sol): it models the only property of a real verifier, a proof made for given public
 ///      inputs does not verify for others. The first word of the proof says for which party it was made
 ///      (1 payer, 2 beneficiary).
-contract MockZkVerifierNeProuveRien is IZkVerifierLite {
+contract MockZkVerifierProvesNothing is IZkVerifierLite {
     uint256 public provedRoot;
     uint256 public provedBinding;
     uint256 public provedType;
@@ -59,13 +59,13 @@ contract ZkSanctionsPolicyTest is Test {
     uint256 internal constant FIELD = 21888242871839275222246405745257275088548364400416034343698204186575808495617;
 
     SanctionsRootRegistry internal reg;
-    MockZkVerifierNeProuveRien internal mock;
+    MockZkVerifierProvesNothing internal mock;
     AtelierZkSanctionsPolicy internal pol;
 
     function setUp() public {
         vm.warp(1_789_000_000);
         reg = new SanctionsRootRegistry(PUBLISHER, 1 hours);
-        mock = new MockZkVerifierNeProuveRien();
+        mock = new MockZkVerifierProvesNothing();
         pol = new AtelierZkSanctionsPolicy(MANAGER, address(this), reg, mock);
         pol.setConfig(WRAP, LIST, 24 hours, 1, IIdentityLite(address(0)));
         vm.prank(PUBLISHER);
@@ -106,91 +106,91 @@ contract ZkSanctionsPolicyTest is Test {
         return pol.run(address(0), WRAP, bytes4(0), _params(from, to, amount), _ctx(uetr));
     }
 
-    function _expectRefus(string memory reason) internal {
+    function _expectRefusal(string memory reason) internal {
         vm.expectRevert(abi.encodeWithSelector(IPolicy.PolicyRejected.selector, reason));
     }
 
-    function test_preuve_liee_au_transfert_et_a_la_racine_courante_passe() public view {
+    function test_proof_tied_to_the_transfer_and_the_current_root_passes() public view {
         assertEq(uint8(_run(UETR, PAYER, BENEF, AMOUNT)), uint8(IPolicy.PolicyResult.Continue));
     }
 
-    function test_preuve_invalide_est_refusee_avec_sa_raison() public {
+    function test_invalid_proof_is_refused_with_its_reason() public {
         mock.setEnabled(false);
-        _expectRefus("ZkSanctionsPolicy: sanctions proof is not valid for this transfer");
+        _expectRefusal("ZkSanctionsPolicy: sanctions proof is not valid for this transfer");
         _run(UETR, PAYER, BENEF, AMOUNT);
     }
 
-    function test_preuve_faite_pour_un_autre_transfert_est_refusee() public {
-        _expectRefus("ZkSanctionsPolicy: sanctions proof is not valid for this transfer");
+    function test_proof_made_for_another_transfer_is_refused() public {
+        _expectRefusal("ZkSanctionsPolicy: sanctions proof is not valid for this transfer");
         _run(UETR, PAYER, BENEF, AMOUNT + 1); // another amount
     }
 
-    function test_preuve_faite_pour_un_autre_beneficiaire_ou_payeur_est_refusee() public {
-        _expectRefus("ZkSanctionsPolicy: sanctions proof is not valid for this transfer");
+    function test_proof_made_for_another_beneficiary_or_payer_is_refused() public {
+        _expectRefusal("ZkSanctionsPolicy: sanctions proof is not valid for this transfer");
         _run(UETR, PAYER, address(0xB2), AMOUNT);
     }
 
-    function test_preuve_faite_pour_une_autre_chaine_est_refusee() public {
+    function test_proof_made_for_another_chain_is_refused() public {
         vm.chainId(421614);
-        _expectRefus("ZkSanctionsPolicy: sanctions proof is not valid for this transfer");
+        _expectRefusal("ZkSanctionsPolicy: sanctions proof is not valid for this transfer");
         _run(UETR, PAYER, BENEF, AMOUNT);
     }
 
-    function test_preuve_faite_pour_une_racine_remplacee_est_refusee() public {
+    function test_proof_made_for_a_replaced_root_is_refused() public {
         vm.warp(block.timestamp + 2 hours);
         vm.prank(PUBLISHER);
         reg.publish(LIST, keccak256("root-2"), 2); // the list moved: the proof on root `root-1` no longer holds
-        _expectRefus("ZkSanctionsPolicy: sanctions proof is not valid for this transfer");
+        _expectRefusal("ZkSanctionsPolicy: sanctions proof is not valid for this transfer");
         _run(UETR, PAYER, BENEF, AMOUNT);
         _prepareFor(UETR, PAYER, BENEF, AMOUNT); // the issuer proves again on the current root: passes
         assertEq(uint8(_run(UETR, PAYER, BENEF, AMOUNT)), uint8(IPolicy.PolicyResult.Continue));
     }
 
-    function test_racine_perimee_refuse_meme_avec_une_preuve_valide() public {
+    function test_a_stale_root_refuses_even_with_a_valid_proof() public {
         vm.warp(block.timestamp + 24 hours + 1);
-        _expectRefus("ZkSanctionsPolicy: sanctions root is stale");
+        _expectRefusal("ZkSanctionsPolicy: sanctions root is stale");
         _run(UETR, PAYER, BENEF, AMOUNT);
     }
 
-    function test_aucune_racine_publiee_refuse() public {
+    function test_no_published_root_refuses() public {
         pol.setConfig(WRAP, keccak256("another list"), 24 hours, 1, IIdentityLite(address(0)));
-        _expectRefus("ZkSanctionsPolicy: no sanctions root published");
+        _expectRefusal("ZkSanctionsPolicy: no sanctions root published");
         _run(UETR, PAYER, BENEF, AMOUNT);
     }
 
-    function test_sans_item_de_preuve_refuse() public {
-        _expectRefus("ZkSanctionsPolicy: no sanctions proof supplied");
+    function test_without_a_proof_item_refuses() public {
+        _expectRefusal("ZkSanctionsPolicy: no sanctions proof supplied");
         pol.run(address(0), WRAP, bytes4(0), _params(PAYER, BENEF, AMOUNT), hex"");
     }
 
-    function test_rejeu_d_une_preuve_deja_consommee_est_refuse() public {
+    function test_replay_of_an_already_consumed_proof_is_refused() public {
         vm.prank(MANAGER);
         pol.postRun(address(0), WRAP, bytes4(0), _params(PAYER, BENEF, AMOUNT), _ctx(UETR));
-        _expectRefus("ZkSanctionsPolicy: proof already used");
+        _expectRefusal("ZkSanctionsPolicy: proof already used");
         _run(UETR, PAYER, BENEF, AMOUNT);
     }
 
-    function test_seul_le_gestionnaire_consomme() public {
+    function test_only_the_manager_consumes() public {
         vm.expectRevert(AtelierZkSanctionsPolicy.Unauthorized.selector);
         pol.postRun(address(0), WRAP, bytes4(0), _params(PAYER, BENEF, AMOUNT), _ctx(UETR));
     }
 
-    function test_preuve_du_payeur_glissee_a_la_place_de_celle_du_beneficiaire_est_refusee() public {
+    function test_a_payer_proof_in_place_of_the_beneficiarys_is_refused() public {
         ComplianceTypes.AttestationItem[] memory items = new ComplianceTypes.AttestationItem[](2);
         items[0] = _item(UETR, 1);
         items[1] = _item(UETR, 1); // the same proof twice: it does not hold for the beneficiary
-        _expectRefus("ZkSanctionsPolicy: sanctions proof is not valid for this transfer");
+        _expectRefusal("ZkSanctionsPolicy: sanctions proof is not valid for this transfer");
         pol.run(address(0), WRAP, bytes4(0), _params(PAYER, BENEF, AMOUNT), abi.encode(items));
     }
 
-    function test_une_seule_preuve_ne_suffit_pas() public {
+    function test_a_single_proof_is_not_enough() public {
         ComplianceTypes.AttestationItem[] memory items = new ComplianceTypes.AttestationItem[](1);
         items[0] = _item(UETR, 1);
-        _expectRefus("ZkSanctionsPolicy: no sanctions proof supplied");
+        _expectRefusal("ZkSanctionsPolicy: no sanctions proof supplied");
         pol.run(address(0), WRAP, bytes4(0), _params(PAYER, BENEF, AMOUNT), abi.encode(items));
     }
 
-    function test_mode_lei_lit_le_ccid_du_registre_et_refuse_une_partie_sans_identite() public {
+    function test_lei_mode_reads_the_ccid_of_the_registry_and_refuses_a_party_without_identity() public {
         MockIdentity id = new MockIdentity();
         pol.setConfig(WRAP, LIST, 24 hours, 2, id);
         bytes32 cp = keccak256("LEI-payer");
@@ -201,24 +201,24 @@ contract ZkSanctionsPolicyTest is Test {
         mock.prepare(uint256(r.root) % FIELD, pol.bindingOf(WRAP, UETR, PAYER, BENEF, AMOUNT), 2, uint256(cp) % FIELD, uint256(cb) % FIELD);
         assertEq(uint8(_run(UETR, PAYER, BENEF, AMOUNT)), uint8(IPolicy.PolicyResult.Continue));
         id.set(BENEF, bytes32(0));
-        _expectRefus("ZkSanctionsPolicy: party has no identity to screen");
+        _expectRefusal("ZkSanctionsPolicy: party has no identity to screen");
         _run(UETR, PAYER, BENEF, AMOUNT);
     }
 
-    function test_mode_lei_sans_registre_d_identite_est_refuse_a_la_configuration() public {
+    function test_lei_mode_without_an_identity_registry_is_refused_at_configuration() public {
         vm.expectRevert(bytes("zk-sanctions: bad idType"));
         pol.setConfig(WRAP, LIST, 24 hours, 2, IIdentityLite(address(0)));
     }
 
     // ── the root registry ───────────────────────────────────────────────────────────────────────────
 
-    function test_seul_le_publicateur_publie() public {
+    function test_only_the_publisher_publishes() public {
         vm.warp(block.timestamp + 2 hours);
         vm.expectRevert(abi.encodeWithSelector(SanctionsRootRegistry.NotPublisher.selector, address(this)));
         reg.publish(LIST, keccak256("x"), 2);
     }
 
-    function test_publication_trop_rapprochee_ou_version_en_arriere_est_refusee() public {
+    function test_publication_too_soon_or_a_version_behind_is_refused() public {
         vm.startPrank(PUBLISHER);
         SanctionsRootRegistry.Root memory r = reg.current(LIST);
         vm.expectRevert(abi.encodeWithSelector(SanctionsRootRegistry.PublishedTooSoon.selector, LIST, r.publishedAt + 1 hours));

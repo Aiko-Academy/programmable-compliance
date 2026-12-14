@@ -161,11 +161,11 @@ const check = (id, chain, local, remote, receiveCount, requireOwner) => ({
 
 export const ROWS = [
   row(1, 'identity-source', SEPOLIA, RI, 'run()', {
-    env: { ACCOUNT: T('parties.adresses.payeur'), IDENTITY_REGISTRY: P('IDS_SRC'), KYB_REGISTRY: P('CREDS_SRC') },
+    env: { ACCOUNT: T('parties.addresses.payer'), IDENTITY_REGISTRY: P('IDS_SRC'), KYB_REGISTRY: P('CREDS_SRC') },
     checks: [owner(P('IDS_SRC')), owner(P('CREDS_SRC'))],
   }),
   row(2, 'identity-dest', ARBITRUM, RI, 'run()', {
-    env: { ACCOUNT: T('parties.adresses.beneficiaire'), IDENTITY_REGISTRY: P('IDS_DST'), KYB_REGISTRY: P('CREDS_DST') },
+    env: { ACCOUNT: T('parties.addresses.beneficiary'), IDENTITY_REGISTRY: P('IDS_DST'), KYB_REGISTRY: P('CREDS_DST') },
     checks: [owner(P('IDS_DST')), owner(P('CREDS_DST'))],
   }),
   row(3, 'dest-wrap-sgd', ARBITRUM, RD, 'wrapper()', {
