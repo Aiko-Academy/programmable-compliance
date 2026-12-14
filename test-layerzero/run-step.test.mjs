@@ -2614,7 +2614,7 @@ test('R2: a top-level remappings.txt that git does not track, whatever its type,
 
 // R4 (the reviewer's finding 4, the security reviewer's L2). ethers depends on ws, which at load calls require('bufferutil')
 // unless WS_NO_BUFFER_UTIL is set, and require('utf-8-validate') unless WS_NO_UTF_8_VALIDATE is set or node has
-// buffer.isUtf8 (ws 8.21.0, buffer-util.js and validation.js, measured by the lead); node looks such a module up in the
+// buffer.isUtf8 (ws 8.23.0, buffer-util.js and validation.js, measured by the lead); node looks such a module up in the
 // folders above the tree, which the walk of ethers' dependencies never reaches (measured on node 20.20.2: a bufferutil
 // planted there loads when ethers is imported). Contract: both variables read "1" when loadEthers imports ethers.
 

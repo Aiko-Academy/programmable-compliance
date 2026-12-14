@@ -35,8 +35,8 @@
       "digest": "7eb49a5c541e4770b9e7e41ae1a0df4289e6bb78d3acfc6da686d3bedd37fe4f"
     },
     "node_modules/ws": {
-      "version": "8.21.0",
-      "digest": "b95f6af2bda02d63e807908bf8839ef07903745f6cb72c789220b23d3baf955e"
+      "version": "8.23.0",
+      "digest": "3395810948ad22a202a6d795673310b74e27ebe5b9d2bea60f1cfde93ffb21aa"
     }
   }
 }

@@ -959,7 +959,7 @@ test("R3: an ethers whose entry resolves outside the folder walked (its package.
 
 // R2b-3b round 3, the lead's ruling R4 (the reviewer's finding 4): ws, a dependency of ethers, calls require('bufferutil')
 // at load unless WS_NO_BUFFER_UTIL is set, and require('utf-8-validate') unless WS_NO_UTF_8_VALIDATE is set or node has
-// buffer.isUtf8 (ws 8.21.0); node looks those up in the folders above the tree, which the walk never reaches (measured on
+// buffer.isUtf8 (ws 8.23.0); node looks those up in the folders above the tree, which the walk never reaches (measured on
 // node 20.20.2: a bufferutil planted above the tree loads when ethers is imported). Contract: both variables read "1"
 // when loadEthers imports ethers. ws's two modules record, where they read them, the values the variables hold.
 
