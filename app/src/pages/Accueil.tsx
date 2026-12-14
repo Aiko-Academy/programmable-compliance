@@ -26,7 +26,6 @@ export default function Accueil() {
                 <li key={e.chemin}><Link to={e.chemin}>{e.titre}</Link></li>
               ))}
               <li><a href="concept/">Concept, all steps (keyboard)</a></li>
-              <li><a href="screens/">Screens</a></li>
             </ul>
           </div>
         </div>

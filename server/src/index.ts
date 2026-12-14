@@ -1,5 +1,5 @@
-// Le service de la demonstration PC : il sert l'application (app/dist), la page de concept et les
-// maquettes, et repond a la sonde de sante des coques de la plateforme sous <chemin>/health.
+// Le service de la demonstration PC : il sert l'application (app/dist), la page de concept et le parcours,
+// et repond a la sonde de sante des coques de la plateforme sous <chemin>/health.
 // Derriere nginx, la location du prefixe de la plateforme est relayee vers ce port sans retirer le
 // prefixe ; le service sert donc a la racine ET sous le prefixe (PC_MOUNT_PREFIXES) pour que les memes
 // URL marchent en direct (port 4320) et a travers le relais. Aucun secret ici : les cles restent dans
@@ -24,7 +24,7 @@ const DIST = join(RACINE, 'app', 'dist');
 const DOCS = join(RACINE, 'docs');
 const PORT = Number(process.env.PORT ?? 4320);
 const HOTE = process.env.HOST ?? '127.0.0.1';
-const PAGES = { concept: '2026-09-14-concept-pc.html', screens: '2026-09-14-maquettes-pc.html', flow: '2026-09-15-flow-pc.html' } as const;
+const PAGES = { concept: 'concept.html', flow: 'flow.html' } as const;
 const ECRANS = ['transfer', 'repo', 'stablecoin', 'policy-manager', 'records', 'toolkit'];
 // The mount prefixes: the root always, plus PC_MOUNT_PREFIXES (comma-separated) when set. The platform
 // path is injected by the host's service unit, never hardcoded in the public tree.
@@ -88,7 +88,6 @@ for (const prefixe of MONTAGES) {
   // La page de concept : la vue d'ensemble sous /concept (use case 1 since G8), et UNE PAGE PAR CAS sous /concept/transfer
   // et /concept/stablecoin (proprietaire, 15 septembre au soir) ; le meme fichier lit le cas dans son chemin.
   app.get([`${prefixe}/concept`, `${prefixe}/concept/`, `${prefixe}/concept/transfer`, `${prefixe}/concept/transfer/`, `${prefixe}/concept/stablecoin`, `${prefixe}/concept/stablecoin/`], servirPage('concept'));
-  app.get([`${prefixe}/screens`, `${prefixe}/screens/`], servirPage('screens'));
   // Le parcours d'une transaction (?ref=<UETR ou cadre GMRA>&kind=transfer|repo) : une bande par acteur, un pas par temoin.
   app.get([`${prefixe}/flow`, `${prefixe}/flow/`], servirPage('flow'));
   if (existsSync(DIST)) {

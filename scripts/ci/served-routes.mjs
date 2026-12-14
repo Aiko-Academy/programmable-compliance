@@ -8,8 +8,10 @@ if (!base) { console.error('served-routes: passez l\'URL de base'); process.exit
 const ROUTES = [
   '/health',
   '/',
+  '/concept/', '/concept/transfer', '/concept/stablecoin',
   '/concept/carte/',
   '/concept/repo', '/concept/corridor', '/concept/payment',
+  '/flow/',
   '/transfer', '/repo', '/stablecoin', '/policy-manager', '/records', '/toolkit',
 ];
 
