@@ -25,7 +25,7 @@ import {TeeAttestationVerifier} from "../contracts/verifiers/TeeAttestationVerif
 
 /// @dev Any underlying: the pack imposes nothing on the wrapped token.
 contract Underlying is ERC20 {
-    constructor() ERC20("Central bank money", "wEUR") {}
+    constructor() ERC20("Cash token", "wEUR") {}
 
     function mint(address to, uint256 v) external {
         _mint(to, v);

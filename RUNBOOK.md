@@ -46,8 +46,8 @@ for each leg is named in its tracker (`sepolia.etherscan.io`, `sepolia.arbiscan.
 The leg contracts are OpenZeppelin 4.9 representations with a reduced interface, deployed only for this
 demonstration: they are not the production contracts and are not described by the production ABIs in
 `abi/`. The production contracts are the `560048` tracker set, whose contracts match those ABIs. The
-stablecoins on the legs are demonstration ERC-20 tokens, never central bank money, which is never
-issued on a public chain. The same address string can denote different contracts on different chains:
+stablecoins on the legs are demonstration ERC-20 tokens, never issued by a central bank (a central
+bank never issues on a public chain). The same address string can denote different contracts on different chains:
 deployment is deterministic by deployer and nonce, and each tracker is read on its own chain id.
 
 ### Compliance model of the corridor

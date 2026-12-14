@@ -22,7 +22,7 @@ import {TestSeal} from "./TestSeal.sol";
 import {ComplianceOFTAdapter} from "./ComplianceOFTAdapter.sol";
 
 /// @dev A stablecoin representation (EURX on the Sepolia side, SGDX on the Base Sepolia side): the public image of a
-///      demonstration token, not central bank money (forbidden on a public chain).
+///      demonstration token, not issued by a central bank (forbidden on a public chain).
 contract TokenRep is ERC20 {
     uint8 private immutable _d;
 

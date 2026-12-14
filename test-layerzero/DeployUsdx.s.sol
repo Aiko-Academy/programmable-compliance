@@ -8,7 +8,7 @@ import {TokenRep} from "./DeployLeg.s.sol";
 /// @notice Deploys the USDX pivot of the FX corridor (route 1) on Arbitrum Sepolia: a demonstration TokenRep
 ///         with 18 decimals, mintable for the deployment, without a wrapper. USDX lives only in the router's atomic
 ///         call between the two pools (EURX/USDX then USDX/SGDX): it is never held by the composer nor
-///         wrapped, so compliance stays on the transfer of the wSGDX. Not central bank money.
+///         wrapped, so compliance stays on the transfer of the wSGDX. Not issued by a central bank.
 ///         Simulate first (`--sender`), read back, then broadcast (Arbitrum: no `--legacy`).
 contract DeployUsdx is Script {
     function run() external {
