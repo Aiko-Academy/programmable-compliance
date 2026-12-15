@@ -17,7 +17,8 @@
 // Exit: the runner's code; 64 usage or a mode the runner does not list; 69 runner or vLEI ecosystem unusable here;
 // 75 another pass is running.
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, statSync, mkdirSync, copyFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync, mkdirSync, copyFileSync, rmSync, writeFileSync, openSync, fstatSync, closeSync, unlinkSync, linkSync, lstatSync, constants } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { join, dirname, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { pathToFileURL, fileURLToPath } from 'node:url';
@@ -48,8 +49,18 @@ const flag = (n) => argv.includes(n);
 const opt = (n) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : undefined; };
 const say = (m) => console.log(`pc-live-pass: ${m}`);
 let lockHeld = false;
+// The descriptor of a stale lock's read, held open until the launcher has created its lock or refused: while it is
+// open, the inode read cannot be freed and its number given to a fresh lock (ext4 reuses a freed number at once).
+let lockReadFd = null;
+function closeLockRead() {
+  if (lockReadFd === null) return;
+  const fd = lockReadFd;
+  lockReadFd = null;
+  try { closeSync(fd); } catch { /* already closed */ }
+}
 
 function finish(report, code) {
+  closeLockRead();
   if (lockHeld) { try { rmSync(LOCK); } catch { /* already gone */ } }
   console.log(`PC_LIVE_PASS=${JSON.stringify({ at: new Date().toISOString(), ...report })}`);
   process.exit(code);
@@ -82,23 +93,140 @@ const IN_GIT = git('rev-parse', '--is-inside-work-tree').stdout.trim() === 'true
 const amount = opt('--amount');
 const modeArgs = [mode, ...(amount ? ['--amount', amount] : [])];
 
+/** The file at `path`, read through a descriptor opened read-only and non-blocking (a link is followed, as the service
+ *  follows it) and checked with fstat before any byte is read: { regular: true, text, fd } for a regular file,
+ *  { regular: false } for any other entry (a FIFO, a directory, a socket: nothing read from it), null when nothing is at
+ *  the path (ENOENT, a dangling link included). Any other failure of node:fs is thrown. The descriptor is closed in
+ *  every path, except a regular file's with `keep`: it is then handed back open as `fd` for the caller to close. */
+function readRegular(path, keep = false) {
+  let fd;
+  try { fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK); } catch (e) {
+    if (e?.code === 'ENOENT') return null;
+    // an entry that cannot be opened at all (a socket) is not a regular file all the same
+    let st = null;
+    try { st = statSync(path); } catch { /* the open's failure is the one reported */ }
+    if (st && !st.isFile()) return { regular: false };
+    throw e;
+  }
+  let handed = false;
+  try {
+    if (!fstatSync(fd).isFile()) return { regular: false };
+    const text = readFileSync(fd, 'utf8');
+    handed = keep;
+    return { regular: true, text, fd: handed ? fd : null };
+  } finally {
+    if (!handed) closeSync(fd);
+  }
+}
+
 // One pass at a time: the chat and the image-map page may call this at once, and two passes share the payer's nonce.
+// The lock is only ever created complete and never written into: the pid goes to a private file made with wx, which is
+// then hard-linked to the lock path (a link fails with EEXIST on any entry there, a link included, and follows none). A
+// regular lock holding a live positive pid refuses with 75; any other regular lock, or a dangling link, is stale. Only
+// the one launcher that claims a stale lock removes it, once the lock path still names the entry read; nothing at the
+// lock path is ever moved or put back. A lock that is not a regular file refuses with 69, nothing read from it and
+// nothing removed.
+const LOCK_NOT_REGULAR = 'the pass lock (.lock in the archive folder) is not a regular file (a FIFO, a directory or another entry): nothing is read from it; remove it by hand';
+const LOCK_TAKEN_FIRST = 'another pass took the lock first';
+/** A name in the archive folder that only this launcher uses. */
+const privateName = () => join(ARCHIVE, `.lock-${process.pid}-${randomUUID()}`);
+/** Creates the file at `path` complete, holding this launcher's pid: true once the link to `path` is made, false when an
+ *  entry already exists there. The private name is removed in every path. */
+const createComplete = (path) => {
+  const own = privateName();
+  try {
+    writeFileSync(own, String(process.pid), { flag: 'wx' });
+    try { linkSync(own, path); } catch (e) {
+      if (e?.code === 'EEXIST') return false;
+      throw e;
+    }
+    return true;
+  } finally {
+    try { unlinkSync(own); } catch { /* never made */ }
+  }
+};
+const createLock = () => {
+  if (!createComplete(LOCK)) return false;
+  lockHeld = true;
+  return true;
+};
+/** A positive integer pid whose process answers signal 0, as the service reads a lock. */
+const isLive = (pid) => {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return true; } catch { return false; }
+};
+/** A claim already made for the same stale lock: a regular claim whose pid is not live was left by a claimant that died,
+ *  and is removed if the claim path still names the file read, so the next pass proceeds. A live claimant's claim, an
+ *  entry that is not a regular file, or nothing left at the path is left as it is. */
+const dropDeadClaim = (claim) => {
+  const read = readRegular(claim, true);
+  if (!read?.regular) return;
+  try {
+    if (isLive(Number(read.text.trim()))) return;
+    const at = fstatSync(read.fd, { bigint: true });
+    const st = statSync(claim, { bigint: true, throwIfNoEntry: false });
+    if (st && st.dev === at.dev && st.ino === at.ino) { try { unlinkSync(claim); } catch { /* another pass removed it */ } }
+  } finally {
+    closeSync(read.fd);
+  }
+};
+/** The lock path still names the stale entry `id`: the same file by stat (a link followed, as the read followed it) for
+ *  a regular lock read through the descriptor still open; the same symbolic link by lstat, still dangling, for a link. */
+const namesStale = (id) => {
+  if (!id.link) {
+    const st = statSync(LOCK, { bigint: true, throwIfNoEntry: false });
+    return !!st && st.dev === id.dev && st.ino === id.ino;
+  }
+  const l = lstatSync(LOCK, { bigint: true, throwIfNoEntry: false });
+  return !!l && l.isSymbolicLink() && l.dev === id.dev && l.ino === id.ino && !statSync(LOCK, { throwIfNoEntry: false });
+};
+/** Takes the stale lock `id`: true once this launcher holds the lock, false when another pass took it first. The claim
+ *  `.lock-stale-<dev>-<ino>` is created complete as the lock is; under it the lock path is checked, then unlinked (a link
+ *  is removed, never its target) and the lock created. The claim is removed in every path once it is made. */
+const takeStale = (id) => {
+  const claim = join(ARCHIVE, `.lock-stale-${id.dev}-${id.ino}`);
+  if (!createComplete(claim)) { dropDeadClaim(claim); return false; }
+  try {
+    if (!namesStale(id)) return false;
+    unlinkSync(LOCK);
+    return createLock();
+  } finally {
+    try { unlinkSync(claim); } catch { /* already gone */ }
+  }
+};
 mkdirSync(ARCHIVE, { recursive: true });
 try {
-  writeFileSync(LOCK, String(process.pid), { flag: 'wx' });
-} catch {
-  const other = Number(readFileSync(LOCK, 'utf8'));
-  let alive = false;
-  try { process.kill(other, 0); alive = true; } catch { /* stale lock */ }
-  if (alive) finish({ mode, refused: `another pass is running (pid ${other})` }, 75);
-  writeFileSync(LOCK, String(process.pid));
+  if (!createLock()) {
+    const read = readRegular(LOCK, true);
+    lockReadFd = read?.fd ?? null; // closed once the lock is created or refused, and by finish in every other path
+    if (read && !read.regular) finish({ mode, refused: LOCK_NOT_REGULAR }, 69);
+    const other = Number(read ? read.text.trim() : '');
+    const alive = isLive(other);
+    if (alive) finish({ mode, refused: `another pass is running (pid ${other})` }, 75);
+    // stale: its identity is the held descriptor's for a regular lock, a dangling link's own; anything else found at
+    // the path now (nothing, a fresh lock) goes straight to the create
+    let id = null;
+    if (lockReadFd !== null) {
+      const at = fstatSync(lockReadFd, { bigint: true });
+      id = { dev: at.dev, ino: at.ino, link: false };
+    } else {
+      const l = lstatSync(LOCK, { bigint: true, throwIfNoEntry: false });
+      if (l?.isSymbolicLink() && !statSync(LOCK, { throwIfNoEntry: false })) id = { dev: l.dev, ino: l.ino, link: true };
+    }
+    const taken = id ? takeStale(id) : createLock();
+    closeLockRead();
+    if (!taken) finish({ mode, refused: LOCK_TAKEN_FIRST }, 75);
+  }
+} catch (e) {
+  finish({ mode, refused: `the pass lock (.lock in the archive folder) cannot be taken: file system error ${e?.code || 'unknown'}` }, 69);
 }
-lockHeld = true;
 
 // The witnesses must serve the keystore whose root the policies pin; another root fails at the attester, later and less clearly.
 const readJson = (f) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return null; } };
-const localRoot = readJson(join(VLEI, '.etat', 'registre.json'))?.aids?.racine || null;
-const pinnedRoot = readJson(join(VLEI, 'sorties', 'config-verificateur.json'))?.rootAid || null;
+// Each root through the checked read: anything but a regular file of JSON (a FIFO, fed or not) gives no root, at once.
+const readRegularJson = (f) => { try { const r = readRegular(f); return r?.regular ? JSON.parse(r.text) : null; } catch { return null; } };
+const localRoot = readRegularJson(join(VLEI, '.etat', 'registre.json'))?.aids?.racine || null;
+const pinnedRoot = readRegularJson(join(VLEI, 'sorties', 'config-verificateur.json'))?.rootAid || null;
 if (!localRoot || localRoot !== pinnedRoot) {
   finish({ mode, refused: `vLEI keystore on root ${localRoot || 'none'}, the verifier pins ${pinnedRoot || 'none'}: see vlei/README.md` }, 69);
 }
