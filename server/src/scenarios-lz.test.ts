@@ -11,13 +11,17 @@ import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { routeur } from './scenarios.js';
 import { abonner, type Evenement } from './evenements.js';
-import { allowed, clientAddress, launchedBy, translate, redact, secretValues } from './lz-pass.js';
+import { allowed, clientAddress, launchedBy, translate, redact, secretValues, lzHost, lzUnavailable } from './lz-pass.js';
 
 const SECRET = '0x' + '5ec7'.repeat(16);
 const H = (c: string) => '0x' + c.repeat(64);
 const root = mkdtempSync(join(tmpdir(), 'pc-lz-'));
 const archive = join(root, 'archive');
-const launcher = join(root, 'toolkit', 'examples', 'corridor-fx', 'live-pass-launcher.mjs');
+// the deployed tree's root layout (the deploy installs the runners and the vLEI state at the root, no toolkit/ copy)
+const launcher = join(root, 'examples', 'corridor-fx', 'live-pass-launcher.mjs');
+const STATE = join(root, 'vlei', '.etat', 'registre.json');
+const PINNED = join(root, 'vlei', 'sorties', 'config-verificateur.json');
+const KEYSTORE_EN1X = '{"aids":{"racine":"EN1X"}}';
 let base = '';
 let server: ReturnType<express.Express['listen']>;
 
@@ -106,10 +110,12 @@ const spawned = (mode: string) => existsSync(join(root, `spawned-${mode}`));
 const clearMarks = () => { for (const m of ['compliant', 'refusal-sanctions', 'refusal-vlei', 'agent', 'agent-out-of-mandate']) rmSync(join(root, `spawned-${m}`), { force: true }); };
 
 before(async () => {
-  mkdirSync(join(root, 'toolkit', 'examples', 'corridor-fx'), { recursive: true });
-  mkdirSync(join(root, 'toolkit', 'vlei', '.etat'), { recursive: true });
+  mkdirSync(join(root, 'examples', 'corridor-fx'), { recursive: true });
+  mkdirSync(join(root, 'vlei', '.etat'), { recursive: true });
+  mkdirSync(join(root, 'vlei', 'sorties'), { recursive: true });
   mkdirSync(archive, { recursive: true });
-  writeFileSync(join(root, 'toolkit', 'vlei', '.etat', 'registre.json'), '{"aids":{"racine":"EN1X"}}');
+  writeFileSync(STATE, KEYSTORE_EN1X);
+  writeFileSync(PINNED, '{"rootAid":"EN1X"}');
   writeFileSync(launcher, FAKE);
   Object.assign(process.env, { PC_ROOT: root, PC_LIVE_PASS_ARCHIVE: archive, BANK_FR_PRIVATE_KEY: SECRET, PC_WRITE_ALLOWED_NETS: '192.0.2.0/24' });
   const app = express();
@@ -286,12 +292,78 @@ test('no runner on this host: 503, the page offers the replay', async () => {
     assert.equal(r.status, 503);
     assert.match(r.body.error!, /no corridor runner on this host/);
   } finally { delete process.env.PC_LZ_LAUNCHER; }
-  rmSync(join(root, 'toolkit', 'vlei', '.etat', 'registre.json'));
+  rmSync(STATE);
   try {
     const r2 = await post('lz:compliant');
     assert.equal(r2.status, 503);
     assert.match(r2.body.error!, /no vLEI state on this host/);
-  } finally { writeFileSync(join(root, 'toolkit', 'vlei', '.etat', 'registre.json'), '{"aids":{"racine":"EN1X"}}'); } // the next tests need it
+  } finally { writeFileSync(STATE, KEYSTORE_EN1X); } // the next tests need it
+});
+
+test('a keystore on another root than the verifier pins: 503 before anything is spawned, the page offers the replay', async () => {
+  clearMarks(); process.env.FAKE_CASE = 'pass';
+  writeFileSync(PINNED, '{"rootAid":"EE5C"}');
+  try {
+    const r = await post('lz:compliant');
+    assert.equal(r.status, 503);
+    assert.match(r.body.error!, /not on the pinned root/);
+    assert.doesNotMatch(r.body.error!, /EN1X|EE5C/, 'the reason names no AID');
+    assert.equal(spawned('compliant'), false, 'the launcher must not run');
+  } finally { writeFileSync(PINNED, '{"rootAid":"EN1X"}'); }
+});
+
+// lzHost and lzUnavailable read the deployed tree's ROOT layout: the stale toolkit/ copy is never where a pass is looked for.
+test('lzHost: the launcher at <root>/examples/corridor-fx/, PC_ROOT and PC_LZ_LAUNCHER keep their meaning', () => {
+  const h = lzHost({ PC_ROOT: '/srv/pc', PC_LIVE_PASS_ARCHIVE: '/srv/arch' });
+  assert.equal(h.root, '/srv/pc');
+  assert.equal(h.launcher, join('/srv/pc', 'examples', 'corridor-fx', 'live-pass-launcher.mjs'));
+  assert.equal(h.lock, join('/srv/arch', '.lock'));
+  assert.equal(lzHost({ PC_ROOT: '/srv/pc', PC_LZ_LAUNCHER: '/opt/other/l.mjs' }).launcher, '/opt/other/l.mjs');
+  assert.equal(lzHost({}).root, process.cwd());
+  assert.equal(lzHost({}).launcher, join(process.cwd(), 'examples', 'corridor-fx', 'live-pass-launcher.mjs'));
+});
+
+test('lzUnavailable: runner, vLEI state at <root>/vlei/.etat, and the keystore root equal to the pinned root', () => {
+  const t = mkdtempSync(join(tmpdir(), 'pc-lz-host-'));
+  try {
+    const at = (...p: string[]) => join(t, ...p);
+    const put = (f: string, body: string) => { mkdirSync(join(f, '..'), { recursive: true }); writeFileSync(f, body); };
+    const h = { root: t, launcher: at('examples', 'corridor-fx', 'live-pass-launcher.mjs'), lock: at('arch', '.lock') };
+    const state = at('vlei', '.etat', 'registre.json');
+    const pinned = at('vlei', 'sorties', 'config-verificateur.json');
+
+    // the stale layout alone: a launcher and a state under toolkit/ only, nothing at the root
+    put(at('toolkit', 'examples', 'corridor-fx', 'live-pass-launcher.mjs'), '');
+    put(at('toolkit', 'vlei', '.etat', 'registre.json'), KEYSTORE_EN1X);
+    assert.match(lzUnavailable(h) ?? '', /no corridor runner on this host/);
+
+    // the launcher at the root, the state still under toolkit/ only
+    put(h.launcher, '');
+    assert.match(lzUnavailable(h) ?? '', /no vLEI state on this host/);
+
+    // the state at the root, no pinned verifier configuration
+    put(state, KEYSTORE_EN1X);
+    assert.match(lzUnavailable(h) ?? '', /not on the pinned root/);
+
+    // both present and equal: available
+    put(pinned, '{"rootAid":"EN1X","other":1}');
+    assert.equal(lzUnavailable(h), null);
+
+    // the public tree re-issued under a new root while the host keeps the old keystore
+    put(pinned, '{"rootAid":"EE5C"}');
+    assert.match(lzUnavailable(h) ?? '', /not on the pinned root/);
+
+    // unreadable, missing or non-string roots on either side never pass and never throw
+    const bad: [string, string][] = [
+      [KEYSTORE_EN1X, 'not json'], ['not json', '{"rootAid":"EN1X"}'],
+      ['{"aids":{}}', '{"rootAid":""}'], ['{}', '{}'], ['{"aids":{"racine":""}}', '{"rootAid":""}'],
+      ['{"aids":{"racine":7}}', '{"rootAid":7}'], ['{"aids":null}', '{"rootAid":null}'], ['null', 'null'],
+    ];
+    for (const [s, c] of bad) {
+      put(state, s); put(pinned, c);
+      assert.match(lzUnavailable(h) ?? '', /not on the pinned root/, `state ${s}, pinned ${c}`);
+    }
+  } finally { rmSync(t, { recursive: true, force: true }); }
 });
 
 // G-PC-8 (owner gate 2026-11-23 14:02 UTC): the runner's vLEI agent modes, exposed as run ops behind the same guard

@@ -79,18 +79,35 @@ export function launchedBy(peer: string | undefined, headers: Record<string, str
 // ---------- the runner on this host ----------
 
 export interface LzHost { root: string; launcher: string; lock: string }
-/** Where the launcher, its vLEI state and its lock live on this host (the service runs from the deployed tree). */
+/** Where the launcher, its vLEI state and its lock live on this host (the service runs from the deployed tree, whose
+ *  root carries the runners and the vLEI state: <root>/examples/corridor-fx/ and <root>/vlei/, no toolkit/ copy). */
 export function lzHost(env: NodeJS.ProcessEnv = process.env): LzHost {
   const root = env.PC_ROOT || process.cwd();
-  const launcher = env.PC_LZ_LAUNCHER || join(root, 'toolkit', 'examples', 'corridor-fx', 'live-pass-launcher.mjs');
+  const launcher = env.PC_LZ_LAUNCHER || join(root, 'examples', 'corridor-fx', 'live-pass-launcher.mjs');
   const archive = env.PC_LIVE_PASS_ARCHIVE || join(homedir(), '.local', 'share', 'pc-live-pass');
   return { root, launcher, lock: join(archive, '.lock') };
 }
 
-/** Why no pass can run here (the page then offers the replay, 503), or null. Read before anything is spawned. */
+/** A JSON file's content, or null when it is missing or unreadable or not JSON. */
+const readJson = (f: string): unknown => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return null; } };
+/** The string at a path of keys, or null when a step is missing or the value is not a non-empty string. */
+const stringAt = (o: unknown, ...keys: string[]): string | null => {
+  let v = o;
+  for (const k of keys) v = v !== null && typeof v === 'object' ? (v as Record<string, unknown>)[k] : undefined;
+  return typeof v === 'string' && v ? v : null;
+};
+
+/** Why no pass can run here (the page then offers the replay, 503), or null. Read before anything is spawned: the
+ *  launcher, the vLEI state at <root>/vlei/.etat, and the keystore root equal to the root the verifier pins
+ *  (<root>/vlei/sorties); the launcher refuses that last case itself (exit 69), so the service never starts it. The
+ *  reason names no AID. */
 export function lzUnavailable(h: LzHost): string | null {
   if (!existsSync(h.launcher)) return 'no corridor runner on this host';
-  if (!existsSync(join(h.root, 'toolkit', 'vlei', '.etat', 'registre.json'))) return 'no vLEI state on this host';
+  const state = join(h.root, 'vlei', '.etat', 'registre.json');
+  if (!existsSync(state)) return 'no vLEI state on this host';
+  const local = stringAt(readJson(state), 'aids', 'racine');
+  const pinned = stringAt(readJson(join(h.root, 'vlei', 'sorties', 'config-verificateur.json')), 'rootAid');
+  if (!local || local !== pinned) return 'the vLEI keystore on this host is not on the pinned root';
   return null;
 }
 
