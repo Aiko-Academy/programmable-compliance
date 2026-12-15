@@ -231,6 +231,28 @@ test('the English homographs the plan keeps out of the lexicon pass, alone and a
   for (const l of lines) assert.ok(!refused(l), `${l} must pass`);
 });
 
+// The second round of the lexicon (2026-12-15) dropped six candidates: four read as English words, two as technical
+// names. Each is locked as never refused, alone, as an identifier segment and in its legitimate sense, so a regression
+// that adds one back to the lexicon fails this file.
+const DROPPED_ROUND2 = ['communes', 'pastilles', 'poses', 'sous', 'libre', 'dispo'];
+
+test('the round-2 dropped words are never refused, alone and as identifier segments', () => {
+  for (const w of DROPPED_ROUND2) {
+    for (const l of [w, cap(w), UP(w), `${w}Value`, `value${cap(w)}`, `value_${w}`, `${UP(w)}_VALUE`, `data-${w}-value`]) {
+      assert.ok(!refused(l), `${l} must pass`);
+    }
+  }
+});
+
+test('the round-2 dropped words pass in their English or technical sense', () => {
+  const lines = [
+    'the rural communes of the region', 'a tin of mint pastilles', 'the model poses a question',
+    'the sous-chef runs the kitchen', 'export the deck with LibreOffice', 'free and libre software',
+    'the dispo flag of the record',
+  ];
+  for (const l of lines) assert.ok(!refused(l), `${l} must pass`);
+});
+
 test('encoded data passes even with a lexicon word in it as a camel segment: a KERI identifier, a base64 run, an EIP-55 address', () => {
   // A KERI AID of this tree (scripts/demo/record-generation.test.mjs), a French word written over 5 of its 44 characters.
   const AID = 'EE5Cp9A0qLhGiRnD8E1xwkudKZKMLzhyzwnHmp7Zgkpu';
