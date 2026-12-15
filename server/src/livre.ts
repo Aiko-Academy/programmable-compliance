@@ -5,11 +5,11 @@
 // recorded bridge deposit), never typed. The page reads the book when a zone starts and ends and attributes each receipt's
 // Transfer logs to these rows. Read only: balanceOf and decimals on each row's chain.
 import { Router } from 'express';
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Contract, JsonRpcProvider, Wallet } from 'ethers';
 import { CHAIN_ID, CHAINE_CASH_2C, NOEUD, RACINE, jeuRepoPose, marche, marcheDeballe, parties, wrappers, type Hex } from './config.js';
 import { providerDe, lireWrapper } from './chaine.js';
+import { readRegularFileOrNull } from './key-file.js';
 import { transferts } from './transfert.js';
 
 export const INTERNATIONAL = 'International ledger';
@@ -176,10 +176,14 @@ function provider(chainId: number): JsonRpcProvider {
 // the root layout since the cutover: the tracer the deploy ships (a toolkit/ copy left on a host is stale)
 const TRACER = join(RACINE, 'test-layerzero', 'deployments-leg', 'fx-corridor.json');
 /** The corridor's tracer and the payer the host's runner uses: PC_PAYER_KEY names the variable of another key, and only the
- *  ADDRESS that key derives leaves this function, never the key. */
+ *  ADDRESS that key derives leaves this function, never the key. The tracker is read only when it is a regular file
+ *  (readRegularFileOrNull): a FIFO or a directory at its path is null at once, nothing read from it, like a missing,
+ *  unreadable or malformed tracker. */
 export function corridorSource(): BookSources['corridor'] {
+  const text = readRegularFileOrNull(process.env.PC_FX_TRACKER || TRACER);
+  if (text === null) return null;
   let tracer: Tracer;
-  try { tracer = JSON.parse(readFileSync(process.env.PC_FX_TRACKER || TRACER, 'utf8')) as Tracer; } catch { return null; }
+  try { tracer = JSON.parse(text) as Tracer; } catch { return null; }
   let payer: string | null = null;
   const name = process.env.PC_PAYER_KEY;
   if (name) { try { const k = (process.env[name] ?? '').trim(); payer = new Wallet(k.startsWith('0x') ? k : `0x${k}`).address; } catch { payer = null; } }

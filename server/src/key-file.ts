@@ -5,7 +5,8 @@
 // is refused by a plain Error naming Node's error code, never Node's own error (its message and properties carry the
 // absolute path). The read goes through a descriptor opened read-only and non-blocking and checked with fstat before any
 // byte is read, so a directory or a FIFO at the path is refused at once, nothing read from it. That read, readRegularFile,
-// is also the one of the pack trackers (lire in config.ts), each reader naming its file in its own refusals.
+// is also the one of the pack trackers (lire in config.ts), each reader naming its file in its own refusals, and, through
+// readRegularFileOrNull, of the corridor tracker (livre.ts) and the corridor pass checks (lz-pass.ts).
 import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -83,6 +84,17 @@ export function readRegularFile(path: string, r: FileRefusals): string | null {
   } finally {
     call(() => closeSync(fd));
   }
+}
+
+/**
+ * The text of the regular file at `path`, read by readRegularFile, or null for anything else: nothing at the path, an
+ * entry that is not a regular file (a directory, a FIFO: refused before any byte is read, so the read never waits on
+ * one), or any other failure of node:fs. For the readers whose every failure is one value: the corridor tracker
+ * (corridorSource in livre.ts), the vLEI roots and the launcher's lock (lz-pass.ts).
+ */
+export function readRegularFileOrNull(path: string): string | null {
+  const refused = () => new Error('not read');
+  try { return readRegularFile(path, { fs: refused, notAFile: refused }); } catch { return null; }
 }
 
 /**

@@ -8,10 +8,11 @@
 // Who may launch (Q2): the fleet and the tailnet only, as the settlement node's write routes (the host garde-routes-noeud,
 // 2026-10-26); any other caller gets a 403 before anything runs, and the page offers the replay.
 import { spawn as spawnNode } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { readRegularFileOrNull } from './key-file.js';
 
 /** The three zones of the map (Q3, 2026-11-10): the pass, a borrowed sanctions proof, a revoked officer. */
 /** and the vLEI agent's two (G-PC-8, owner gate 2026-11-23 14:02 UTC): the pass paid by the French FI's agent under its
@@ -88,8 +89,13 @@ export function lzHost(env: NodeJS.ProcessEnv = process.env): LzHost {
   return { root, launcher, lock: join(archive, '.lock') };
 }
 
-/** A JSON file's content, or null when it is missing or unreadable or not JSON. */
-const readJson = (f: string): unknown => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return null; } };
+/** A JSON file's content, or null when it is missing or unreadable or not JSON, or not a regular file (a FIFO or a
+ *  directory is refused before any byte is read, so the check never waits on one nor takes a root from it). */
+const readJson = (f: string): unknown => {
+  const text = readRegularFileOrNull(f);
+  if (text === null) return null;
+  try { return JSON.parse(text); } catch { return null; }
+};
 /** The string at a path of keys, or null when a step is missing or the value is not a non-empty string. */
 const stringAt = (o: unknown, ...keys: string[]): string | null => {
   let v = o;
@@ -111,10 +117,14 @@ export function lzUnavailable(h: LzHost): string | null {
   return null;
 }
 
-/** A pass already holds the launcher's lock (its pid alive): the chat or a shell on the same host. */
+/** A pass already holds the launcher's lock (its pid alive): the chat or a shell on the same host. A lock that is not a
+ *  regular file (a FIFO, a directory) reads as not held, at once and nothing taken from it; the launcher keeps its own
+ *  lock. */
 export function lzLockHeld(h: LzHost): boolean {
   try {
-    const pid = Number(readFileSync(h.lock, 'utf8'));
+    const text = readRegularFileOrNull(h.lock);
+    if (text === null) return false;
+    const pid = Number(text);
     if (!Number.isInteger(pid) || pid <= 0) return false;
     process.kill(pid, 0);
     return true;
