@@ -11,7 +11,7 @@ import { execFileSync } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { existsSync } from 'node:fs';
-import { fournisseur } from './txutil.mjs';
+import { providerFor } from './txutil.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const publicAgent = join(here, '..', '..', 'scripts', 'demo', 'route-agent.mjs');
@@ -24,7 +24,7 @@ function read(output) {
 
 test('the two agents return the same quotes, the same choice and the same floor on the same block', { skip: !process.env.ARBITRUM_SEPOLIA_RPC_URL ? 'ARBITRUM_SEPOLIA_RPC_URL absent : drift NOT measured' : !existsSync(publicAgent) ? `public agent absent (${publicAgent})` : false }, async () => {
   const rpc = process.env.ARBITRUM_SEPOLIA_RPC_URL;
-  const block = (await fournisseur('arbitrum').getBlockNumber()) - 3;
+  const block = (await providerFor('arbitrum').getBlockNumber()) - 3;
   const priv = read(execFileSync('node', [join(here, 'choose-route.mjs'), '--amount', '50', '--block', String(block)], { env: process.env, encoding: 'utf8' }));
   const publ = read(execFileSync('node', [publicAgent, '--amount', '50', '--block', String(block), '--rpc-arbitrum', rpc], { encoding: 'utf8' }));
   for (const k of ['amountIn', 'route', 'convertAmount', 'minOut']) assert.equal(String(priv[k]), String(publ[k]), `${k} differs at block ${block}`);

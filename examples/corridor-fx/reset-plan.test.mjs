@@ -4,7 +4,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Wallet } from 'ethers';
 import { plan, verifyKey, BENEFICIARY_MIN_ETH, PAYER_MIN_ETH, DRIFT_THRESHOLD_BPS } from './reset-plan.mjs';
-import { listeRpc } from './txutil.mjs';
+import * as txutil from './txutil.mjs';
+
+/** rpcUrls of txutil.mjs, looked up at run time: a missing export fails this assertion, not the module link. */
+const rpcUrls = (...args) => {
+  assert.equal(typeof txutil.rpcUrls, 'function', 'txutil.mjs exports rpcUrls');
+  return txutil.rpcUrls(...args);
+};
 
 const E18 = 10n ** 18n;
 const base = {
@@ -92,18 +98,25 @@ test('drift of the three pools: at the threshold nothing, beyond it the right ca
   assert.match(a, /SGDX\/USDX : unreadable quote/);
 });
 
-test('verifyKey: the key that derives passes, another is REFUSED, an absent key returns null', () => {
+test('verifyKey: the key that derives passes, another is refused with the word REFUSAL, an absent key returns null', () => {
   const w = Wallet.createRandom();
+  const other = Wallet.createRandom().address;
   assert.equal(verifyKey(w.privateKey, w.address, 'x'), w.address);
-  assert.throws(() => verifyKey(w.privateKey, Wallet.createRandom().address, 'beneficiary'), /REFUS.*derives from/);
+  assert.equal(verifyKey(w.privateKey, w.address.toLowerCase(), 'x'), w.address, 'the tracker address is compared without case');
+  assert.throws(() => verifyKey(w.privateKey, other, 'beneficiary'), { message: /^REFUSAL : .*derives from/ });
+  let message = null;
+  try { verifyKey(w.privateKey, other, 'beneficiary'); } catch (e) { message = e.message; }
+  assert.equal(message, `REFUSAL : the key sourced for beneficiary derives from ${w.address}, the tracker expects ${other}. Stale environment variable ?`,
+    'the refusal word, the role, the derived and the expected address, the stale variable hint');
   assert.equal(verifyKey('', w.address, 'x'), null);
+  assert.equal(verifyKey(undefined, w.address, 'x'), null);
 });
 
-test('listeRpc: the environment URL first, environment fallback, public fallback, no duplicate', () => {
-  const l = listeRpc('arbitrum', { ARBITRUM_SEPOLIA_RPC_URL: 'https://a.example', ARBITRUM_SEPOLIA_RPC_FALLBACKS: 'https://b.example, https://a.example' });
+test('rpcUrls: the environment URL first, environment fallback, public fallback, no duplicate', () => {
+  const l = rpcUrls('arbitrum', { ARBITRUM_SEPOLIA_RPC_URL: 'https://a.example', ARBITRUM_SEPOLIA_RPC_FALLBACKS: 'https://b.example, https://a.example' });
   assert.equal(l[0], 'https://a.example');
   assert.equal(l[1], 'https://b.example');
   assert.equal(new Set(l).size, l.length);
   assert.ok(l.length >= 4);
-  assert.throws(() => listeRpc('base'), /unknown chain/);
+  assert.throws(() => rpcUrls('base'), { message: /^unknown chain/ });
 });

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Recenter the corridor's three pools on the ECB euro reference rate of the day (owner, 2026-11-11: « Vérifie
-// les taux EUR/SGD », then « Recenter on ECB »): the direct EURX/SGDX pool and the two pools of the USD pivot (EURX/USDX,
+// Recenter the corridor's three pools on the ECB euro reference rate of the day (owner, 2026-11-11: « Check
+// the EUR/SGD rates », then « Recenter on ECB »): the direct EURX/SGDX pool and the two pools of the USD pivot (EURX/USDX,
 // USDX/SGDX), all at the 0.01 % tier on Arbitrum Sepolia. Until then they sat on the snapshot of a reference rate
 // table (EUR/SGD 1.4699548386, August 2026 levels), about 2.5 % above the ECB rate of 10 November 2026 (1.4335).
 //
@@ -26,8 +26,8 @@ import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Wallet, Contract, formatUnits, parseEther, parseUnits } from 'ethers';
-import { garantirPoolEnJetonsDeBase } from './pool-base-guard.mjs';
-import { fournisseur, appeler, envoyer } from './txutil.mjs';
+import { ensurePoolInBaseTokens } from './pool-base-guard.mjs';
+import { providerFor, callTx, sendTx } from './txutil.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const toolkit = join(here, '..', '..');
@@ -120,7 +120,7 @@ async function main() {
   const d = tr.destination.contracts, u = tr.destination.uniswapV3Canonical;
   const EURX = d.EURX_reception_TokenRep, SGDX = d.SGDX_delivery_TokenRep, USDX = d.USDX_pivot_TokenRep;
   const NAMES = { [EURX.toLowerCase()]: 'EURX', [SGDX.toLowerCase()]: 'SGDX', [USDX.toLowerCase()]: 'USDX' };
-  const provider = fournisseur('arbitrum');
+  const provider = providerFor('arbitrum');
   for (const t of [EURX, SGDX, USDX]) { const dec = Number(await new Contract(t, ERC20, provider).decimals()); if (dec !== 18) throw new Error(`token ${t} has ${dec} decimals, the math assumes 18`); }
   const lps = [{ label: 'LP1', w: new Wallet(key('LP1_PRIVATE_KEY'), provider) }, { label: 'LP2', w: new Wallet(key('LP2_PRIVATE_KEY'), provider) }];
   const factory = new Contract(u.UniswapV3Factory, FACTORY_ABI, provider);
@@ -142,7 +142,7 @@ async function main() {
   for (const p of pools) {
     p.pool = await factory.getPool(p.token0, p.token1, FEE);
     if (/^0x0+$/.test(p.pool)) throw new Error(`${p.name}: no pool at the 0.01 % tier`);
-    await garantirPoolEnJetonsDeBase({ provider, pool: p.pool, wrapsConnus: wraps });
+    await ensurePoolInBaseTokens({ provider, pool: p.pool, knownWraps: wraps });
     const pc = new Contract(p.pool, POOL_ABI, provider);
     const [s0, L] = await Promise.all([pc.slot0(), pc.liquidity()]);
     p.tickNow = Number(s0.tick); p.priceNow = priceOf(p, s0.sqrtPriceX96); p.liquidityNow = L;
@@ -175,10 +175,10 @@ async function main() {
 
   // the broadcast
   const txs = [];
-  const send = async (w, contract, method, args, label, gasLimit = 1_000_000n) => { const rc = await appeler(w, 'arbitrum', contract, method, args, { gasLimit }); txs.push({ label, hash: rc.hash }); log(`${label}: ${rc.hash}`); return rc; };
+  const send = async (w, contract, method, args, label, gasLimit = 1_000_000n) => { const rc = await callTx(w, 'arbitrum', contract, method, args, { gasLimit }); txs.push({ label, hash: rc.hash }); log(`${label}: ${rc.hash}`); return rc; };
   for (const lp of lps.filter((x) => x.needsGas)) {
     const dep = new Wallet(key('DEPLOYER_PRIVATE_KEY'), provider);
-    const rc = await envoyer(dep, 'arbitrum', { to: lp.w.address, value: parseEther('0.02') }, { libelle: `gas for ${lp.label}`, gasLimit: 100_000n });
+    const rc = await sendTx(dep, 'arbitrum', { to: lp.w.address, value: parseEther('0.02') }, { label: `gas for ${lp.label}`, gasLimit: 100_000n });
     txs.push({ label: `gas for ${lp.label}`, hash: rc.hash });
   }
   const deadline = () => Math.floor(Date.now() / 1000) + 900;

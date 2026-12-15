@@ -14,8 +14,8 @@ import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Wallet, Contract, formatUnits, formatEther, parseEther } from 'ethers';
-import { garantirPaireEnJetonsDeBase, garantirPoolEnJetonsDeBase } from './pool-base-guard.mjs';
-import { fournisseur, appeler, envoyer } from './txutil.mjs';
+import { ensurePairInBaseTokens, ensurePoolInBaseTokens } from './pool-base-guard.mjs';
+import { providerFor, callTx, sendTx } from './txutil.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const toolkit = join(here, '..', '..');
@@ -48,7 +48,7 @@ const FACTORY_ABI = ['function getPool(address,address,uint24) view returns (add
 const log = (m) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${m}`);
 const sqrtBig = (x) => { if (x < 2n) return x; let z = x, y = (x + 1n) / 2n; while (y < z) { z = y; y = (x / y + y) / 2n; } return z; };
 
-const provider = fournisseur('arbitrum');   // fallback list ; sends by txutil (a delay that fails, never a pending wait)
+const provider = providerFor('arbitrum');   // fallback list ; sends by txutil (a delay that fails, never a pending wait)
 const deployer = new Wallet(DEPLOYER_KEY, provider);
 
 /** A pair (base, quote) with `price` = quote per base. Returns ordered token0/token1 and the pool price (token1/token0). */
@@ -67,20 +67,20 @@ async function main() {
   log(`== calibrate-pivot ${EXECUTE ? '(--execute, BROADCAST)' : '(--dry, read-only)'} ==`);
   const wraps = [dst.contracts.wEURX_reception_PolicyWrapper, dst.contracts.wSGDX_delivery_PolicyWrapper];
   // guard : none of the three addresses is a wrap, before any action.
-  for (const p of PAIRS) await garantirPaireEnJetonsDeBase({ provider, tokenA: p.token0, tokenB: p.token1, wrapsConnus: wraps });
+  for (const p of PAIRS) await ensurePairInBaseTokens({ provider, tokenA: p.token0, tokenB: p.token1, knownWraps: wraps });
   log('guard base tokens : OK (EURX, SGDX, USDX)');
   const factory = new Contract(FACTORY, FACTORY_ABI, provider);
   for (const p of PAIRS) {
     p.existing = await factory.getPool(p.token0, p.token1, FEE);
     log(`${p.name}: token0=${p.token0} token1=${p.token1} pool price=${p.poolPrice.toFixed(10)} band [${p.tickLower}, ${p.tickUpper}] existing pool=${p.existing}`);
-    if (p.existing !== '0x0000000000000000000000000000000000000000') await garantirPoolEnJetonsDeBase({ provider, pool: p.existing, wrapsConnus: wraps });
+    if (p.existing !== '0x0000000000000000000000000000000000000000') await ensurePoolInBaseTokens({ provider, pool: p.existing, knownWraps: wraps });
   }
   if (!EXECUTE) { log('--dry : nothing written. Run again with --execute to create the pools and place the liquidity.'); return; }
 
   const npmD = new Contract(NPM, NPM_ABI, deployer);
   const out = {};
   for (const p of PAIRS) {
-    await appeler(deployer, 'arbitrum', npmD, 'createAndInitializePoolIfNecessary', [p.token0, p.token1, FEE, p.sqrtPriceX96], { gasLimit: 5_000_000n });
+    await callTx(deployer, 'arbitrum', npmD, 'createAndInitializePoolIfNecessary', [p.token0, p.token1, FEE, p.sqrtPriceX96], { gasLimit: 5_000_000n });
     p.pool = await factory.getPool(p.token0, p.token1, FEE);
     // a prior pool already initialised at another price is not re-priced silently : we say so.
     const s0 = await new Contract(p.pool, POOL_ABI, provider).slot0();
@@ -90,12 +90,12 @@ async function main() {
   for (const lp of LP_KEYS) {
     const w = new Wallet(lp.key, provider);
     const eth = await provider.getBalance(w.address);
-    if (eth < parseEther('0.01')) { await envoyer(deployer, 'arbitrum', { to: w.address, value: parseEther('0.02') }, { libelle: 'gas funding', gasLimit: 100_000n }); log(`${lp.label} funded in gas`); }
-    for (const tkn of [EURX, SGDX, USDX]) await appeler(deployer, 'arbitrum', new Contract(tkn, ERC20, deployer), 'mint', [w.address, AMT * 2n]);
+    if (eth < parseEther('0.01')) { await sendTx(deployer, 'arbitrum', { to: w.address, value: parseEther('0.02') }, { label: 'gas funding', gasLimit: 100_000n }); log(`${lp.label} funded in gas`); }
+    for (const tkn of [EURX, SGDX, USDX]) await callTx(deployer, 'arbitrum', new Contract(tkn, ERC20, deployer), 'mint', [w.address, AMT * 2n]);
     for (const p of PAIRS) {
-      await appeler(w, 'arbitrum', new Contract(p.token0, ERC20, w), 'approve', [NPM, AMT]);
-      await appeler(w, 'arbitrum', new Contract(p.token1, ERC20, w), 'approve', [NPM, AMT]);
-      const rc = await appeler(w, 'arbitrum', new Contract(NPM, NPM_ABI, w), 'mint', [{
+      await callTx(w, 'arbitrum', new Contract(p.token0, ERC20, w), 'approve', [NPM, AMT]);
+      await callTx(w, 'arbitrum', new Contract(p.token1, ERC20, w), 'approve', [NPM, AMT]);
+      const rc = await callTx(w, 'arbitrum', new Contract(NPM, NPM_ABI, w), 'mint', [{
         token0: p.token0, token1: p.token1, fee: FEE, tickLower: p.tickLower, tickUpper: p.tickUpper,
         amount0Desired: AMT, amount1Desired: AMT, amount0Min: 0n, amount1Min: 0n, recipient: w.address,
         deadline: Math.floor(Date.now() / 1000) + 600,

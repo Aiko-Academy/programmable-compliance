@@ -26,8 +26,8 @@ import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Wallet, Contract, formatUnits, formatEther, parseUnits, solidityPacked } from 'ethers';
-import { garantirPoolEnJetonsDeBase } from './pool-base-guard.mjs';
-import { fournisseur, avecEssais, appeler, envoyer } from './txutil.mjs';
+import { ensurePoolInBaseTokens } from './pool-base-guard.mjs';
+import { providerFor, withRetries, callTx, sendTx } from './txutil.mjs';
 import { plan, verifyKey, BENEFICIARY_ETH_DOTATION } from './reset-plan.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -49,8 +49,8 @@ const QUOTER_ABI = [
   'function quoteExactInputSingle((address tokenIn,address tokenOut,uint256 amountIn,uint24 fee,uint160 sqrtPriceLimitX96)) returns (uint256,uint160,uint32,uint256)',
 ];
 
-const sep = fournisseur('sepolia');
-const arb = fournisseur('arbitrum');
+const sep = providerFor('sepolia');
+const arb = providerFor('arbitrum');
 const f = (x) => formatUnits(x, 18);
 const log = (m) => console.log(m);
 const now = () => new Date().toISOString();
@@ -58,7 +58,7 @@ const now = () => new Date().toISOString();
 /** Drift in bps of the obtained rate (output / input) against the reference. Read by the quoter, without writing. */
 async function drift(quoter, tokenIn, tokenOut, input, reference) {
   try {
-    const q = await avecEssais(() => quoter.quoteExactInputSingle.staticCall({ tokenIn, tokenOut, amountIn: input, fee: FEE, sqrtPriceLimitX96: 0n }), { libelle: 'quote' });
+    const q = await withRetries(() => quoter.quoteExactInputSingle.staticCall({ tokenIn, tokenOut, amountIn: input, fee: FEE, sqrtPriceLimitX96: 0n }), { label: 'quote' });
     const rate = Number(f(q[0])) / Number(f(input));
     return { bps: (rate / reference - 1) * 1e4, output: q[0], rate };
   } catch (e) { return { bps: null, output: null, rate: null, error: e.message }; }
@@ -89,12 +89,12 @@ async function main() {
   const wraps = [d.wEURX_reception_PolicyWrapper, d.wSGDX_delivery_PolicyWrapper];
   const pools = [['direct', d.pool_EURX_SGDX], ['EURX/USDX', d.pool_EURX_USDX_fee100], ['SGDX/USDX', d.pool_SGDX_USDX_fee100]].filter(([, p]) => p);
   for (const [name, pool] of pools) {
-    const tokens = await avecEssais(() => garantirPoolEnJetonsDeBase({ provider: arb, pool, wrapsConnus: wraps }), { libelle: `guard ${name}` });
+    const tokens = await withRetries(() => ensurePoolInBaseTokens({ provider: arb, pool, knownWraps: wraps }), { label: `guard ${name}` });
     log(`  guard pool ${name} in base tokens : ${tokens.map((j) => `${j.role}=${j.symbol}`).join(', ')}  (OK)`);
   }
 
   // ── state BEFORE ──
-  const read = (fn, libelle) => avecEssais(fn, { libelle });
+  const read = (fn, label) => withRetries(fn, { label });
   const e = {
     amount: AMOUNT,
     payerEur: await read(() => eurxSrc.balanceOf(PAYER), 'EURX payer'),
@@ -135,16 +135,16 @@ async function main() {
     log('\n-- execution --');
     for (const st of planResult.steps) {
       if (st.action === 'nothing' || st.action === 'impossible') continue;
-      if (st.id === 'payer-eurx') await write(11155111, 'refund-payer-eurx', appeler(deployerSep, 'sepolia', eurxSrc, 'mint', [PAYER, st.quantity], { libelle: 'mint EURX payer' }));
+      if (st.id === 'payer-eurx') await write(11155111, 'refund-payer-eurx', callTx(deployerSep, 'sepolia', eurxSrc, 'mint', [PAYER, st.quantity], { label: 'mint EURX payer' }));
       else if (st.id === 'payer-wrap') {
         // approve then depositFor, by the payer's key : the wEURX mints at the payer itself.
         const payerSep = new Wallet(payerKey, sep);
-        await write(11155111, 'approve-payer-eurx', appeler(payerSep, 'sepolia', new Contract(s.EURX_TokenRep, ERC20, sep), 'approve', [s.wEURX_PolicyWrapper, st.quantity], { libelle: 'approve EURX to the wrapper' }));
-        await write(11155111, 'wrap-payer-eurx', appeler(payerSep, 'sepolia', new Contract(s.wEURX_PolicyWrapper, WRAP, sep), 'depositFor', [PAYER, st.quantity], { libelle: 'depositFor wEURX payer', gasLimit: 800_000n }));
+        await write(11155111, 'approve-payer-eurx', callTx(payerSep, 'sepolia', new Contract(s.EURX_TokenRep, ERC20, sep), 'approve', [s.wEURX_PolicyWrapper, st.quantity], { label: 'approve EURX to the wrapper' }));
+        await write(11155111, 'wrap-payer-eurx', callTx(payerSep, 'sepolia', new Contract(s.wEURX_PolicyWrapper, WRAP, sep), 'depositFor', [PAYER, st.quantity], { label: 'depositFor wEURX payer', gasLimit: 800_000n }));
       }
-      else if (st.id === 'reserve-eurx') await write(421614, 'refund-reserve-eurx', appeler(deployerArb, 'arbitrum', eurxDst, 'mint', [d.RECV_ADAPTER_EUR, st.quantity], { libelle: 'mint EURX reserve' }));
-      else if (st.id === 'beneficiary-gas') await write(421614, 'fund-beneficiary-gas', envoyer(deployerArb, 'arbitrum', { to: BENEF, value: BENEFICIARY_ETH_DOTATION }, { libelle: 'gas funding of the beneficiary', gasLimit: 100_000n }));
-      else if (st.id === 'beneficiary-wsgdx') await write(421614, 'zero-beneficiary-wsgdx', appeler(new Wallet(benefKey, arb), 'arbitrum', new Contract(d.wSGDX_delivery_PolicyWrapper, WRAP, arb), 'withdrawTo', [BENEF, st.quantity], { libelle: 'withdrawTo wSGDX beneficiary' }));
+      else if (st.id === 'reserve-eurx') await write(421614, 'refund-reserve-eurx', callTx(deployerArb, 'arbitrum', eurxDst, 'mint', [d.RECV_ADAPTER_EUR, st.quantity], { label: 'mint EURX reserve' }));
+      else if (st.id === 'beneficiary-gas') await write(421614, 'fund-beneficiary-gas', sendTx(deployerArb, 'arbitrum', { to: BENEF, value: BENEFICIARY_ETH_DOTATION }, { label: 'gas funding of the beneficiary', gasLimit: 100_000n }));
+      else if (st.id === 'beneficiary-wsgdx') await write(421614, 'zero-beneficiary-wsgdx', callTx(new Wallet(benefKey, arb), 'arbitrum', new Contract(d.wSGDX_delivery_PolicyWrapper, WRAP, arb), 'withdrawTo', [BENEF, st.quantity], { label: 'withdrawTo wSGDX beneficiary' }));
     }
   }
 

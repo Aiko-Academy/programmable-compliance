@@ -41,11 +41,6 @@ const RETRY_PAUSE_MS = Number(process.env.PC_LIVE_PASS_RETRY_PAUSE_MS || 20000);
 const ONCHAIN_CHAINS = '11155111|Ethereum Sepolia|https://sepolia.etherscan.io|https://ethereum-sepolia-rpc.publicnode.com,'
   + '421614|Arbitrum Sepolia|https://sepolia.arbiscan.io|https://arbitrum-sepolia-rpc.publicnode.com';
 const CHAIN_IDS = { sepolia: 11155111, 11155111: 11155111, 'arbitrum-sepolia': 421614, 421614: 421614 };
-// The owner types the demo in French; the runner speaks English since 2026-10-22.
-const ALIASES = {
-  conforme: 'compliant', fonds: 'funds', refus: 'refusal', retour: 'return', vol: 'theft', rejeu: 'replay',
-  'contrepartie-inattendue': 'unexpected-counterparty', 'refus-vlei': 'refusal-vlei', 'hors-mandat': 'agent-out-of-mandate',
-};
 
 const argv = process.argv.slice(2);
 const flag = (n) => argv.includes(n);
@@ -69,13 +64,11 @@ if (!existsSync(RUNNER)) finish({ refused: `runner missing: ${RUNNER}` }, 69);
 if (flag('--list')) {
   const r = spawnSync('node', [RUNNER], { cwd: TK, encoding: 'utf8' });
   console.log(`${r.stdout}${r.stderr}`.split('\n').filter((l) => /usage/.test(l)).join('\n'));
-  console.log(`French aliases: ${Object.entries(ALIASES).map(([k, v]) => `${k}=${v}`).join(' ')}`);
   process.exit(0);
 }
 
-const typed = argv[0];
-if (!typed || typed.startsWith('--')) finish({ refused: 'usage: live-pass-launcher.mjs <mode> [--amount N] [--dry] [--keep] | --list' }, 64);
-const mode = ALIASES[typed] || typed;
+const mode = argv[0];
+if (!mode || mode.startsWith('--')) finish({ refused: 'usage: live-pass-launcher.mjs <mode> [--amount N] [--dry] [--keep] | --list' }, 64);
 const amount = opt('--amount');
 const modeArgs = [mode, ...(amount ? ['--amount', amount] : [])];
 
@@ -117,9 +110,9 @@ if (g?.read?.length) {
   const end = Math.min(...g.read.map((l) => Number(l.publishedAt) * 1000)) + MAX_ROOT_AGE_MS;
   say(`sanctions root SAN01 version ${g.read[0].listVersion} valid until ${new Date(end).toISOString()}${end - Date.now() < SOON_MS ? ', less than 48 h left: republish' : ''}`);
 }
-const liaisons = join(VLEI, 'sorties', 'liaisons');
-const bindEnds = readdirSync(liaisons).filter((f) => f.startsWith('fi-'))
-  .map((f) => Number((readFileSync(join(liaisons, f), 'utf8').match(/"validUntil":\s*(\d+)/) || [])[1]) * 1000).filter(Boolean);
+const bindingsDir = join(VLEI, 'sorties', 'liaisons');
+const bindEnds = readdirSync(bindingsDir).filter((f) => f.startsWith('fi-'))
+  .map((f) => Number((readFileSync(join(bindingsDir, f), 'utf8').match(/"validUntil":\s*(\d+)/) || [])[1]) * 1000).filter(Boolean);
 if (bindEnds.length) {
   const end = Math.min(...bindEnds);
   say(`wallet bindings valid until ${new Date(end).toISOString()}${end - Date.now() < SOON_MS ? ', less than 48 h left: renew with attester.mjs bind' : ''}`);
@@ -165,7 +158,7 @@ if (!NO_START.has(mode) && !flag('--dry')) {
 /** Pending nonces of the tracker's payer and beneficiary on both chains, the highest any RPC of the corridor's public
  *  list returns (an endpoint on another chain id is skipped). null where no RPC answered: then nothing is proven. */
 async function nonces() {
-  const { listeRpc, CHAINES } = await import(pathToFileURL(join(CFX, 'txutil.mjs')).href);
+  const { rpcUrls, CHAINS } = await import(pathToFileURL(join(CFX, 'txutil.mjs')).href);
   const tracker = readJson(process.env.PC_FX_TRACKER || join(TK, 'test-layerzero', 'deployments-leg', 'fx-corridor.json'));
   const addrs = [tracker?.parties?.addresses?.payer, tracker?.parties?.addresses?.beneficiary].filter(Boolean);
   const rpc = async (url, method, params) => {
@@ -176,11 +169,11 @@ async function nonces() {
   const out = {};
   for (const chain of ['sepolia', 'arbitrum']) {
     const urls = [];
-    for (const u of listeRpc(chain, {})) { try { if (await rpc(u, 'eth_chainId', []) === CHAINES[chain].chainId) urls.push(u); } catch { /* down */ } }
+    for (const u of rpcUrls(chain, {})) { try { if (await rpc(u, 'eth_chainId', []) === CHAINS[chain].chainId) urls.push(u); } catch { /* down */ } }
     for (const a of addrs) {
       let best = null;
       for (const u of urls) { try { const n = await rpc(u, 'eth_getTransactionCount', [a, 'pending']); if (Number.isFinite(n) && (best === null || n > best)) best = n; } catch { /* next */ } }
-      out[`${CHAINES[chain].chainId}:${a}`] = best;
+      out[`${CHAINS[chain].chainId}:${a}`] = best;
     }
   }
   return out;

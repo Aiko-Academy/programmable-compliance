@@ -12,7 +12,7 @@ export function verifyKey(key, expected, role) {
   if (!key) return null;
   const derived = new Wallet(key).address;
   if (derived.toLowerCase() !== String(expected).toLowerCase()) {
-    throw new Error(`REFUS : the key sourced for ${role} derives from ${derived}, the tracker expects ${expected}. Stale environment variable ?`);
+    throw new Error(`REFUSAL : the key sourced for ${role} derives from ${derived}, the tracker expects ${expected}. Stale environment variable ?`);
   }
   return derived;
 }

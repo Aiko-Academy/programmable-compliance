@@ -10,7 +10,7 @@
   "gap_to_reference_bps": -7.86,
   "min_out": "727.055877675370513827",
   "balances_before": {
-    "heure": "2026-10-20T09:53:02.822Z",
+    "time": "2026-10-20T09:53:02.822Z",
     "payer_wEURX": "2000.0",
     "payer_EURX": "1000.0",
     "adapter_lock_EURX": "6000.0",
@@ -27,7 +27,7 @@
       "leg": "wrap",
       "chain": "sepolia",
       "tx": "0x17b03c69458b7c302bfc9c7987c32560365f4477b376128cc8105d826280d628",
-      "bloc": 11954523,
+      "block": 11954523,
       "status": "ok",
       "wEURX_before": "2000.0",
       "wEURX_after": "2500.0"
@@ -36,12 +36,12 @@
       "leg": "transfer-source",
       "chain": "sepolia",
       "tx": "0x624ee5696102ec8864a810018e6ee438274d7ecfd7e263947782c967dfedc642",
-      "bloc": 11954528,
+      "block": 11954528,
       "status": "ok",
       "note": "transferFrom payer to adapter, gated by the source leg's Policy Manager (identity, attestation, linkage)",
       "events": [
         {
-          "nom": "Transfer",
+          "name": "Transfer",
           "args": [
             "0x7C0984484391D6cD7bFc68d12D1fD3c48f1BbB38",
             "0x6ad8F75cfef4BA21499106acE487c3273902eD91",
@@ -49,7 +49,7 @@
           ]
         },
         {
-          "nom": "Transfer",
+          "name": "Transfer",
           "args": [
             "0x7C0984484391D6cD7bFc68d12D1fD3c48f1BbB38",
             "0x6ad8F75cfef4BA21499106acE487c3273902eD91",
@@ -57,7 +57,7 @@
           ]
         },
         {
-          "nom": "Transfer",
+          "name": "Transfer",
           "args": [
             "0x6ad8F75cfef4BA21499106acE487c3273902eD91",
             "0x0000000000000000000000000000000000000000",
@@ -65,7 +65,7 @@
           ]
         },
         {
-          "nom": "Transfer",
+          "name": "Transfer",
           "args": [
             "0x738DE4A03a18891e07Ff001323cA4d150d4B2C84",
             "0x6ad8F75cfef4BA21499106acE487c3273902eD91",
@@ -73,7 +73,7 @@
           ]
         },
         {
-          "nom": "Transfer",
+          "name": "Transfer",
           "args": [
             "0x6ad8F75cfef4BA21499106acE487c3273902eD91",
             "0x6EDCE65403992e310A62460808c4b910D972f10f",
@@ -81,7 +81,7 @@
           ]
         },
         {
-          "nom": "Transfer",
+          "name": "Transfer",
           "args": [
             "0x6EDCE65403992e310A62460808c4b910D972f10f",
             "0xcc1ae8Cf5D3904Cef3360A9532B477529b177cCE",
@@ -94,12 +94,12 @@
       "leg": "lock",
       "chain": "sepolia",
       "tx": "0x624ee5696102ec8864a810018e6ee438274d7ecfd7e263947782c967dfedc642",
-      "bloc": 11954528,
+      "block": 11954528,
       "status": "ok",
       "note": "adapter's withdrawTo : the wEURX is burned, the EURX stays locked with the adapter",
       "events": [
         {
-          "nom": "TokenUnwrap",
+          "name": "TokenUnwrap",
           "args": [
             "0x6ad8F75cfef4BA21499106acE487c3273902eD91",
             "0x6ad8F75cfef4BA21499106acE487c3273902eD91",
@@ -115,13 +115,13 @@
       "stage": 1,
       "chain": "arbitrum-sepolia",
       "tx": "0x497ad5b15822dad77f481d973f2a9338018928fdccf04907a183a3dea65fc912",
-      "bloc": 321022059,
+      "block": 321022059,
       "status": "ok",
       "note": "first step : unwrapping the wEURX, EURX to the pool, SGDX returned to the composer (market, no control)",
       "events": [
         {
-          "adresse": "0x85711D76479fcB145Fa98de4322CA361b129BAe0",
-          "nom": "Transfer",
+          "address": "0x85711D76479fcB145Fa98de4322CA361b129BAe0",
+          "name": "Transfer",
           "args": [
             "0x36145Dd3E3b8f5dFa4b4044B1d80Ee5c5b9f356a",
             "0x0000000000000000000000000000000000000000",
@@ -129,8 +129,8 @@
           ]
         },
         {
-          "adresse": "0x939731bADd5c55070f563CD0a5293e835586C91F",
-          "nom": "Transfer",
+          "address": "0x939731bADd5c55070f563CD0a5293e835586C91F",
+          "name": "Transfer",
           "args": [
             "0x85711D76479fcB145Fa98de4322CA361b129BAe0",
             "0x36145Dd3E3b8f5dFa4b4044B1d80Ee5c5b9f356a",
@@ -138,8 +138,8 @@
           ]
         },
         {
-          "adresse": "0x85711D76479fcB145Fa98de4322CA361b129BAe0",
-          "nom": "TokenUnwrap",
+          "address": "0x85711D76479fcB145Fa98de4322CA361b129BAe0",
+          "name": "TokenUnwrap",
           "args": [
             "0x36145Dd3E3b8f5dFa4b4044B1d80Ee5c5b9f356a",
             "0x36145Dd3E3b8f5dFa4b4044B1d80Ee5c5b9f356a",
@@ -148,8 +148,8 @@
           ]
         },
         {
-          "adresse": "0xb8d6E96387e099f91CD972d9fDEb16F804A45ac0",
-          "nom": "Transfer",
+          "address": "0xb8d6E96387e099f91CD972d9fDEb16F804A45ac0",
+          "name": "Transfer",
           "args": [
             "0x179F7c1d4B351303f487A86340B0911ACd41A0c3",
             "0x101F443B4d1b059569D643917553c771E1b9663E",
@@ -157,8 +157,8 @@
           ]
         },
         {
-          "adresse": "0x939731bADd5c55070f563CD0a5293e835586C91F",
-          "nom": "Transfer",
+          "address": "0x939731bADd5c55070f563CD0a5293e835586C91F",
+          "name": "Transfer",
           "args": [
             "0x36145Dd3E3b8f5dFa4b4044B1d80Ee5c5b9f356a",
             "0x179F7c1d4B351303f487A86340B0911ACd41A0c3",
@@ -166,8 +166,8 @@
           ]
         },
         {
-          "adresse": "0x179F7c1d4B351303f487A86340B0911ACd41A0c3",
-          "nom": "Swap",
+          "address": "0x179F7c1d4B351303f487A86340B0911ACd41A0c3",
+          "name": "Swap",
           "args": [
             "0x101F443B4d1b059569D643917553c771E1b9663E",
             "0x101F443B4d1b059569D643917553c771E1b9663E",
@@ -179,8 +179,8 @@
           ]
         },
         {
-          "adresse": "0x48660bD73791264D1cED1b3451e313a85d58c15b",
-          "nom": "Transfer",
+          "address": "0x48660bD73791264D1cED1b3451e313a85d58c15b",
+          "name": "Transfer",
           "args": [
             "0x3D7C07FA75E7FdD5d9b019Ad45102e0f11B5D9d9",
             "0x36145Dd3E3b8f5dFa4b4044B1d80Ee5c5b9f356a",
@@ -188,8 +188,8 @@
           ]
         },
         {
-          "adresse": "0xb8d6E96387e099f91CD972d9fDEb16F804A45ac0",
-          "nom": "Transfer",
+          "address": "0xb8d6E96387e099f91CD972d9fDEb16F804A45ac0",
+          "name": "Transfer",
           "args": [
             "0x101F443B4d1b059569D643917553c771E1b9663E",
             "0x3D7C07FA75E7FdD5d9b019Ad45102e0f11B5D9d9",
@@ -197,8 +197,8 @@
           ]
         },
         {
-          "adresse": "0x3D7C07FA75E7FdD5d9b019Ad45102e0f11B5D9d9",
-          "nom": "Swap",
+          "address": "0x3D7C07FA75E7FdD5d9b019Ad45102e0f11B5D9d9",
+          "name": "Swap",
           "args": [
             "0x101F443B4d1b059569D643917553c771E1b9663E",
             "0x36145Dd3E3b8f5dFa4b4044B1d80Ee5c5b9f356a",
@@ -210,8 +210,8 @@
           ]
         },
         {
-          "adresse": "0x48660bD73791264D1cED1b3451e313a85d58c15b",
-          "nom": "Transfer",
+          "address": "0x48660bD73791264D1cED1b3451e313a85d58c15b",
+          "name": "Transfer",
           "args": [
             "0x36145Dd3E3b8f5dFa4b4044B1d80Ee5c5b9f356a",
             "0xd8b0f8795141a0B2736BeF452726A39d55638f40",
@@ -225,13 +225,13 @@
       "stage": 2,
       "chain": "arbitrum-sepolia",
       "tx": "0x497ad5b15822dad77f481d973f2a9338018928fdccf04907a183a3dea65fc912",
-      "bloc": 321022059,
+      "block": 321022059,
       "status": "ok",
       "note": "second step : wrapping the SGDX then transferring the wSGDX to the beneficiary under the controls ; same transaction, therefore atomic",
       "events": [
         {
-          "adresse": "0xd8b0f8795141a0B2736BeF452726A39d55638f40",
-          "nom": "TokenWrap",
+          "address": "0xd8b0f8795141a0B2736BeF452726A39d55638f40",
+          "name": "TokenWrap",
           "args": [
             "0x36145Dd3E3b8f5dFa4b4044B1d80Ee5c5b9f356a",
             "0x36145Dd3E3b8f5dFa4b4044B1d80Ee5c5b9f356a",
@@ -240,8 +240,8 @@
           ]
         },
         {
-          "adresse": "0xd8b0f8795141a0B2736BeF452726A39d55638f40",
-          "nom": "Transfer",
+          "address": "0xd8b0f8795141a0B2736BeF452726A39d55638f40",
+          "name": "Transfer",
           "args": [
             "0x0000000000000000000000000000000000000000",
             "0x36145Dd3E3b8f5dFa4b4044B1d80Ee5c5b9f356a",
@@ -249,8 +249,8 @@
           ]
         },
         {
-          "adresse": "0xd8b0f8795141a0B2736BeF452726A39d55638f40",
-          "nom": "Transfer",
+          "address": "0xd8b0f8795141a0B2736BeF452726A39d55638f40",
+          "name": "Transfer",
           "args": [
             "0x36145Dd3E3b8f5dFa4b4044B1d80Ee5c5b9f356a",
             "0xadEe31407e2AdcA6B0f25Bd039DCe047B80AfAde",
@@ -263,7 +263,7 @@
       "leg": "unwrap",
       "chain": "arbitrum-sepolia",
       "tx": "0x5004d27fd1a7cb22148b6bd0a91861d9b65c9aad8cd72d445908e7b8a37d6961",
-      "bloc": 321022087,
+      "block": 321022087,
       "status": "ok",
       "wSGDX_before": "734.399876439768195784",
       "wSGDX_after": "0.0",
@@ -297,12 +297,12 @@
   "issue": "delivered",
   "arrival": {
     "hash": "0x497ad5b15822dad77f481d973f2a9338018928fdccf04907a183a3dea65fc912",
-    "bloc": 321022059,
+    "block": 321022059,
     "status": 1,
     "events": [
       {
-        "adresse": "0x85711D76479fcB145Fa98de4322CA361b129BAe0",
-        "nom": "Transfer",
+        "address": "0x85711D76479fcB145Fa98de4322CA361b129BAe0",
+        "name": "Transfer",
         "args": [
           "0x36145Dd3E3b8f5dFa4b4044B1d80Ee5c5b9f356a",
           "0x0000000000000000000000000000000000000000",
@@ -310,8 +310,8 @@
         ]
       },
       {
-        "adresse": "0x939731bADd5c55070f563CD0a5293e835586C91F",
-        "nom": "Transfer",
+        "address": "0x939731bADd5c55070f563CD0a5293e835586C91F",
+        "name": "Transfer",
         "args": [
           "0x85711D76479fcB145Fa98de4322CA361b129BAe0",
           "0x36145Dd3E3b8f5dFa4b4044B1d80Ee5c5b9f356a",
@@ -319,8 +319,8 @@
         ]
       },
       {
-        "adresse": "0x85711D76479fcB145Fa98de4322CA361b129BAe0",
-        "nom": "TokenUnwrap",
+        "address": "0x85711D76479fcB145Fa98de4322CA361b129BAe0",
+        "name": "TokenUnwrap",
         "args": [
           "0x36145Dd3E3b8f5dFa4b4044B1d80Ee5c5b9f356a",
           "0x36145Dd3E3b8f5dFa4b4044B1d80Ee5c5b9f356a",
@@ -329,8 +329,8 @@
         ]
       },
       {
-        "adresse": "0xb8d6E96387e099f91CD972d9fDEb16F804A45ac0",
-        "nom": "Transfer",
+        "address": "0xb8d6E96387e099f91CD972d9fDEb16F804A45ac0",
+        "name": "Transfer",
         "args": [
           "0x179F7c1d4B351303f487A86340B0911ACd41A0c3",
           "0x101F443B4d1b059569D643917553c771E1b9663E",
@@ -338,8 +338,8 @@
         ]
       },
       {
-        "adresse": "0x939731bADd5c55070f563CD0a5293e835586C91F",
-        "nom": "Transfer",
+        "address": "0x939731bADd5c55070f563CD0a5293e835586C91F",
+        "name": "Transfer",
         "args": [
           "0x36145Dd3E3b8f5dFa4b4044B1d80Ee5c5b9f356a",
           "0x179F7c1d4B351303f487A86340B0911ACd41A0c3",
@@ -347,8 +347,8 @@
         ]
       },
       {
-        "adresse": "0x179F7c1d4B351303f487A86340B0911ACd41A0c3",
-        "nom": "Swap",
+        "address": "0x179F7c1d4B351303f487A86340B0911ACd41A0c3",
+        "name": "Swap",
         "args": [
           "0x101F443B4d1b059569D643917553c771E1b9663E",
           "0x101F443B4d1b059569D643917553c771E1b9663E",
@@ -360,8 +360,8 @@
         ]
       },
       {
-        "adresse": "0x48660bD73791264D1cED1b3451e313a85d58c15b",
-        "nom": "Transfer",
+        "address": "0x48660bD73791264D1cED1b3451e313a85d58c15b",
+        "name": "Transfer",
         "args": [
           "0x3D7C07FA75E7FdD5d9b019Ad45102e0f11B5D9d9",
           "0x36145Dd3E3b8f5dFa4b4044B1d80Ee5c5b9f356a",
@@ -369,8 +369,8 @@
         ]
       },
       {
-        "adresse": "0xb8d6E96387e099f91CD972d9fDEb16F804A45ac0",
-        "nom": "Transfer",
+        "address": "0xb8d6E96387e099f91CD972d9fDEb16F804A45ac0",
+        "name": "Transfer",
         "args": [
           "0x101F443B4d1b059569D643917553c771E1b9663E",
           "0x3D7C07FA75E7FdD5d9b019Ad45102e0f11B5D9d9",
@@ -378,8 +378,8 @@
         ]
       },
       {
-        "adresse": "0x3D7C07FA75E7FdD5d9b019Ad45102e0f11B5D9d9",
-        "nom": "Swap",
+        "address": "0x3D7C07FA75E7FdD5d9b019Ad45102e0f11B5D9d9",
+        "name": "Swap",
         "args": [
           "0x101F443B4d1b059569D643917553c771E1b9663E",
           "0x36145Dd3E3b8f5dFa4b4044B1d80Ee5c5b9f356a",
@@ -391,8 +391,8 @@
         ]
       },
       {
-        "adresse": "0x48660bD73791264D1cED1b3451e313a85d58c15b",
-        "nom": "Transfer",
+        "address": "0x48660bD73791264D1cED1b3451e313a85d58c15b",
+        "name": "Transfer",
         "args": [
           "0x36145Dd3E3b8f5dFa4b4044B1d80Ee5c5b9f356a",
           "0xd8b0f8795141a0B2736BeF452726A39d55638f40",
@@ -400,8 +400,8 @@
         ]
       },
       {
-        "adresse": "0xd8b0f8795141a0B2736BeF452726A39d55638f40",
-        "nom": "Transfer",
+        "address": "0xd8b0f8795141a0B2736BeF452726A39d55638f40",
+        "name": "Transfer",
         "args": [
           "0x0000000000000000000000000000000000000000",
           "0x36145Dd3E3b8f5dFa4b4044B1d80Ee5c5b9f356a",
@@ -409,8 +409,8 @@
         ]
       },
       {
-        "adresse": "0xd8b0f8795141a0B2736BeF452726A39d55638f40",
-        "nom": "TokenWrap",
+        "address": "0xd8b0f8795141a0B2736BeF452726A39d55638f40",
+        "name": "TokenWrap",
         "args": [
           "0x36145Dd3E3b8f5dFa4b4044B1d80Ee5c5b9f356a",
           "0x36145Dd3E3b8f5dFa4b4044B1d80Ee5c5b9f356a",
@@ -419,8 +419,8 @@
         ]
       },
       {
-        "adresse": "0xd8b0f8795141a0B2736BeF452726A39d55638f40",
-        "nom": "Transfer",
+        "address": "0xd8b0f8795141a0B2736BeF452726A39d55638f40",
+        "name": "Transfer",
         "args": [
           "0x36145Dd3E3b8f5dFa4b4044B1d80Ee5c5b9f356a",
           "0xadEe31407e2AdcA6B0f25Bd039DCe047B80AfAde",
@@ -428,8 +428,8 @@
         ]
       },
       {
-        "adresse": "0x36145Dd3E3b8f5dFa4b4044B1d80Ee5c5b9f356a",
-        "nom": "Delivered",
+        "address": "0x36145Dd3E3b8f5dFa4b4044B1d80Ee5c5b9f356a",
+        "name": "Delivered",
         "args": [
           "0x88dfa8f10c72b4c6bf0da58e71b147193e81dd8369ba54c3d85694d95283be8c",
           "0xadEe31407e2AdcA6B0f25Bd039DCe047B80AfAde",
@@ -443,7 +443,7 @@
   "measured_applied_rate": 1.4687997528795362,
   "measured_gap_to_reference_bps": -7.86,
   "balances_after": {
-    "heure": "2026-10-20T09:56:40.565Z",
+    "time": "2026-10-20T09:56:40.565Z",
     "payer_wEURX": "2000.0",
     "payer_EURX": "500.0",
     "adapter_lock_EURX": "6500.0",

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0
-// Seam witness (U2.EN-ids, unit B0): examples/corridor-fx/live-pass.mjs calls vlei/attester/attester.mjs, and no other
+// Seam witness: examples/corridor-fx/live-pass.mjs calls vlei/attester/attester.mjs, and no other
 // test checks that both sides name the same keys (vlei-pass.test.mjs imports only the ABIs; attester.test.mjs needs
 // anvil, forge and the KERI ecosystem). This test reads both files as they are STAGED (the index blobs, never the working
 // copy) and never imports the attester. Three contracts:
@@ -39,12 +39,13 @@ import { fileURLToPath } from 'node:url';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const LIVE_PASS = 'examples/corridor-fx/live-pass.mjs';
 const ATTESTER = 'vlei/attester/attester.mjs';
-/** The export live-pass calls (PLAN 3.4: attester() at attester.mjs:169). */
+/** The attester export live-pass calls for each attestation: attester(), whose one parameter is an object. */
 const ATTEST_FN = 'attester';
-/** The keys live-pass reads on an attestation result before anything else (PLAN 3.4: the result key is `report`;
- *  `signed` tells whether a proof exists). Each must be a key of every return of attester(). */
+/** The keys live-pass reads on an attestation result before anything else: `report`, the attester's report, and
+ *  `signed`, whether a proof exists. Each must be a key of every return of attester(). */
 const RESULT_KEYS = ['signed', 'report'];
-/** The functions through which live-pass reaches attester() (PLAN 3.4): the walk back from the call must reach all. */
+/** The functions through which live-pass reaches attester() (attestInCache, called by vleiPayer and vleiBeneficiary):
+ *  the walk back from the call must reach all. */
 const CALLERS = ['attestInCache', 'vleiPayer', 'vleiBeneficiary'];
 
 // ── reading the index ──────────────────────────────────────────────────────────────────────────────────────────
@@ -425,7 +426,7 @@ test('every key live-pass passes to attester() is a name attester() destructures
 test('the keys live-pass reads on an attestation result are keys of every return of attester()', () => {
   const s = realSeam();
   for (const key of RESULT_KEYS) {
-    assert.ok(s.reads[key] > 0, `${LIVE_PASS} reads no .${key}: this test's result keys (PLAN 3.4) are stale`);
+    assert.ok(s.reads[key] > 0, `${LIVE_PASS} reads no .${key}: this test's RESULT_KEYS are stale`);
   }
   assert.deepEqual(names(s.resultMissing), [], `${ATTEST_FN}() at ${where(s.att, s.contract.at)} has returns without `
     + `${names(s.resultMissing).length} key(s) live-pass reads on its result: ${grouped(s.resultMissing, (r) => `missing in the return at ${where(s.att, r.at)}`)}`);

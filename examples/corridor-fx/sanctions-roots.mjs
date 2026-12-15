@@ -14,7 +14,7 @@ import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Contract, JsonRpcProvider, Wallet, id } from 'ethers';
-import { appeler, fournisseur } from './txutil.mjs';
+import { callTx, providerFor } from './txutil.mjs';
 import { cleDepuis } from './key-file.mjs';
 
 export { cleDepuis };
@@ -98,7 +98,7 @@ async function main() {
     if (arg('--key-from')) key = cleDepuis(arg('--key-from'));
     else { try { key = env('PUBLISHER_PRIVATE_KEY'); } catch { key = env('DEPLOYER_PRIVATE_KEY'); } }
     for (const c of cs) {
-      const w = new Wallet(key, fournisseur(c.tx, { ...process.env, [c.rpc]: rpcFor(c) }));
+      const w = new Wallet(key, providerFor(c.tx, { ...process.env, [c.rpc]: rpcFor(c) }));
       const reg = new Contract(c.registry, ABI, w);
       const cur = await reg.current(listId);
       if (!shouldPublish(cur.listVersion, version)) { console.log(`${c.name}: already at version ${cur.listVersion}, nothing sent`); continue; }
@@ -106,7 +106,7 @@ async function main() {
         throw new Error(`${c.name}: simulation of publish reverts (${e.shortMessage || e.message}); signer ${w.address}, publisher ${await reg.publisher()}`);
       }
       // Sepolia prices code creation very high, but a publication is plain storage: wide fixed limit.
-      const receipt = await appeler(w, c.tx, reg, 'publish', [listId, root, version], { delaiMs: 240_000, gasLimit: 300_000n });
+      const receipt = await callTx(w, c.tx, reg, 'publish', [listId, root, version], { timeoutMs: 240_000, gasLimit: 300_000n });
       console.log(`${c.name}: root published (version ${version}), tx ${receipt.hash}, block ${receipt.blockNumber}`);
     }
   } else if (mode !== 'guard') { console.error('usage: guard | publish'); process.exit(2); }

@@ -10,8 +10,8 @@ import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { keccak256, toUtf8Bytes } from 'ethers';
 
-const ICI = dirname(fileURLToPath(import.meta.url));
-export const DOSSIER_TERMES = join(ICI, 'reliance-terms');
+const HERE = dirname(fileURLToPath(import.meta.url));
+export const TERMS_DIR = join(HERE, 'reliance-terms');
 export const ALLOCATIONS = { 1: 'relying party', 2: 'verifier', 3: 'issuer chain', 4: 'shared (described in the document)' };
 
 export function canonical(v) {
@@ -28,16 +28,16 @@ export function termsValues(doc) {
 }
 
 /** The document of the folder whose hash is `termsHash`, or null: a hash is looked up, never assumed. */
-export function findTerms(termsHash, dossier = DOSSIER_TERMES) {
-  for (const f of readdirSync(dossier).filter((n) => n.endsWith('.json'))) {
-    const doc = JSON.parse(readFileSync(join(dossier, f), 'utf8'));
+export function findTerms(termsHash, dir = TERMS_DIR) {
+  for (const f of readdirSync(dir).filter((n) => n.endsWith('.json'))) {
+    const doc = JSON.parse(readFileSync(join(dir, f), 'utf8'));
     try { if (termsValues(doc).termsHash === termsHash) return { file: f, doc }; } catch { /* not a terms document */ }
   }
   return null;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const doc = JSON.parse(readFileSync(process.argv[2] || join(DOSSIER_TERMES, 'demo-terms.json'), 'utf8'));
+  const doc = JSON.parse(readFileSync(process.argv[2] || join(TERMS_DIR, 'demo-terms.json'), 'utf8'));
   const v = termsValues(doc);
   console.log(`TERMS_HASH=${v.termsHash}\nALLOCATION=${v.allocation}\nDISPUTE_REF=${v.disputeRef}`);
 }

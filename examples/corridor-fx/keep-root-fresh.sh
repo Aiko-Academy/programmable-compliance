@@ -16,8 +16,8 @@ LOG=${LOG:-$HOME/Library/Logs/pc-sanctions-root.log}
 export ROOT KEY_FROM NODE LOG
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
-etat="$("$NODE" examples/corridor-fx/sanctions-roots.mjs guard --expected "$ROOT" 2>>"$LOG" | tail -1)"
-read -r age version <<<"$(printf '%s' "$etat" | "$NODE" -e '
+state="$("$NODE" examples/corridor-fx/sanctions-roots.mjs guard --expected "$ROOT" 2>>"$LOG" | tail -1)"
+read -r age version <<<"$(printf '%s' "$state" | "$NODE" -e '
 let s = ""; process.stdin.on("data", d => s += d).on("end", () => {
   try {
     const j = JSON.parse(s), t = Math.floor(Date.now() / 1000);

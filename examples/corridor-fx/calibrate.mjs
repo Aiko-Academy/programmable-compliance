@@ -19,8 +19,8 @@ import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Wallet, Contract, formatUnits, formatEther, parseEther } from 'ethers';
-import { garantirPaireEnJetonsDeBase, garantirPoolEnJetonsDeBase } from './pool-base-guard.mjs';
-import { fournisseur, appeler, envoyer } from './txutil.mjs';
+import { ensurePairInBaseTokens, ensurePoolInBaseTokens } from './pool-base-guard.mjs';
+import { providerFor, callTx, sendTx } from './txutil.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const toolkit = join(here, '..', '..');
@@ -72,7 +72,7 @@ const sqrtBig = (x) => { // integer babylonian square root on bigint
   return z;
 };
 
-const provider = fournisseur('arbitrum');   // fallback list ; sends by txutil (a delay that fails, never a pending wait)
+const provider = providerFor('arbitrum');   // fallback list ; sends by txutil (a delay that fails, never a pending wait)
 const deployer = new Wallet(DEPLOYER_KEY, provider);
 
 // sqrtPriceX96 = sqrt(poolPrice) * 2^96, computed in integers: sqrt(poolPrice * 2^192)
@@ -90,11 +90,11 @@ async function main() {
   // 1. the targeted pair (EURX, SGDX) is made of no wrap (underlying() read on the chain + the tracker's wraps);
   // 2. if a pool already exists at this step, its token0/token1 re-read on the chain are too.
   const tr = JSON.parse(readFileSync(join(toolkit, 'test-layerzero', 'deployments-leg', 'fx-corridor.json'), 'utf8'));
-  const wrapsConnus = [tr.destination.contracts.wEURX_reception_PolicyWrapper, tr.destination.contracts.wSGDX_delivery_PolicyWrapper];
-  await garantirPaireEnJetonsDeBase({ provider, tokenA: token0, tokenB: token1, wrapsConnus });
-  const poolExistant = await new Contract('0x248AB79Bbb9bC29bB72f7Cd42F17e054Fc40188e', FACTORY_ABI, provider).getPool(token0, token1, FEE);
-  if (poolExistant !== '0x0000000000000000000000000000000000000000') {
-    await garantirPoolEnJetonsDeBase({ provider, pool: poolExistant, wrapsConnus });
+  const knownWraps = [tr.destination.contracts.wEURX_reception_PolicyWrapper, tr.destination.contracts.wSGDX_delivery_PolicyWrapper];
+  await ensurePairInBaseTokens({ provider, tokenA: token0, tokenB: token1, knownWraps });
+  const existingPool = await new Contract('0x248AB79Bbb9bC29bB72f7Cd42F17e054Fc40188e', FACTORY_ABI, provider).getPool(token0, token1, FEE);
+  if (existingPool !== '0x0000000000000000000000000000000000000000') {
+    await ensurePoolInBaseTokens({ provider, pool: existingPool, knownWraps });
   }
   log('guard pool in base tokens : OK (pair and existing pool)');
 
@@ -106,7 +106,7 @@ async function main() {
   // 1. create + initialise the fresh pool at the reference price
   const npmD = new Contract(NPM, NPM_ABI, deployer);
   log('creation + initialisation of the 0.01 % fee pool at the reference price...');
-  await appeler(deployer, 'arbitrum', npmD, 'createAndInitializePoolIfNecessary', [token0, token1, FEE, sqrtPriceX96], { gasLimit: 5_000_000n });
+  await callTx(deployer, 'arbitrum', npmD, 'createAndInitializePoolIfNecessary', [token0, token1, FEE, sqrtPriceX96], { gasLimit: 5_000_000n });
   // pool address
   const factory = new Contract('0x248AB79Bbb9bC29bB72f7Cd42F17e054Fc40188e', FACTORY_ABI, provider);
   const pool = await factory.getPool(token0, token1, FEE);
@@ -125,20 +125,20 @@ async function main() {
     const eth = await provider.getBalance(wallet.address);
     if (eth < parseEther('0.01')) {
       log(`  gas funding 0.02 ETH (balance ${formatEther(eth)})...`);
-      await envoyer(deployer, 'arbitrum', { to: wallet.address, value: parseEther('0.02') }, { libelle: 'gas funding', gasLimit: 100_000n });
+      await sendTx(deployer, 'arbitrum', { to: wallet.address, value: parseEther('0.02') }, { label: 'gas funding', gasLimit: 100_000n });
     }
     // demo tokens : the deployer mints EURX+SGDX to the LP (public mint of the TokenRep)
     log(`  mint ${formatUnits(AMT, 18)} EURX + ${formatUnits(AMT, 18)} SGDX to ${lp.label}...`);
-    await appeler(deployer, 'arbitrum', eurxD, 'mint', [wallet.address, AMT]);
-    await appeler(deployer, 'arbitrum', sgdxD, 'mint', [wallet.address, AMT]);
+    await callTx(deployer, 'arbitrum', eurxD, 'mint', [wallet.address, AMT]);
+    await callTx(deployer, 'arbitrum', sgdxD, 'mint', [wallet.address, AMT]);
     // approvals + mint of the concentrated position (signed by the LP)
     const eurxL = new Contract(EURX, ERC20, wallet);
     const sgdxL = new Contract(SGDX, ERC20, wallet);
-    await appeler(wallet, 'arbitrum', eurxL, 'approve', [NPM, AMT]);
-    await appeler(wallet, 'arbitrum', sgdxL, 'approve', [NPM, AMT]);
+    await callTx(wallet, 'arbitrum', eurxL, 'approve', [NPM, AMT]);
+    await callTx(wallet, 'arbitrum', sgdxL, 'approve', [NPM, AMT]);
     const npmL = new Contract(NPM, NPM_ABI, wallet);
     const deadline = Math.floor(Date.now() / 1000) + 600;
-    const rc = await appeler(wallet, 'arbitrum', npmL, 'mint', [{
+    const rc = await callTx(wallet, 'arbitrum', npmL, 'mint', [{
       token0, token1, fee: FEE, tickLower, tickUpper,
       amount0Desired: AMT, amount1Desired: AMT, amount0Min: 0n, amount1Min: 0n,
       recipient: wallet.address, deadline,

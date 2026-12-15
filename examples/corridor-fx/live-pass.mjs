@@ -45,9 +45,9 @@ import {
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, existsSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { fournisseur, avecEssais, envoyer } from './txutil.mjs';
+import { providerFor, withRetries, sendTx } from './txutil.mjs';
 import { eurxForWrap, eurxForTwoPasses, wrapRefusal } from './wrap-guard.mjs';
-import { attester as attestVlei, PROOF_ABI, POLICY_ABI as VLEI_ABI, partie as partyVlei, cleLei as leiKey } from '../../vlei/attester/attester.mjs';
+import { attester as attestVlei, PROOF_ABI, POLICY_ABI as VLEI_ABI, party as partyVlei, leiKey } from '../../vlei/attester/attester.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const toolkit = join(here, '..', '..');
@@ -60,7 +60,7 @@ const ORG = idOf('node');
 const fmt = (x) => formatUnits(x, 18);
 const log = (m) => console.log(m);
 
-function chargerEnv() {
+function loadEnv() {
   const dir = process.env.PC_ENV_DIR || toolkit;
   for (const f of ['.env', '.env.local']) {
     try {
@@ -71,7 +71,17 @@ function chargerEnv() {
     } catch { /* file absent */ }
   }
 }
-function key(name) { const v = process.env[name]; if (!v) throw new Error(`variable ${name} not found (read by name)`); return v; }
+/** The private key in the variable `name` of `env`, an object of loaded variables (never the process environment itself).
+ *  Every variable read here holds a private key: it reaches a wallet only as 0x and 64 hex digits, as loaded, untrimmed.
+ *  A missing, empty or malformed value throws an Error that names the variable and carries no part of the value (no cause,
+ *  no value field), so no library error can echo a key to stderr and the launcher's relay. */
+export function keyFrom(name, env) {
+  const v = env?.[name];
+  if (v === undefined || v === null || v === '') throw new Error(`variable ${name} not found (read by name)`);
+  if (typeof v !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(v)) throw new Error(`variable ${name} is not a private key (0x and 64 hex digits expected; its value is not shown)`);
+  return v;
+}
+function key(name) { return keyFrom(name, process.env); }
 
 const ERC20 = [
   'function balanceOf(address) view returns (uint256)', 'function mint(address,uint256)', 'function approve(address,uint256) returns (bool)',
@@ -138,9 +148,9 @@ export function reason(data) {
 }
 
 function ctx() {
-  chargerEnv();
+  loadEnv();
   const tr = JSON.parse(readFileSync(TRACKER, 'utf8'));
-  const sep = fournisseur('sepolia'), arb = fournisseur('arbitrum');
+  const sep = providerFor('sepolia'), arb = providerFor('arbitrum');
   const s = tr.source.contracts, d = tr.destination.contracts;
   const w = (name, p) => new Wallet(key(name), p);
   const node = new Wallet(key('NODE_DEMO_KEY'));
@@ -161,8 +171,8 @@ function ctx() {
     quoter: new Contract(tr.destination.uniswapV3Canonical.QuoterV2, QUOTER, arb),
   };
   // vLEI: active only if the policy is installed on BOTH wrappers; otherwise no field is read and nothing changes
-  c.vleiActif = withVlei(c);
-  if (c.vleiActif) {
+  c.vleiActive = withVlei(c);
+  if (c.vleiActive) {
     c.vleiSrc = new Contract(s.VleiAttestationPolicy, VLEI_ABI, sep);
     c.vleiDst = new Contract(d.VleiAttestationPolicy, VLEI_ABI, arb);
     c.vleiPayerParty = process.env.PC_VLEI_PAYER || 'fi-fr-payeur';
@@ -172,42 +182,40 @@ function ctx() {
       beneficiary: process.env.PC_VLEI_LEI_BENEFICIARY || partyVlei('fi-sg1-beneficiaire').lei,
     };
     c.vleiCache = new Map();
-    c.vleiDerniers = {};
+    c.vleiLatest = {};
   }
-  if (MODE !== 'fonds') {
-    if (c.walletPayer.address.toLowerCase() !== c.payer.toLowerCase()) throw new Error('BANK_FR_PRIVATE_KEY does not derive the payer of the tracker: refusal');
-    if (c.walletBenef.address.toLowerCase() !== c.benef.toLowerCase()) throw new Error('BANK_SG1_PRIVATE_KEY does not derive the beneficiary of the tracker: refusal');
-  }
+  if (c.walletPayer.address.toLowerCase() !== c.payer.toLowerCase()) throw new Error('BANK_FR_PRIVATE_KEY does not derive the payer of the tracker: refusal');
+  if (c.walletBenef.address.toLowerCase() !== c.benef.toLowerCase()) throw new Error('BANK_SG1_PRIVATE_KEY does not derive the beneficiary of the tracker: refusal');
   return c;
 }
 
 /** An attestation item signed by the node's key, on the digest the seal READS itself (the contract is the source of truth). */
-async function item(sealContrat, signataire, { uetr, code, cdh, ref, ts }) {
+async function item(sealContract, signer, { uetr, code, cdh, ref, ts }) {
   const sig = [uetr, code, true, cdh, ref, ts];
-  const digest = await sealContrat.digest(sig);
-  const s = new SigningKey(signataire.privateKey).sign(digest);
-  return [0, ORG, sig, s.r, s.s, zeroPadValue(signataire.address, 32), zeroPadValue(toBeHex(s.v), 32)];
+  const digest = await sealContract.digest(sig);
+  const s = new SigningKey(signer.privateKey).sign(digest);
+  return [0, ORG, sig, s.r, s.s, zeroPadValue(signer.address, 32), zeroPadValue(toBeHex(s.v), 32)];
 }
 export const enc = (items) => AbiCoder.defaultAbiCoder().encode([ITEMS], [items]);
 /** The extended context: the SAME items array, followed by the vLEI proof (policies already installed read the array alone). */
 export const encVlei = (items, proof) => AbiCoder.defaultAbiCoder().encode([ITEMS, PROOF_ABI], [items, proof]);
 
 /** Attestation of the SOURCE leg (exact): payer to adapter, EUR amount. With `proof` (vLEI), the extended context. */
-async function attSource(c, uetr, de, vers, amount, ts, extra = [], proof = null) {
+async function attSource(c, uetr, from, to, amount, ts, extra = [], proof = null) {
   const items = [];
   for (const code of CODES) {
-    const cdh = await c.bindSrc.commitment(uetr, de, vers, amount, c.wSrc.target, code);
+    const cdh = await c.bindSrc.commitment(uetr, from, to, amount, c.wSrc.target, code);
     items.push(await item(c.sealSrc, c.node, { uetr, code, cdh, ref: '0x' + '00'.repeat(32), ts }));
   }
   const all = [...items, ...extra]; // the ZK items (kind 2) follow the signed items, in the SAME array
   return proof ? encVlei(all, proof) : enc(all);
 }
 /** Attestation of the ARRIVAL leg (range): composer to beneficiary, wSGDX. With `proof` (vLEI), the extended context. */
-async function attArrival(c, uetr, vers, minOut, maxOut, ts, extra = [], proof = null) {
+async function attArrival(c, uetr, to, minOut, maxOut, ts, extra = [], proof = null) {
   const ref = await c.bindDst.rangeRef(minOut, maxOut);
   const items = [];
   for (const code of CODES) {
-    const cdh = await c.bindDst.rangeCommitment(uetr, c.composer.target, vers, ref, c.wSgd.target, code);
+    const cdh = await c.bindDst.rangeCommitment(uetr, c.composer.target, to, ref, c.wSgd.target, code);
     items.push(await item(c.sealDst, c.node, { uetr, code, cdh, ref, ts }));
   }
   const all = [...items, ...extra];
@@ -220,14 +228,14 @@ async function poolsPivot(c) {
   if (c.poolsPivot) return c.poolsPivot;
   const f = new Contract(c.tr.destination.uniswapV3Canonical.UniswapV3Factory, ['function getPool(address,address,uint24) view returns (address)'], c.arb);
   const usdx = new Contract(c.d.USDX_pivot_TokenRep, ERC20, c.arb);
-  const eurusd = await avecEssais(() => f.getPool(c.d.EURX_reception_TokenRep, c.d.USDX_pivot_TokenRep, 100), { label: 'pivot pool' });
-  const usdsgd = await avecEssais(() => f.getPool(c.d.USDX_pivot_TokenRep, c.d.SGDX_delivery_TokenRep, 100), { label: 'pivot pool' });
+  const eurusd = await withRetries(() => f.getPool(c.d.EURX_reception_TokenRep, c.d.USDX_pivot_TokenRep, 100), { label: 'pivot pool' });
+  const usdsgd = await withRetries(() => f.getPool(c.d.USDX_pivot_TokenRep, c.d.SGDX_delivery_TokenRep, 100), { label: 'pivot pool' });
   c.poolsPivot = { usdx, eurusd, usdsgd };
   return c.poolsPivot;
 }
 
-async function soldes(c) {
-  const r = async (f) => avecEssais(f, { label: 'balance read' });
+async function readBalances(c) {
+  const r = async (f) => withRetries(f, { label: 'balance read' });
   const pv = await poolsPivot(c);
   return {
     time: new Date().toISOString(),
@@ -241,7 +249,7 @@ async function soldes(c) {
     usdsgd_USDX: await r(() => pv.usdx.balanceOf(pv.usdsgd)), usdsgd_SGDX: await r(() => c.sgdx.balanceOf(pv.usdsgd)),
   };
 }
-const lisible = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === 'bigint' ? fmt(v) : v]));
+const readable = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === 'bigint' ? fmt(v) : v]));
 
 // The map of the service shows each transaction as it lands and the balances under the level (owner, 2026-11-11): a
 // result made by track() prints one line per leg it records (PC_TX={...}) and one per balance read it stores
@@ -358,7 +366,7 @@ async function vleiPayer(c, uetr, { party: party = c.vleiPayerParty, amount = AM
   const r = await attestInCache(c, `payer|${party}|${wallet}|${uetr}|${amount}|${expectedLei}`, {
     name: party, chainId: c.tr.source.chainId, wallet, asset: c.wSrc.target, policy: c.vleiSrc, uetr, amount, decimals: 18, assetSymbol: 'EURX', expectedLei: expectedLei,
   });
-  c.vleiDerniers.payer = r;
+  c.vleiLatest.payer = r;
   return r;
 }
 /** The beneficiary (controlled party of the arrival wrapper): its presentation, its linkage, its LEI against the LEI expected by FI FR. */
@@ -366,7 +374,7 @@ async function vleiBeneficiary(c, uetr, { party: party = c.vleiBeneficiaryParty,
   const r = await attestInCache(c, `beneficiary|${party}|${wallet}|${uetr}|${expectedLei}`, {
     name: party, chainId: c.tr.destination.chainId, wallet, asset: c.wSgd.target, policy: c.vleiDst, uetr, assetSymbol: 'SGDX', expectedLei: expectedLei,
   });
-  c.vleiDerniers.beneficiary = r;
+  c.vleiLatest.beneficiary = r;
   return r;
 }
 const kycEntry = (r, control) => ({
@@ -384,9 +392,9 @@ async function vleiPrecheck(c, chain, { subject, from, to, amount, context }) {
 const preState = (x) => (x.ok ? 'Continue' : x.reason);
 /** The source with the payer's proof when vLEI is active (an attester refusal stops everything: nothing is sent). */
 async function payerProofIfVlei(c, uetr, amount = AMOUNT) {
-  if (!c.vleiActif) return null;
+  if (!c.vleiActive) return null;
   const p = await vleiPayer(c, uetr, { amount });
-  if (!p.signed) throw Object.assign(new Error(`payer vLEI refused (${p.report.party}): ${p.report.reasons.join(' ; ')}; nothing is sent`), { refusVlei: p.report });
+  if (!p.signed) throw Object.assign(new Error(`payer vLEI refused (${p.report.party}): ${p.report.reasons.join(' ; ')}; nothing is sent`), { vleiRefusal: p.report });
   return p.proof;
 }
 async function attSourceControlled(c, uetr, amount, ts, extra = []) {
@@ -426,10 +434,14 @@ async function kycCp(c, { uetr, minOut, maxOut, amount = AMOUNT, payerParty = c.
   out.ok = true;
   return out;
 }
+/** The text showKyc prints after « KYC_CP by <FI> on <FI> : » for one kyc_cp entry: the verdict word (OK, or REFUSAL, never
+ *  the map's evaluation-refusal word), party, LEIs, role, TEL status and reasons; « not played » when the control was not played. */
+export function kycLine(x) {
+  return x ? `${x.verdict ? 'OK' : 'REFUSAL'} (${x.party}, LEI ${x.presented_lei} / expected ${x.expected_lei}, ${x.role} ${x.roleTitle || ''}, TEL ${x.telStatus})${x.reasons.length ? ' : ' + x.reasons.join(' ; ') : ''}` : 'not played';
+}
 function showKyc(k) {
-  const l = (x) => (x ? `${x.verdict ? 'OK' : 'REFUS'} (${x.party}, LEI ${x.presented_lei} / expected ${x.expected_lei}, ${x.role} ${x.roleTitle || ''}, TEL ${x.telStatus})${x.reasons.length ? ' : ' + x.reasons.join(' ; ') : ''}` : 'not played');
-  log(`KYC_CP by FI SG1 on FI FR : ${l(k.kyc_cp.by_fi_sg1_on_fi_fr)}`);
-  log(`KYC_CP by FI FR on FI SG1 : ${l(k.kyc_cp.by_fi_fr_on_fi_sg1)}`);
+  log(`KYC_CP by FI SG1 on FI FR : ${kycLine(k.kyc_cp.by_fi_sg1_on_fi_fr)}`);
+  log(`KYC_CP by FI FR on FI SG1 : ${kycLine(k.kyc_cp.by_fi_fr_on_fi_sg1)}`);
   log(`vLEI precheck (runFor): source ${k.precheck.source} ; arrival ${k.precheck.arrival}`);
 }
 const VLEI_IFACE = new Interface(VLEI_ABI);
@@ -462,13 +474,13 @@ export function relianceVlei(receipt, policy, chain, report) {
 }
 /** The `vlei` entry of a result: policies, attester, both parties' reports, KYC_CP and whatever the caller adds. */
 function vleiSummary(c, kyc, extra = {}) {
-  const p = kyc ? kyc.payer : c.vleiDerniers.payer, b = kyc ? kyc.beneficiary : c.vleiDerniers.beneficiary;
-  const un = p || b;
+  const p = kyc ? kyc.payer : c.vleiLatest.payer, b = kyc ? kyc.beneficiary : c.vleiLatest.beneficiary;
+  const one = p || b;
   return {
     warning: 'pinned TEST root (not GLEIF), fictional LEIs prefixed DEMO',
     source_policy: c.s.VleiAttestationPolicy, arrival_policy: c.d.VleiAttestationPolicy,
     attester: (p && p.report.attester) || (b && b.report.attester) || new Wallet(key('VLEI_ATTESTER_PRIVATE_KEY')).address,
-    pinned_root: un ? un.report.pinnedRoot : null,
+    pinned_root: one ? one.report.pinnedRoot : null,
     payer: p ? p.report : null, beneficiary: b ? b.report : null,
     kyc_cp: kyc ? kyc.kyc_cp : { by_fi_sg1_on_fi_fr: p ? kycEntry(p, CTL_SG1_ON_FR) : null, by_fi_fr_on_fi_sg1: b ? kycEntry(b, CTL_FR_ON_SG1) : null },
     ...extra,
@@ -483,7 +495,7 @@ function vleiSummary(c, kyc, extra = {}) {
 // vLEI active: the node's control BECOMES the vLEI verification. It first checks the counterparty (KYC_CP on the payer), then
 // its client (vLEI presentation, linkage of wallet `address`, expected LEI); a refusal by the attester = no signature.
 async function beneficiaryNodeControl(c, address, uetr) {
-  if (c.vleiActif) {
+  if (c.vleiActive) {
     const p = await vleiPayer(c, uetr);
     if (!p.signed) return { ok: false, reason: `beneficiary node: KYC_CP on the payer refused (${p.report.reasons.join(' ; ')}), attestation not signed`, vlei: p };
     const r = await vleiBeneficiary(c, uetr, { wallet: address });
@@ -497,18 +509,18 @@ async function beneficiaryNodeControl(c, address, uetr) {
   if (!(await creds.isValid(ccid, idOf('KYB')))) return { ok: false, reason: `beneficiary node: ${address} has no valid KYB credential, attestation not signed` };
   return { ok: true, ccid };
 }
-async function attArrivalControlled(c, uetr, vers, minOut, maxOut, ts, extra = []) {
-  const ctl = await beneficiaryNodeControl(c, vers, uetr);
-  if (!ctl.ok) throw Object.assign(new Error(ctl.reason), { refusNoeud: ctl.reason });
-  return attArrival(c, uetr, vers, minOut, maxOut, ts, extra, ctl.vlei ? ctl.vlei.proof : null);
+async function attArrivalControlled(c, uetr, to, minOut, maxOut, ts, extra = []) {
+  const ctl = await beneficiaryNodeControl(c, to, uetr);
+  if (!ctl.ok) throw Object.assign(new Error(ctl.reason), { nodeRefusal: ctl.reason });
+  return attArrival(c, uetr, to, minOut, maxOut, ts, extra, ctl.vlei ? ctl.vlei.proof : null);
 }
 
 function newUetr() { return keccak256(AbiCoder.defaultAbiCoder().encode(['uint256', 'string'], [Date.now(), 'corridor-fx'])).slice(0, 34); }
 
 // ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 async function modeFunds(c) {
-  const before = await soldes(c);
-  log(JSON.stringify(lisible(before), null, 2));
+  const before = await readBalances(c);
+  log(JSON.stringify(readable(before), null, 2));
   const reserveNeed = AMOUNT * 2n; // one compliant pass (consumed) and one return pass (given back)
   const missing = reserveNeed > before.arrival_reserve_EURX ? reserveNeed - before.arrival_reserve_EURX : 0n;
   log(`arrival reserve at ${fmt(before.arrival_reserve_EURX)} EURX, target ${fmt(reserveNeed)} : mint of ${fmt(missing)}`);
@@ -516,9 +528,9 @@ async function modeFunds(c) {
   const plainMissing = eurxForTwoPasses({ amount: AMOUNT, eurx: before.payer_EURX, weurx: before.payer_wEURX });
   log(`plain EURX to mint for the payer (a compliant pass, then a return pass): ${fmt(plainMissing)}`);
   if (!EXECUTE) return log('--dry : nothing is written');
-  if (missing > 0n) await envoyer(c.deployerArb, 'arbitrum', { to: c.eurxArb.target, data: c.eurxArb.interface.encodeFunctionData('mint', [c.d.RECV_ADAPTER_EUR, missing]) }, { label: 'mint of the arrival reserve' });
-  if (plainMissing > 0n) await envoyer(c.deployerSep, 'sepolia', { to: c.eurxSep.target, data: c.eurxSep.interface.encodeFunctionData('mint', [c.payer, plainMissing]) }, { label: 'mint of the payer EURX' });
-  log(JSON.stringify(lisible(await soldes(c)), null, 2));
+  if (missing > 0n) await sendTx(c.deployerArb, 'arbitrum', { to: c.eurxArb.target, data: c.eurxArb.interface.encodeFunctionData('mint', [c.d.RECV_ADAPTER_EUR, missing]) }, { label: 'mint of the arrival reserve' });
+  if (plainMissing > 0n) await sendTx(c.deployerSep, 'sepolia', { to: c.eurxSep.target, data: c.eurxSep.interface.encodeFunctionData('mint', [c.payer, plainMissing]) }, { label: 'mint of the payer EURX' });
+  log(JSON.stringify(readable(await readBalances(c)), null, 2));
 }
 
 // ───────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -558,7 +570,7 @@ async function arrivalLegs(c, hash) {
 /** Refuses, in --dry as in --execute, a pass whose wrap the payer cannot fund (wrap-guard.mjs): a reverted depositFor
  *  on Sepolia is not what a pass shows. `wrapAll`: the compliant pass wraps the whole amount. */
 async function requireEurxForWrap(c, amount, { wrapAll = false, read = null } = {}) {
-  const s = read || await soldes(c);
+  const s = read || await readBalances(c);
   const { needed, missing } = eurxForWrap({ amount, eurx: s.payer_EURX, weurx: s.payer_wEURX, wrapAll });
   if (missing > 0n) throw new Error(wrapRefusal(fmt(s.payer_EURX), fmt(needed)));
 }
@@ -569,8 +581,8 @@ async function ensureWrap(c, amount) {
   const a = await c.wSrc.balanceOf(c.payer);
   if (a >= amount) return null;
   const missing = amount - a;
-  await envoyer(c.walletPayer, 'sepolia', { to: eP.target, data: eP.interface.encodeFunctionData('approve', [c.wSrc.target, missing]) }, { label: 'approve for the wrap' });
-  return envoyer(c.walletPayer, 'sepolia', { to: wP.target, data: wP.interface.encodeFunctionData('depositFor', [c.payer, missing]) }, { label: 'depositFor (wrap)', gasLimit: 1_500_000n });
+  await sendTx(c.walletPayer, 'sepolia', { to: eP.target, data: eP.interface.encodeFunctionData('approve', [c.wSrc.target, missing]) }, { label: 'approve for the wrap' });
+  return sendTx(c.walletPayer, 'sepolia', { to: wP.target, data: wP.interface.encodeFunctionData('depositFor', [c.payer, missing]) }, { label: 'depositFor (wrap)', gasLimit: 1_500_000n });
 }
 
 /** The compliant pass. `payerParty`: the payer's vLEI record (the agent under mandate for mode `agent`); `file`: the result. */
@@ -583,26 +595,26 @@ async function modeCompliant(c, { payerParty = c.vleiPayerParty, file = 'live-re
   log(`route ${route} (direct ${fmt(direct)}, pivot ${fmt(pivot)}) ; expected output ${fmt(output)} SGDX ; rate ${rate.toFixed(6)} ; gap to the reference ${gapBps.toFixed(2)} bps ; floor ${fmt(minOut)}`);
   // vLEI: the two KYC_CP controls BEFORE the wrap; a refusal moves nothing, not even the payer's EURX (read-only in --dry too)
   let kyc = null, vleiUetr = null;
-  if (c.vleiActif) {
+  if (c.vleiActive) {
     vleiUetr = newUetr();
     kyc = await kycCp(c, { uetr: vleiUetr, minOut, maxOut, payerParty });
     showKyc(kyc);
     if (!kyc.ok) throw new Error(`${kyc.reason} ; no transaction`);
   }
-  const before = await soldes(c);
-  log(JSON.stringify(lisible(before), null, 2));
+  const before = await readBalances(c);
+  log(JSON.stringify(readable(before), null, 2));
   await requireEurxForWrap(c, AMOUNT, { wrapAll: true, read: before });
   if (!EXECUTE) return log('--dry : nothing is written');
 
-  const res = track({ schema: 2, pass: pass, amount_eur: fmt(AMOUNT), route, direct_quote: fmt(direct), pivot_quote: fmt(pivot), expected_applied_rate: rate, reference_sgd_per_eur: ref, gap_to_reference_bps: Number(gapBps.toFixed(2)), min_out: fmt(minOut), balances_before: lisible(before), legs: [] });
+  const res = track({ schema: 2, pass: pass, amount_eur: fmt(AMOUNT), route, direct_quote: fmt(direct), pivot_quote: fmt(pivot), expected_applied_rate: rate, reference_sgd_per_eur: ref, gap_to_reference_bps: Number(gapBps.toFixed(2)), min_out: fmt(minOut), balances_before: readable(before), legs: [] });
   const leg = (name, chain, receipt, extra = {}) => res.legs.push({ leg: name, chain: chain, tx: receipt.hash, block: receipt.blockNumber, status: receipt.status === 1 ? 'ok' : 'failure', ...extra });
 
   // 1. wrap: payer's approve then depositFor (a leg of the pass, no more hidden wrap)
   const eurxP = c.eurxSep.connect(c.walletPayer), wP = c.wSrc.connect(c.walletPayer);
   const wrapBefore = await c.wSrc.balanceOf(c.payer);
   if (process.env.PC_SKIP_WRAP) log('PC_SKIP_WRAP: wrap skipped (diagnostic only)');
-  else await envoyer(c.walletPayer, 'sepolia', { to: eurxP.target, data: eurxP.interface.encodeFunctionData('approve', [c.wSrc.target, AMOUNT]) }, { label: 'approve for the wrap' });
-  const rWrap = process.env.PC_SKIP_WRAP ? { hash: '0x', blockNumber: 0, status: 1 } : await envoyer(c.walletPayer, 'sepolia', { to: wP.target, data: wP.interface.encodeFunctionData('depositFor', [c.payer, AMOUNT]) }, { label: 'depositFor (wrap)', gasLimit: 1_500_000n });
+  else await sendTx(c.walletPayer, 'sepolia', { to: eurxP.target, data: eurxP.interface.encodeFunctionData('approve', [c.wSrc.target, AMOUNT]) }, { label: 'approve for the wrap' });
+  const rWrap = process.env.PC_SKIP_WRAP ? { hash: '0x', blockNumber: 0, status: 1 } : await sendTx(c.walletPayer, 'sepolia', { to: wP.target, data: wP.interface.encodeFunctionData('depositFor', [c.payer, AMOUNT]) }, { label: 'depositFor (wrap)', gasLimit: 1_500_000n });
   leg('wrap', 'sepolia', rWrap, { wEURX_before: fmt(wrapBefore), wEURX_after: fmt(await c.wSrc.balanceOf(c.payer)) });
 
   // 2. attestations and payload (with vLEI, the uetr is the one of the already-signed KYC_CP attestations)
@@ -655,8 +667,8 @@ async function modeCompliant(c, { payerParty = c.vleiPayerParty, file = 'live-re
     });
   }
   const p = param(c, composeMsg, AMOUNT);
-  const optionsGaz = process.env.PC_LZ_OPTIONS || '0x';
-  p.extraOptions = optionsGaz;
+  const gasOptions = process.env.PC_LZ_OPTIONS || '0x';
+  p.extraOptions = gasOptions;
   let fees;
   try {
     fees = await c.adapter.connect(c.walletPayer).quoteSend.staticCall(p, false, { gasLimit: 30_000_000n }); // called by the payer: the guard reads msg.sender
@@ -665,9 +677,9 @@ async function modeCompliant(c, { payerParty = c.vleiPayerParty, file = 'live-re
     throw e;
   }
   log(`native LayerZero fees: ${fmt(fees.nativeFee)} ETH`);
-  await envoyer(c.walletPayer, 'sepolia', { to: c.wSrc.target, data: c.wSrc.interface.encodeFunctionData('approve', [c.adapter.target, AMOUNT]) }, { label: 'adapter approve' });
-  await envoyer(c.walletPayer, 'sepolia', { to: c.adapter.target, data: c.adapter.interface.encodeFunctionData('stageContext', [srcAtt]), gasLimit: 9_000_000n }, { label: 'deposit of the source attestation', gasLimit: 9_000_000n });
-  const rSend = await envoyer(c.walletPayer, 'sepolia', { to: c.adapter.target, data: c.adapter.interface.encodeFunctionData('send', [p, [fees.nativeFee, 0n], c.payer]), value: fees.nativeFee, gasLimit: SEND_GAS }, { label: 'conditional send', gasLimit: SEND_GAS });
+  await sendTx(c.walletPayer, 'sepolia', { to: c.wSrc.target, data: c.wSrc.interface.encodeFunctionData('approve', [c.adapter.target, AMOUNT]) }, { label: 'adapter approve' });
+  await sendTx(c.walletPayer, 'sepolia', { to: c.adapter.target, data: c.adapter.interface.encodeFunctionData('stageContext', [srcAtt]), gasLimit: 9_000_000n }, { label: 'deposit of the source attestation', gasLimit: 9_000_000n });
+  const rSend = await sendTx(c.walletPayer, 'sepolia', { to: c.adapter.target, data: c.adapter.interface.encodeFunctionData('send', [p, [fees.nativeFee, 0n], c.payer]), value: fees.nativeFee, gasLimit: SEND_GAS }, { label: 'conditional send', gasLimit: SEND_GAS });
   const sent = rSend.logs.map((l) => { try { return c.adapter.interface.parseLog(l); } catch { return null; } }).find((x) => x && x.name === 'OFTSent');
   const guid = sent.args.guid;
   const wSrcI = new Interface(WRAP);
@@ -697,12 +709,12 @@ async function modeCompliant(c, { payerParty = c.vleiPayerParty, file = 'live-re
     res.delivered_wSGDX = fmt(delivered);
     const sgdBefore = await c.sgdx.balanceOf(c.benef);
     const wB = c.wSgd.connect(c.walletBenef);
-    const rUn = await envoyer(c.walletBenef, 'arbitrum', { to: wB.target, data: wB.interface.encodeFunctionData('withdrawTo', [c.benef, delivered]) }, { label: 'withdrawTo (unwrap)', gasLimit: 1_500_000n });
+    const rUn = await sendTx(c.walletBenef, 'arbitrum', { to: wB.target, data: wB.interface.encodeFunctionData('withdrawTo', [c.benef, delivered]) }, { label: 'withdrawTo (unwrap)', gasLimit: 1_500_000n });
     leg('unwrap', 'arbitrum-sepolia', rUn, { wSGDX_before: fmt(delivered), wSGDX_after: fmt(await c.wSgd.balanceOf(c.benef)), SGDX_before: fmt(sgdBefore), SGDX_after: fmt(await c.sgdx.balanceOf(c.benef)) });
     res.measured_applied_rate = Number(delivered) / Number(AMOUNT);
     res.measured_gap_to_reference_bps = Number(((res.measured_applied_rate / ref - 1) * 1e4).toFixed(2));
   }
-  res.balances_after = lisible(await soldes(c));
+  res.balances_after = readable(await readBalances(c));
   res.measured_at = new Date().toISOString();
   writeFileSync(join(here, file), JSON.stringify(res, null, 2) + '\n');
   log(`written ${file} (issue : ${res.issue})`);
@@ -733,15 +745,15 @@ async function modeRefusal(c) {
     zkSrc = [pS.item];
   }
   const srcAtt = await attSourceControlled(c, uetr, AMOUNT, ts, zkSrc);
-  const vleiSg1 = c.vleiActif ? await vleiBeneficiary(c, uetr) : null;
+  const vleiSg1 = c.vleiActive ? await vleiBeneficiary(c, uetr) : null;
   if (vleiSg1 && !vleiSg1.signed) throw new Error(`vLEI of BANK_SG1 refused: ${vleiSg1.report.reasons.join(' ; ')}; test 2 would no longer be the guard's`);
   const dstAtt = await attArrival(c, uetr, c.benef, minOut, maxOut, ts, [], vleiSg1 ? vleiSg1.proof : null); // signed for BANK_SG1, presented for `unknown`
   const composeMsg = route === 0 ? await c.composer.composePayloadFor(unknown, minOut, maxOut, dstAtt) : await c.composer.composePayloadForRoute(unknown, minOut, 1, maxOut, dstAtt);
   const p = param(c, composeMsg, AMOUNT);
   await requireEurxForWrap(c, AMOUNT);
   if (EXECUTE) { const rw = await ensureWrap(c, AMOUNT); if (rw) log(`prior wrap ${rw.hash}: the payer holds ${fmt(AMOUNT)} wEURX, so a refusal cannot be explained by an empty balance`); }
-  const before = await soldes(c);
-  log(JSON.stringify(lisible(before), null, 2));
+  const before = await readBalances(c);
+  log(JSON.stringify(readable(before), null, 2));
   let quoteReason;
   try { await c.adapter.connect(c.walletPayer).quoteSend.staticCall(p, false, { gasLimit: 30_000_000n }); quoteReason = 'NO REFUSAL (unexpected)'; } catch (e) { quoteReason = reason(e.data); }
   log(`quoteSend : ${quoteReason}`);
@@ -750,17 +762,17 @@ async function modeRefusal(c) {
   // Forced send: explicit gas, so the transaction is sent and reverts; the receipt is the evidence.
   const res = { schema: 2, pass: 'refusal-at-source', amount_eur: fmt(AMOUNT), beneficiary_without_credential: unknown,
     beneficiary_node: { signed: node.ok, reason: node.ok ? null : node.reason, submitted_transaction: false },
-    test_2_attestation_of_another_beneficiary: { quoteSend_reason: quoteReason }, balances_before: lisible(before), legs: [] };
-  if (c.vleiActif) {
-    res.vlei = vleiSummary(c, null, { refus_du_noeud_pour_l_inconnu: node.vlei ? node.vlei.report : null });
+    test_2_attestation_of_another_beneficiary: { quoteSend_reason: quoteReason }, balances_before: readable(before), legs: [] };
+  if (c.vleiActive) {
+    res.vlei = vleiSummary(c, null, { node_refusal_for_the_unknown: node.vlei ? node.vlei.report : null });
     res.vlei.kyc_cp.by_fi_fr_on_fi_sg1 = vleiSg1 ? kycEntry(vleiSg1, `${CTL_FR_ON_SG1} ; attestation of BANK_SG1, presented for ${unknown}`) : null;
   }
-  await envoyer(c.walletPayer, 'sepolia', { to: c.wSrc.target, data: c.wSrc.interface.encodeFunctionData('approve', [c.adapter.target, AMOUNT]) }, { label: 'adapter approve' });
-  await envoyer(c.walletPayer, 'sepolia', { to: c.adapter.target, data: c.adapter.interface.encodeFunctionData('stageContext', [srcAtt]), gasLimit: 9_000_000n }, { label: 'deposit of the source attestation', gasLimit: 9_000_000n });
+  await sendTx(c.walletPayer, 'sepolia', { to: c.wSrc.target, data: c.wSrc.interface.encodeFunctionData('approve', [c.adapter.target, AMOUNT]) }, { label: 'adapter approve' });
+  await sendTx(c.walletPayer, 'sepolia', { to: c.adapter.target, data: c.adapter.interface.encodeFunctionData('stageContext', [srcAtt]), gasLimit: 9_000_000n }, { label: 'deposit of the source attestation', gasLimit: 9_000_000n });
   const feesForce = 20_000_000_000_000_000n; // 0.02 ETH: the revert happens before any payment
   let tx, status = 'unknown';
   try {
-    await envoyer(c.walletPayer, 'sepolia', { to: c.adapter.target, data: c.adapter.interface.encodeFunctionData('send', [p, [feesForce, 0n], c.payer]), value: feesForce, gasLimit: SEND_GAS }, { label: 'send with another beneficiary attestation', gasLimit: SEND_GAS });
+    await sendTx(c.walletPayer, 'sepolia', { to: c.adapter.target, data: c.adapter.interface.encodeFunctionData('send', [p, [feesForce, 0n], c.payer]), value: feesForce, gasLimit: SEND_GAS }, { label: 'send with another beneficiary attestation', gasLimit: SEND_GAS });
     status = 'PASSES (unexpected)';
   } catch (e) {
     const m = String(e.message).match(/transaction (0x[0-9a-fA-F]{64}) REVERTED/);
@@ -768,10 +780,10 @@ async function modeRefusal(c) {
   }
   res.legs.push({ leg: 'send-refuse', chain: 'sepolia', tx, status: status, note: 'another beneficiary\'s attestation : refused by the pre-transaction guard (binding to the party), before any lock' });
   // the deposited context is consumed only by a debit: removing it by redepositing an empty one
-  await envoyer(c.walletPayer, 'sepolia', { to: c.adapter.target, data: c.adapter.interface.encodeFunctionData('stageContext', ['0x']), gasLimit: 9_000_000n }, { label: 'removal of the deposited context', gasLimit: 9_000_000n });
-  const after = await soldes(c);
+  await sendTx(c.walletPayer, 'sepolia', { to: c.adapter.target, data: c.adapter.interface.encodeFunctionData('stageContext', ['0x']), gasLimit: 9_000_000n }, { label: 'removal of the deposited context', gasLimit: 9_000_000n });
+  const after = await readBalances(c);
   const same = ['payer_wEURX', 'adapter_lock_EURX', 'supply_wEURX_source', 'arrival_reserve_EURX', 'pool_EURX', 'pool_SGDX', 'composer_wEURX'].every((k) => before[k] === after[k]);
-  res.balances_after = lisible(after); res.no_funds_moved = same; res.measured_at = new Date().toISOString();
+  res.balances_after = readable(after); res.no_funds_moved = same; res.measured_at = new Date().toISOString();
   writeFileSync(join(here, 'live-result-refusal.json'), JSON.stringify(res, null, 2) + '\n');
   log(`no funds moved: ${same} ; written live-result-refusal.json`);
   if (!same) process.exit(1);
@@ -804,7 +816,7 @@ async function modeReturn(c) {
   // vLEI: the return credit (return receiver to payer) passes the source wrapper WITHOUT a vLEI proof, which is possible only
   // if the receiver is declared a conduit of the policy (read on chain, before any action). Then the two KYC_CP checks, before the wrap.
   let kyc = null, vleiUetr = null;
-  if (c.vleiActif) {
+  if (c.vleiActive) {
     const conduit = await c.vleiSrc.isConduit(c.wSrc.target, c.s.RETURN_RECEIVER);
     log(`return receiver ${c.s.RETURN_RECEIVER} conduit of the source vLEI policy : ${conduit}`);
     if (!conduit) throw new Error('return receiver not declared as a conduit of the source vLEI policy: the return credit would be refused, nothing is sent');
@@ -815,12 +827,12 @@ async function modeReturn(c) {
   }
   await requireEurxForWrap(c, AMOUNT);
   if (EXECUTE) { const rw = await ensureWrap(c, AMOUNT); if (rw) log(`prior wrap ${rw.hash}`); }
-  const before = await soldes(c);
-  log(JSON.stringify(lisible(before), null, 2));
+  const before = await readBalances(c);
+  log(JSON.stringify(readable(before), null, 2));
   if (!EXECUTE) return log('--dry : nothing is written');
-  const res = { schema: 2, pass: 'return-residual', amount_eur: fmt(AMOUNT), balances_before: lisible(before), legs: [] };
-  const revoke = () => envoyer(opArb, 'arbitrum', { to: sealArr.target, data: sealArr.interface.encodeFunctionData('revokeKey', [ORG, nodeKey]) }, { label: 'revocation of the node key at the arrival seal' });
-  const restore = () => envoyer(opArb, 'arbitrum', { to: sealArr.target, data: sealArr.interface.encodeFunctionData('registerKey', [ORG, nodeKey]) }, { label: 'restoration of the node key' });
+  const res = { schema: 2, pass: 'return-residual', amount_eur: fmt(AMOUNT), balances_before: readable(before), legs: [] };
+  const revoke = () => sendTx(opArb, 'arbitrum', { to: sealArr.target, data: sealArr.interface.encodeFunctionData('revokeKey', [ORG, nodeKey]) }, { label: 'revocation of the node key at the arrival seal' });
+  const restore = () => sendTx(opArb, 'arbitrum', { to: sealArr.target, data: sealArr.interface.encodeFunctionData('registerKey', [ORG, nodeKey]) }, { label: 'restoration of the node key' });
   let keyRevoked = false;
   try {
     const uetr = vleiUetr || newUetr(), ts = Math.floor(Date.now() / 1000) - 5;
@@ -843,9 +855,9 @@ async function modeReturn(c) {
     keyRevoked = !SANC;
     if (!SANC) res.legs.push({ leg: 'key-revocation-at-arrival', chain: 'arbitrum-sepolia', tx: rRev.hash, status: 'ok', note: 'the node key is revoked at the arrival seal AFTER signing the attestation, before delivery : the residual case (key-revocation propagation window)' });
     const fees = await c.adapter.connect(c.walletPayer).quoteSend.staticCall(p, false, { gasLimit: 30_000_000n });
-    await envoyer(c.walletPayer, 'sepolia', { to: c.wSrc.target, data: c.wSrc.interface.encodeFunctionData('approve', [c.adapter.target, AMOUNT]) }, { label: 'adapter approve' });
-    await envoyer(c.walletPayer, 'sepolia', { to: c.adapter.target, data: c.adapter.interface.encodeFunctionData('stageContext', [srcAtt]), gasLimit: 9_000_000n }, { label: 'deposit of the source attestation', gasLimit: 9_000_000n });
-    const rSend = await envoyer(c.walletPayer, 'sepolia', { to: c.adapter.target, data: c.adapter.interface.encodeFunctionData('send', [p, [fees.nativeFee, 0n], c.payer]), value: fees.nativeFee, gasLimit: SEND_GAS }, { label: 'send', gasLimit: SEND_GAS });
+    await sendTx(c.walletPayer, 'sepolia', { to: c.wSrc.target, data: c.wSrc.interface.encodeFunctionData('approve', [c.adapter.target, AMOUNT]) }, { label: 'adapter approve' });
+    await sendTx(c.walletPayer, 'sepolia', { to: c.adapter.target, data: c.adapter.interface.encodeFunctionData('stageContext', [srcAtt]), gasLimit: 9_000_000n }, { label: 'deposit of the source attestation', gasLimit: 9_000_000n });
+    const rSend = await sendTx(c.walletPayer, 'sepolia', { to: c.adapter.target, data: c.adapter.interface.encodeFunctionData('send', [p, [fees.nativeFee, 0n], c.payer]), value: fees.nativeFee, gasLimit: SEND_GAS }, { label: 'send', gasLimit: SEND_GAS });
     const guid = rSend.logs.map((l) => { try { return c.adapter.interface.parseLog(l); } catch { return null; } }).find((x) => x && x.name === 'OFTSent').args.guid;
     res.legs.push({ leg: 'lock', chain: 'sepolia', tx: rSend.hash, status: 'ok', lock_after: fmt(await c.eurxSep.balanceOf(c.adapter.target)) });
     if (kyc) {
@@ -881,7 +893,7 @@ async function modeReturn(c) {
     const feesR = await c.composer.quoteReturn(guid, args);
     // callable by the original payer or the composer's operator (opArb above); the payer has no ETH on Arbitrum
     const cP = c.composer.connect(opArb);
-    const rRet = await envoyer(opArb, 'arbitrum', { to: cP.target, data: cP.interface.encodeFunctionData('returnToSource', [guid, args]), value: feesR, gasLimit: 3_000_000n }, { label: 'returnToSource', gasLimit: 3_000_000n });
+    const rRet = await sendTx(opArb, 'arbitrum', { to: cP.target, data: cP.interface.encodeFunctionData('returnToSource', [guid, args]), value: feesR, gasLimit: 3_000_000n }, { label: 'returnToSource', gasLimit: 3_000_000n });
     res.legs.push({ leg: 'return-start', chain: 'arbitrum-sepolia', tx: rRet.hash, status: 'ok', layerzero_fees: fmt(feesR) });
     // The payer must get back EXACTLY its pre-send balance (`before`, taken after the preliminary wrap). An "at least
     // AMOUNT" condition would be true from the start when the payer already holds other wEURX: defect seen on 2026-10-18.
@@ -894,7 +906,7 @@ async function modeReturn(c) {
   } finally {
     if (keyRevoked) { const rOk = await restore(); res.legs.push({ leg: 'key-restoration', chain: 'arbitrum-sepolia', tx: rOk.hash, status: 'ok' }); }
   }
-  res.balances_after = lisible(await soldes(c)); res.measured_at = new Date().toISOString();
+  res.balances_after = readable(await readBalances(c)); res.measured_at = new Date().toISOString();
   writeFileSync(join(here, SANC ? 'live-result-return-sanctions-beneficiary.json' : 'live-result-return.json'), JSON.stringify(res, null, 2) + '\n');
   log(`written ${SANC ? 'live-result-return-sanctions-beneficiary.json' : 'live-result-return.json'}`);
 }
@@ -922,24 +934,24 @@ async function modeRefusalSanctions(c) {
   const p = param(c, composeMsg, AMOUNT);
   await requireEurxForWrap(c, AMOUNT);
   if (EXECUTE) { const rw = await ensureWrap(c, AMOUNT); if (rw) log(`prior wrap ${rw.hash}`); }
-  const before = await soldes(c);
+  const before = await readBalances(c);
   const pre = await zkPrecheck(c, 'sepolia', { subject: c.wSrc.target, from: c.payer, to: c.adapter.target, amount: AMOUNT, context: srcAtt });
   log(`client precheck (runFor, source): ${pre.ok ? 'Continue (unexpected)' : pre.reason}`);
   if (!EXECUTE) return log('--dry : nothing is written');
-  res.balances_before = lisible(before); res.client_precheck = pre;
-  await envoyer(c.walletPayer, 'sepolia', { to: c.wSrc.target, data: c.wSrc.interface.encodeFunctionData('approve', [c.adapter.target, AMOUNT]) }, { label: 'adapter approve' });
-  await envoyer(c.walletPayer, 'sepolia', { to: c.adapter.target, data: c.adapter.interface.encodeFunctionData('stageContext', [srcAtt]), gasLimit: 9_000_000n }, { label: 'deposit of the source attestation', gasLimit: 9_000_000n });
+  res.balances_before = readable(before); res.client_precheck = pre;
+  await sendTx(c.walletPayer, 'sepolia', { to: c.wSrc.target, data: c.wSrc.interface.encodeFunctionData('approve', [c.adapter.target, AMOUNT]) }, { label: 'adapter approve' });
+  await sendTx(c.walletPayer, 'sepolia', { to: c.adapter.target, data: c.adapter.interface.encodeFunctionData('stageContext', [srcAtt]), gasLimit: 9_000_000n }, { label: 'deposit of the source attestation', gasLimit: 9_000_000n });
   const feesForce = 20_000_000_000_000_000n;
   let tx, status = 'unknown';
   try {
-    await envoyer(c.walletPayer, 'sepolia', { to: c.adapter.target, data: c.adapter.interface.encodeFunctionData('send', [p, [feesForce, 0n], c.payer]), value: feesForce, gasLimit: 12_000_000n }, { label: 'send with a sanctions proof bound to another identifier', gasLimit: 12_000_000n });
+    await sendTx(c.walletPayer, 'sepolia', { to: c.adapter.target, data: c.adapter.interface.encodeFunctionData('send', [p, [feesForce, 0n], c.payer]), value: feesForce, gasLimit: 12_000_000n }, { label: 'send with a sanctions proof bound to another identifier', gasLimit: 12_000_000n });
     status = 'PASSES (unexpected)';
   } catch (e) { const m = String(e.message).match(/transaction (0x[0-9a-fA-F]{64}) REVERTED/); tx = m && m[1]; status = m ? 'reverted' : `error: ${e.message.slice(0, 160)}`; }
   res.legs.push({ leg: 'send-refuse', chain: 'sepolia', tx, status: status, note: 'non-membership proof made for an identifier other than the payer\'s : refused by the source Policy Wrapper at the gated transfer, before any lock' });
-  await envoyer(c.walletPayer, 'sepolia', { to: c.adapter.target, data: c.adapter.interface.encodeFunctionData('stageContext', ['0x']), gasLimit: 9_000_000n }, { label: 'removal of the deposited context', gasLimit: 9_000_000n });
-  const after = await soldes(c);
+  await sendTx(c.walletPayer, 'sepolia', { to: c.adapter.target, data: c.adapter.interface.encodeFunctionData('stageContext', ['0x']), gasLimit: 9_000_000n }, { label: 'removal of the deposited context', gasLimit: 9_000_000n });
+  const after = await readBalances(c);
   const same = ['payer_wEURX', 'adapter_lock_EURX', 'supply_wEURX_source', 'arrival_reserve_EURX', 'pool_EURX', 'pool_SGDX', 'composer_wEURX'].every((k) => before[k] === after[k]);
-  res.balances_after = lisible(after); res.no_funds_moved = same; res.measured_at = new Date().toISOString();
+  res.balances_after = readable(after); res.no_funds_moved = same; res.measured_at = new Date().toISOString();
   writeFileSync(join(here, 'live-result-sanctions-refusal.json'), JSON.stringify(res, null, 2) + '\n');
   log(`no funds moved: ${same} ; written live-result-sanctions-refusal.json`);
   if (!same) process.exit(1);
@@ -948,20 +960,20 @@ async function modeRefusalSanctions(c) {
 // ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 /** A FORCED send (explicit gas) that must come back as an error: returns the hash, the gas consumed and the status. The balances before and after are
  *  compared by the caller. The deposited context is then removed. */
-async function forceSend(c, { srcAtt, p, label: libelle }) {
-  await envoyer(c.walletPayer, 'sepolia', { to: c.wSrc.target, data: c.wSrc.interface.encodeFunctionData('approve', [c.adapter.target, AMOUNT]) }, { label: 'adapter approve' });
-  await envoyer(c.walletPayer, 'sepolia', { to: c.adapter.target, data: c.adapter.interface.encodeFunctionData('stageContext', [srcAtt]), gasLimit: 9_000_000n }, { label: 'deposit of the source attestation', gasLimit: 9_000_000n });
+async function forceSend(c, { srcAtt, p, label }) {
+  await sendTx(c.walletPayer, 'sepolia', { to: c.wSrc.target, data: c.wSrc.interface.encodeFunctionData('approve', [c.adapter.target, AMOUNT]) }, { label: 'adapter approve' });
+  await sendTx(c.walletPayer, 'sepolia', { to: c.adapter.target, data: c.adapter.interface.encodeFunctionData('stageContext', [srcAtt]), gasLimit: 9_000_000n }, { label: 'deposit of the source attestation', gasLimit: 9_000_000n });
   const feesForce = 20_000_000_000_000_000n;
   let tx, status = 'unknown', gas = null;
   try {
-    await envoyer(c.walletPayer, 'sepolia', { to: c.adapter.target, data: c.adapter.interface.encodeFunctionData('send', [p, [feesForce, 0n], c.payer]), value: feesForce, gasLimit: 12_000_000n }, { label: libelle, gasLimit: 12_000_000n });
+    await sendTx(c.walletPayer, 'sepolia', { to: c.adapter.target, data: c.adapter.interface.encodeFunctionData('send', [p, [feesForce, 0n], c.payer]), value: feesForce, gasLimit: 12_000_000n }, { label, gasLimit: 12_000_000n });
     status = 'PASSES (unexpected)';
   } catch (e) {
     const m = String(e.message).match(/transaction (0x[0-9a-fA-F]{64}) REVERTED/);
     tx = m && m[1]; status = m ? 'reverted' : `error: ${e.message.slice(0, 160)}`;
     if (tx) { const r = await c.sep.getTransactionReceipt(tx); gas = r ? r.gasUsed.toString() : null; }
   }
-  await envoyer(c.walletPayer, 'sepolia', { to: c.adapter.target, data: c.adapter.interface.encodeFunctionData('stageContext', ['0x']), gasLimit: 9_000_000n }, { label: 'removal of the deposited context', gasLimit: 9_000_000n });
+  await sendTx(c.walletPayer, 'sepolia', { to: c.adapter.target, data: c.adapter.interface.encodeFunctionData('stageContext', ['0x']), gasLimit: 9_000_000n }, { label: 'removal of the deposited context', gasLimit: 9_000_000n });
   return { tx, status: status, gas_used: gas };
 }
 const KEY_BALANCES = ['payer_wEURX', 'adapter_lock_EURX', 'supply_wEURX_source', 'arrival_reserve_EURX', 'pool_EURX', 'pool_SGDX', 'composer_wEURX'];
@@ -983,17 +995,17 @@ async function modeRefusalBit(c) {
   const p = param(c, composeMsg, AMOUNT);
   await requireEurxForWrap(c, AMOUNT);
   if (EXECUTE) { const rw = await ensureWrap(c, AMOUNT); if (rw) log(`prior wrap ${rw.hash}`); }
-  const before = await soldes(c);
+  const before = await readBalances(c);
   const pre = await zkPrecheck(c, 'sepolia', { subject: c.wSrc.target, from: c.payer, to: c.adapter.target, amount: AMOUNT, context: srcAtt });
   log(`client precheck (runFor): ${pre.ok ? 'Continue (unexpected)' : pre.reason}`);
   if (!EXECUTE) return log('--dry : nothing is written');
   const res = { schema: 3, pass: 'refusal-proof-forged-by-one-bit', amount_eur: fmt(AMOUNT), uetr,
-    tampering: { word: 'r of the payer\'s proof item', before: beforeWord, after: forged[3], flipped_bit: 'the least significant bit' }, client_precheck: pre, balances_before: lisible(before), legs: [] };
+    tampering: { word: 'r of the payer\'s proof item', before: beforeWord, after: forged[3], flipped_bit: 'the least significant bit' }, client_precheck: pre, balances_before: readable(before), legs: [] };
   const env = await forceSend(c, { srcAtt, p, label: 'send with a proof forged by one bit' });
   res.legs.push({ leg: 'send-refuse', chain: 'sepolia', ...env, note: 'payer\'s proof altered by one bit : refused at the source wrapper\'s gated transfer, before any lock' });
-  const after = await soldes(c);
+  const after = await readBalances(c);
   const same = KEY_BALANCES.every((k) => before[k] === after[k]);
-  res.balances_after = lisible(after); res.no_funds_moved = same; res.measured_at = new Date().toISOString();
+  res.balances_after = readable(after); res.no_funds_moved = same; res.measured_at = new Date().toISOString();
   writeFileSync(join(here, 'live-result-refusal-proof-forged.json'), JSON.stringify(res, null, 2) + '\n');
   log(`gas used by the refusal: ${env.gas_used}; no funds moved: ${same}; written live-result-refusal-proof-forged.json`);
   if (!same) process.exit(1);
@@ -1016,17 +1028,17 @@ async function modeReplay(c) {
   const p = param(c, composeMsg, AMOUNT);
   await requireEurxForWrap(c, AMOUNT);
   if (EXECUTE) { const rw = await ensureWrap(c, AMOUNT); if (rw) log(`prior wrap ${rw.hash}`); }
-  const before = await soldes(c);
+  const before = await readBalances(c);
   const pre = await zkPrecheck(c, 'sepolia', { subject: c.wSrc.target, from: c.payer, to: c.adapter.target, amount: AMOUNT, context: srcAtt });
   log(`client precheck (runFor of the ZK policy): ${pre.ok ? 'Continue' : pre.reason}`);
   if (!EXECUTE) return log('--dry : nothing is written');
   const res = { schema: 3, pass: 'replay-of-the-compliant-pass', amount_eur: fmt(AMOUNT), uetr, replayed_pass: { measured_at: compliant.measured_at, guid: compliant.guid, transfer_source: (compliant.legs.find((j) => j.leg === 'transfer-source') || {}).tx },
-    client_zk_policy_precheck: pre, balances_before: lisible(before), legs: [] };
+    client_zk_policy_precheck: pre, balances_before: readable(before), legs: [] };
   const env = await forceSend(c, { srcAtt, p, label: 'replayed send (same uetr)' });
   res.legs.push({ leg: 'send-refuse', chain: 'sepolia', ...env, note: 'same uetr, same parties, same amount : see refuse_par for the policy that refuses, read in the trace' });
-  const after = await soldes(c);
+  const after = await readBalances(c);
   const same = KEY_BALANCES.every((k) => before[k] === after[k]);
-  res.balances_after = lisible(after); res.no_funds_moved = same; res.measured_at = new Date().toISOString();
+  res.balances_after = readable(after); res.no_funds_moved = same; res.measured_at = new Date().toISOString();
   writeFileSync(join(here, 'live-result-replay.json'), JSON.stringify(res, null, 2) + '\n');
   log(`gas used by the refusal: ${env.gas_used}; no funds moved: ${same}; written live-result-replay.json`);
   if (!same) process.exit(1);
@@ -1035,7 +1047,7 @@ async function modeReplay(c) {
 /** KEY REVOKED AT THE SOURCE (2026-10-20): the node's attestation is signed and valid, then its key is revoked at the SOURCE seal before
  *  the send. The source wrapper's gated transfer must refuse, before any lock. The key is ALWAYS restored (finally), because the source
  *  seal also serves the following passes. */
-async function modeRefusalCleSource(c) {
+async function modeRefusalKeySource(c) {
   if (!withSanctions(c)) throw new Error('wrapper sanctions policy absent from the tracker');
   const sealSrcAdm = new Contract(c.s.TestSeal, ['function revokeKey(bytes32,address)', 'function registerKey(bytes32,address)', 'function isKeyActive(bytes32,address) view returns (bool)'], c.sep);
   const nodeKey = c.node.address;
@@ -1051,28 +1063,28 @@ async function modeRefusalCleSource(c) {
   const p = param(c, composeMsg, AMOUNT);
   await requireEurxForWrap(c, AMOUNT);
   if (EXECUTE) { const rw = await ensureWrap(c, AMOUNT); if (rw) log(`prior wrap ${rw.hash}`); }
-  const before = await soldes(c);
-  const preAvant = await zkPrecheck(c, 'sepolia', { subject: c.wSrc.target, from: c.payer, to: c.adapter.target, amount: AMOUNT, context: srcAtt });
-  log(`precheck BEFORE revocation (control: must pass): ${preAvant.ok ? 'Continue' : preAvant.reason}`);
+  const before = await readBalances(c);
+  const preBefore = await zkPrecheck(c, 'sepolia', { subject: c.wSrc.target, from: c.payer, to: c.adapter.target, amount: AMOUNT, context: srcAtt });
+  log(`precheck BEFORE revocation (control: must pass): ${preBefore.ok ? 'Continue' : preBefore.reason}`);
   if (!EXECUTE) return log('--dry : nothing is written');
-  const res = { schema: 3, pass: 'refusal-key-revoked-at-source', amount_eur: fmt(AMOUNT), uetr, precheck_before_revocation: preAvant, balances_before: lisible(before), legs: [] };
+  const res = { schema: 3, pass: 'refusal-key-revoked-at-source', amount_eur: fmt(AMOUNT), uetr, precheck_before_revocation: preBefore, balances_before: readable(before), legs: [] };
   let restored = false;
   try {
-    const rRev = await envoyer(c.deployerSep, 'sepolia', { to: sealSrcAdm.target, data: sealSrcAdm.interface.encodeFunctionData('revokeKey', [ORG, nodeKey]) }, { label: 'revocation of the node key at the SOURCE seal' });
+    const rRev = await sendTx(c.deployerSep, 'sepolia', { to: sealSrcAdm.target, data: sealSrcAdm.interface.encodeFunctionData('revokeKey', [ORG, nodeKey]) }, { label: 'revocation of the node key at the SOURCE seal' });
     res.legs.push({ leg: 'key-revocation-at-source', chain: 'sepolia', tx: rRev.hash, block: rRev.blockNumber, status: 'ok', note: 'the node key is revoked at the source seal AFTER signing the attestation, before the send' });
-    const preApres = await zkPrecheck(c, 'sepolia', { subject: c.wSrc.target, from: c.payer, to: c.adapter.target, amount: AMOUNT, context: srcAtt });
-    res.precheck_after_revocation = preApres;
-    log(`precheck AFTER revocation: ${preApres.ok ? 'Continue (unexpected)' : preApres.reason}`);
+    const preAfter = await zkPrecheck(c, 'sepolia', { subject: c.wSrc.target, from: c.payer, to: c.adapter.target, amount: AMOUNT, context: srcAtt });
+    res.precheck_after_revocation = preAfter;
+    log(`precheck AFTER revocation: ${preAfter.ok ? 'Continue (unexpected)' : preAfter.reason}`);
     const env = await forceSend(c, { srcAtt, p, label: 'send with a node key revoked at the source' });
     res.legs.push({ leg: 'send-refuse', chain: 'sepolia', ...env, note: 'attestation signed by a key revoked at the source seal : refused at the source wrapper\'s gated transfer, before any lock' });
   } finally {
-    const rRest = await envoyer(c.deployerSep, 'sepolia', { to: sealSrcAdm.target, data: sealSrcAdm.interface.encodeFunctionData('registerKey', [ORG, nodeKey]) }, { label: 'restoration of the node key at the SOURCE seal' });
+    const rRest = await sendTx(c.deployerSep, 'sepolia', { to: sealSrcAdm.target, data: sealSrcAdm.interface.encodeFunctionData('registerKey', [ORG, nodeKey]) }, { label: 'restoration of the node key at the SOURCE seal' });
     restored = await sealSrcAdm.isKeyActive(ORG, nodeKey);
     res.legs.push({ leg: 'key-restoration-at-source', chain: 'sepolia', tx: rRest.hash, block: rRest.blockNumber, status: restored ? 'ok' : 'key still inactive' });
   }
-  const after = await soldes(c);
+  const after = await readBalances(c);
   const same = KEY_BALANCES.every((k) => before[k] === after[k]);
-  res.balances_after = lisible(after); res.no_funds_moved = same; res.key_restored = restored; res.measured_at = new Date().toISOString();
+  res.balances_after = readable(after); res.no_funds_moved = same; res.key_restored = restored; res.measured_at = new Date().toISOString();
   writeFileSync(join(here, 'live-result-refusal-key-source.json'), JSON.stringify(res, null, 2) + '\n');
   log(`no funds moved: ${same} ; key restored: ${restored} ; written live-result-refusal-key-source.json`);
   if (!same || !restored) process.exit(1);
@@ -1101,15 +1113,15 @@ async function modeRefusalSignatureSource(c) {
   const p = param(c, composeMsg, AMOUNT);
   await requireEurxForWrap(c, AMOUNT);
   if (EXECUTE) { const rw = await ensureWrap(c, AMOUNT); if (rw) log(`prior wrap ${rw.hash}`); }
-  const before = await soldes(c);
+  const before = await readBalances(c);
   if (!EXECUTE) return log('--dry : nothing is written');
   const res = { schema: 3, pass: 'refusal-invalid-signature-at-source', amount_eur: fmt(AMOUNT), uetr,
-    tampering: { word: 'r of the first source attestation item\'s signature', before: beforeWord, after: items[0][3], flipped_bit: 'the least significant bit' }, balances_before: lisible(before), legs: [] };
+    tampering: { word: 'r of the first source attestation item\'s signature', before: beforeWord, after: items[0][3], flipped_bit: 'the least significant bit' }, balances_before: readable(before), legs: [] };
   const env = await forceSend(c, { srcAtt, p, label: 'send with an invalid node signature' });
   res.legs.push({ leg: 'send-refuse', chain: 'sepolia', ...env, note: 'node signature altered by one bit (key active) : refused at the source wrapper\'s gated transfer, before any lock' });
-  const after = await soldes(c);
+  const after = await readBalances(c);
   const same = KEY_BALANCES.every((k) => before[k] === after[k]);
-  res.balances_after = lisible(after); res.no_funds_moved = same; res.measured_at = new Date().toISOString();
+  res.balances_after = readable(after); res.no_funds_moved = same; res.measured_at = new Date().toISOString();
   writeFileSync(join(here, 'live-result-refusal-signature-source.json'), JSON.stringify(res, null, 2) + '\n');
   log(`gas used by the refusal: ${env.gas_used}; no funds moved: ${same}; written live-result-refusal-signature-source.json`);
   if (!same) process.exit(1);
@@ -1118,7 +1130,7 @@ async function modeRefusalSignatureSource(c) {
 /** STALE SANCTIONS ROOT (2026-10-20): beneficiary attestation and payer proof VALID, but the registry's SAN01 root is older than the policy's window. The source
  *  wrapper must refuse ("sanctions root is stale") before any lock. GUARD: if the root is not stale, we STOP without sending anything
  *  (the send would succeed and move funds: it would no longer be a refusal). Nothing is republished: the pass waits for the expiry. */
-async function modeRefusalRacinePerimee(c) {
+async function modeRefusalRootStale(c) {
   if (!withSanctions(c)) throw new Error('wrapper sanctions policy absent from the tracker');
   const zk = JSON.parse(readFileSync(join(toolkit, 'deployments', '11155111-sanctions-nonmembership.json'), 'utf8'));
   const listId = idOf('demo-sanctions-v1');
@@ -1142,17 +1154,17 @@ async function modeRefusalRacinePerimee(c) {
   const p = param(c, composeMsg, AMOUNT);
   await requireEurxForWrap(c, AMOUNT);
   if (EXECUTE) { const rw = await ensureWrap(c, AMOUNT); if (rw) log(`prior wrap ${rw.hash}`); }
-  const before = await soldes(c);
+  const before = await readBalances(c);
   const pre = await zkPrecheck(c, 'sepolia', { subject: c.wSrc.target, from: c.payer, to: c.adapter.target, amount: AMOUNT, context: srcAtt });
   log(`client precheck (runFor, source): ${pre.ok ? 'Continue (unexpected)' : pre.reason}`);
   if (!EXECUTE) return log('--dry : nothing is written');
   const res = { schema: 3, pass: 'refusal-stale-sanctions-root', amount_eur: fmt(AMOUNT), uetr,
-    root: { published_at: Number(r.publishedAt), expires_at: end, head_at: now, list_version: String(r.listVersion) }, client_precheck: pre, balances_before: lisible(before), legs: [] };
+    root: { published_at: Number(r.publishedAt), expires_at: end, head_at: now, list_version: String(r.listVersion) }, client_precheck: pre, balances_before: readable(before), legs: [] };
   const env = await forceSend(c, { srcAtt, p, label: 'send with a stale sanctions root' });
   res.legs.push({ leg: 'send-refuse', chain: 'sepolia', ...env, note: 'attestation and proof valid, SAN01 root stale (more than 24 h) : refused by the source wrapper at the gated transfer, before any lock' });
-  const after = await soldes(c);
+  const after = await readBalances(c);
   const same = KEY_BALANCES.every((k) => before[k] === after[k]);
-  res.balances_after = lisible(after); res.no_funds_moved = same; res.measured_at = new Date().toISOString();
+  res.balances_after = readable(after); res.no_funds_moved = same; res.measured_at = new Date().toISOString();
   writeFileSync(join(here, 'live-result-refusal-root-stale.json'), JSON.stringify(res, null, 2) + '\n');
   log(`gas used by the refusal: ${env.gas_used}; no funds moved: ${same}; written live-result-refusal-root-stale.json`);
   if (!same) process.exit(1);
@@ -1160,7 +1172,7 @@ async function modeRefusalRacinePerimee(c) {
 
 // ── vLEI modes (2026-10-22): each refusal happens BEFORE any send; these modes broadcast NOTHING ─────────────────
 function requireVlei(c) {
-  if (!c.vleiActif) throw new Error('vLEI policy absent from the tracker (source.contracts.VleiAttestationPolicy et destination.contracts.VleiAttestationPolicy)');
+  if (!c.vleiActive) throw new Error('vLEI policy absent from the tracker (source.contracts.VleiAttestationPolicy et destination.contracts.VleiAttestationPolicy)');
 }
 /** Writes the result of a refusal mode (with --execute; in --dry it is printed) and exits with an error if the refusal is not the expected one. */
 function writeResult(file, res, expected) {
@@ -1178,7 +1190,7 @@ const contains = (x, pattern) => !x.ok && String(x.reason).includes(pattern);
  *  context WITHOUT a vLEI proof is refused by the source wrapper's policy; witness: the current holder, same uetr, passes. */
 async function modeRefusalVlei(c) {
   requireVlei(c);
-  const before = await soldes(c);
+  const before = await readBalances(c);
   const uetr = newUetr(), ts = Math.floor(Date.now() / 1000) - 5;
   const r = await vleiPayer(c, uetr, { party: 'fi-fr-ancien-revoque' });
   log(`attester, revoked OOR: ${r.signed ? 'SIGNED (unexpected)' : r.report.reasons.join(' ; ')}`);
@@ -1190,7 +1202,7 @@ async function modeRefusalVlei(c) {
     ? await vleiPrecheck(c, 'sepolia', { subject: c.wSrc.target, from: c.payer, to: c.adapter.target, amount: AMOUNT, context: await attSource(c, uetr, c.payer, c.adapter.target, AMOUNT, ts, [], t.proof) })
     : { ok: false, reason: `attester: ${t.report.reasons.join(' ; ')}` };
   log(`control, holder in office (fi-fr-payeur), same uetr: ${preState(witness)}`);
-  const after = await soldes(c);
+  const after = await readBalances(c);
   const res = {
     schema: 3, pass: 'refusal-vlei-revoked-oor', amount_eur: fmt(AMOUNT), uetr, submitted_transaction: false,
     vlei: {
@@ -1200,7 +1212,7 @@ async function modeRefusalVlei(c) {
       precheck_without_proof: { source: preState(pre) },
       holder_in_office_control: { party: t.report.party, signed: t.signed, telStatus: t.report.telStatus, runFor_source: preState(witness) },
     },
-    balances_before: lisible(before), balances_after: lisible(after), no_funds_moved: sameBalances(before, after),
+    balances_before: readable(before), balances_after: readable(after), no_funds_moved: sameBalances(before, after),
   };
   writeResult('live-result-refusal-vlei.json', res, !r.signed && r.report.telStatus === 'revoked'
     && contains(pre, 'VleiAttestationPolicy: no vLEI attestation supplied') && witness.ok && res.no_funds_moved);
@@ -1212,7 +1224,7 @@ async function modeRefusalVlei(c) {
 async function modeAgentOutOfMandate(c) {
   requireVlei(c);
   const party = 'fi-fr-agent-mandate';
-  const before = await soldes(c);
+  const before = await readBalances(c);
   const uetr = newUetr(), ts = Math.floor(Date.now() / 1000) - 5;
   const r = await vleiPayer(c, uetr, { party: party, amount: AMOUNT });
   log(`attester, agent for ${fmt(AMOUNT)} EURX : ${r.signed ? 'SIGNED (unexpected)' : r.report.reasons.join(' ; ')}`);
@@ -1226,7 +1238,7 @@ async function modeAgentOutOfMandate(c) {
     ]);
   }
   log(`source runFor, attestation within the mandate presented for ${fmt(AMOUNT)}: ${preState(preOut)}; control for ${fmt(within)}: ${preState(preWithin)}`);
-  const after = await soldes(c);
+  const after = await readBalances(c);
   const res = {
     schema: 3, pass: 'refusal-agent-out-of-mandate', amount_eur: fmt(AMOUNT), uetr, submitted_transaction: false,
     vlei: {
@@ -1238,7 +1250,7 @@ async function modeAgentOutOfMandate(c) {
         runFor_amount_out_of_mandate: preState(preOut), control_runFor_amount_within_mandate: preState(preWithin),
       },
     },
-    balances_before: lisible(before), balances_after: lisible(after), no_funds_moved: sameBalances(before, after),
+    balances_before: readable(before), balances_after: readable(after), no_funds_moved: sameBalances(before, after),
   };
   writeResult('live-result-agent-out-of-mandate.json', res, !r.signed && /greater than maxAmount/.test(r.report.reasons.join(' '))
     && contains(preOut, 'VleiAttestationPolicy: amount above the mandate') && preWithin.ok && res.no_funds_moved);
@@ -1250,8 +1262,8 @@ async function modeAgentOutOfMandate(c) {
 async function modeTheft(c) {
   requireVlei(c);
   const sg2 = new Wallet(key('BANK_SG2_PRIVATE_KEY')).address;
-  const before = await soldes(c);
-  const sg2Avant = await c.wSrc.balanceOf(sg2);
+  const before = await readBalances(c);
+  const sg2Before = await c.wSrc.balanceOf(sg2);
   const uetr = newUetr(), ts = Math.floor(Date.now() / 1000) - 5;
   const direct = await vleiPayer(c, uetr, { wallet: sg2 });
   log(`attester, FI FR's OOR for FI SG2's wallet: ${direct.signed ? 'SIGNED (unexpected)' : direct.report.reasons.join(' ; ')}`);
@@ -1262,18 +1274,18 @@ async function modeTheft(c) {
     vleiPrecheck(c, 'sepolia', { subject: c.wSrc.target, from: c.payer, to: c.adapter.target, amount: AMOUNT, context: await attSource(c, uetr, c.payer, c.adapter.target, AMOUNT, ts, [], fr.proof) }),
   ]);
   log(`source runFor, FI SG2 presents FI FR's attestation: ${preState(theft)} ; control FI FR: ${preState(witness)}`);
-  const after = await soldes(c);
-  const sg2Apres = await c.wSrc.balanceOf(sg2);
+  const after = await readBalances(c);
+  const sg2After = await c.wSrc.balanceOf(sg2);
   const res = {
-    schema: 3, pass: 'refusal-attestation-theft', amount_eur: fmt(AMOUNT), uetr, thief: { fi: 'FI SG2', wallet: sg2, vlei: 'aucun' }, submitted_transaction: false,
+    schema: 3, pass: 'refusal-attestation-theft', amount_eur: fmt(AMOUNT), uetr, thief: { fi: 'FI SG2', wallet: sg2, vlei: 'none' }, submitted_transaction: false,
     vlei: {
       warning: 'pinned TEST root (not GLEIF), fictional LEIs prefixed DEMO', source_policy: c.s.VleiAttestationPolicy, attester: fr.report.attester,
       test_1_attester_for_the_wallet_of_fi_sg2: { signed: direct.signed, reasons: direct.report.reasons },
       test_2_attestation_of_fi_fr_presented_by_fi_sg2: { attestation_for: fr.report.wallet, lei: fr.report.lei, runFor_source: preState(theft) },
       control_same_attestation_for_fi_fr: { runFor_source: preState(witness) },
     },
-    balances_before: { ...lisible(before), fi_sg2_wEURX: fmt(sg2Avant) }, balances_after: { ...lisible(after), fi_sg2_wEURX: fmt(sg2Apres) },
-    no_funds_moved: sameBalances(before, after) && sg2Avant === sg2Apres,
+    balances_before: { ...readable(before), fi_sg2_wEURX: fmt(sg2Before) }, balances_after: { ...readable(after), fi_sg2_wEURX: fmt(sg2After) },
+    no_funds_moved: sameBalances(before, after) && sg2Before === sg2After,
   };
   writeResult('live-result-theft.json', res, !direct.signed && contains(theft, 'VleiAttestationPolicy: attestation is for another wallet') && witness.ok && res.no_funds_moved);
 }
@@ -1287,17 +1299,17 @@ async function modeUnexpectedCounterparty(c) {
   c.expectedLeis = { ...c.expectedLeis, beneficiary: UNEXPECTED_LEI };
   const { output: output } = await chooseRoute(c, AMOUNT);
   const minOut = output - output / 100n, maxOut = output;
-  const before = await soldes(c);
+  const before = await readBalances(c);
   const uetr = newUetr();
   const kyc = await kycCp(c, { uetr, minOut, maxOut });
   showKyc(kyc);
-  const after = await soldes(c);
+  const after = await readBalances(c);
   const kFr = kyc.kyc_cp.by_fi_fr_on_fi_sg1;
   const res = {
     schema: 3, pass: 'refusal-unexpected-counterparty', amount_eur: fmt(AMOUNT), uetr, submitted_transaction: false,
     instruction: { lei_expected_by_fi_fr: UNEXPECTED_LEI, presented_beneficiary_lei: realLei, beneficiary: c.benef },
     vlei: vleiSummary(c, kyc, { client_precheck: kyc.precheck, refusal: kyc.reason || null }),
-    balances_before: lisible(before), balances_after: lisible(after), no_funds_moved: sameBalances(before, after),
+    balances_before: readable(before), balances_after: readable(after), no_funds_moved: sameBalances(before, after),
   };
   writeResult('live-result-counterparty-unexpected.json', res, !kyc.ok && !!kFr && kFr.verdict === false
     && kFr.reasons.includes(`KYC_CP: presented LEI ${realLei} differs from the expected LEI ${UNEXPECTED_LEI}`)
@@ -1339,11 +1351,11 @@ async function attReturnCredit(c, uetr, ts, extra = []) {
 if (process.argv[1] && process.argv[1].endsWith('live-pass.mjs')) {
   const modes = {
     funds: modeFunds, compliant: (c) => modeCompliant(c), refusal: modeRefusal, return: modeReturn, 'refusal-sanctions': modeRefusalSanctions, 'refusal-bit': modeRefusalBit,
-    'refusal-key-source': modeRefusalCleSource, 'refusal-signature-source': modeRefusalSignatureSource, 'refusal-root-stale': modeRefusalRacinePerimee, replay: modeReplay,
+    'refusal-key-source': modeRefusalKeySource, 'refusal-signature-source': modeRefusalSignatureSource, 'refusal-root-stale': modeRefusalRootStale, replay: modeReplay,
     // vLEI (KYC_CP): require the vLEI policy in the tracer
     agent: modeAgent, 'refusal-vlei': modeRefusalVlei, 'agent-out-of-mandate': modeAgentOutOfMandate, theft: modeTheft, 'unexpected-counterparty': modeUnexpectedCounterparty,
   };
   if (!modes[MODE]) { console.error('usage : funds|compliant|refusal|return|refusal-sanctions|refusal-bit|refusal-key-source|refusal-signature-source|refusal-root-stale|replay|agent|refusal-vlei|agent-out-of-mandate|theft|unexpected-counterparty [--amount N] [--execute]'); process.exit(2); }
-  (async () => { const c = ctx(); void FEES; log(`mode ${MODE}, amount ${fmt(AMOUNT)} EURX, ${EXECUTE ? 'EXECUTE' : 'dry'}${c.vleiActif ? ', vLEI active (KYC_CP)' : ''}, ${new Date().toISOString()}`); await modes[MODE](c); })()
+  (async () => { const c = ctx(); void FEES; log(`mode ${MODE}, amount ${fmt(AMOUNT)} EURX, ${EXECUTE ? 'EXECUTE' : 'dry'}${c.vleiActive ? ', vLEI active (KYC_CP)' : ''}, ${new Date().toISOString()}`); await modes[MODE](c); })()
     .catch((e) => { console.error(`live-pass : ${e.message}`); process.exit(1); });
 }
