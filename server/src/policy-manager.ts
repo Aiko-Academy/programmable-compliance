@@ -32,10 +32,19 @@ routeur.get('/api/signer', (_req, res) => {
 // ?id=<UETR ou cadre GMRA> : les records d'une seule operation. Ceux de la chaine portent des identifiants
 // prefixes (wrap:<tx>, run:<tx>, policy:<cible>) qui n'egalent jamais un UETR : on ne lit pas le journal pour
 // les jeter ensuite (il coutait jusqu'a cinquante secondes a la page, mesure au tournage du 21 septembre).
+// When the chain journal cannot be read, the x-journal-error header says only that, always in the same words: never the
+// error's message, which a header may refuse (a line feed, a character above U+00FF: the throw would leave the request
+// unanswered and the rejection unhandled) and which can carry what an RPC answered; the message goes to the service log.
+const JOURNAL_ERROR = 'the chain journal could not be read (the detail is in the service log)';
 routeur.get('/api/records', async (req, res) => {
   const id = typeof req.query.id === 'string' ? req.query.id : '';
   let chaine: Awaited<ReturnType<typeof recordsDuJournal>> = [];
-  if (!id) { try { chaine = await recordsDuJournal(); } catch (e) { res.set('x-journal-error', (e as Error).message); } }
+  if (!id) {
+    try { chaine = await recordsDuJournal(); } catch (e) {
+      console.error('GET /api/records: the chain journal could not be read:', e instanceof Error ? e.message : String(e));
+      res.set('x-journal-error', JOURNAL_ERROR);
+    }
+  }
   const all = [...records.all().filter((r) => !id || r.transactionOrEventId === id), ...chaine].sort((a, b) => b.time.localeCompare(a.time));
   if (req.query.format === 'csv') {
     const head = ['id', 'actionType', 'time', 'transactionOrEventId', 'affectedObject', 'actor', 'outcome', 'tx', 'chainId'];
