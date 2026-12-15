@@ -4,7 +4,8 @@
 // message in an HTTP 500 body, so a refusal names the file by its base name under PC_DATA_DIR only: a failure of node:fs
 // is refused by a plain Error naming Node's error code, never Node's own error (its message and properties carry the
 // absolute path). The read goes through a descriptor opened read-only and non-blocking and checked with fstat before any
-// byte is read, so a directory or a FIFO at the path is refused at once, nothing read from it.
+// byte is read, so a directory or a FIFO at the path is refused at once, nothing read from it. That read, readRegularFile,
+// is also the one of the pack trackers (lire in config.ts), each reader naming its file in its own refusals.
 import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -21,13 +22,17 @@ export interface KeyFile {
 /** The loader's refusal of an entry at the key path that is not a regular file (a dangling link, a directory, a FIFO). */
 const notAFile = (k: KeyFile) => new Error(`${k.what} (${k.name} under PC_DATA_DIR) is not a regular file (a symbolic link to no file, or another entry): no key is created through it, and it is left as it is`);
 
+/** Node's error code of a failure of node:fs, as a refusal tells it: the code when it has the shape of one (EACCES,
+ *  ELOOP...), else "without a code"; nothing else the error carries. */
+export const fsCodeOf = (e: unknown): string => {
+  const code = (e as { code?: unknown } | null | undefined)?.code;
+  return typeof code === 'string' && /^E[A-Z0-9_]+$/.test(code) ? code : 'without a code';
+};
+
 /** The refusal of a failure of node:fs on the key file: its base name under PC_DATA_DIR and Node's error code only (no
  *  path, no cause, no other property). */
-const fsRefusal = (k: KeyFile, e: unknown) => {
-  const code = (e as { code?: unknown } | null | undefined)?.code;
-  const told = typeof code === 'string' && /^E[A-Z0-9_]+$/.test(code) ? code : 'without a code';
-  return new Error(`${k.what} (${k.name} under PC_DATA_DIR) cannot be loaded: file system error ${told} (no path is shown)`);
-};
+const fsRefusal = (k: KeyFile, e: unknown) =>
+  new Error(`${k.what} (${k.name} under PC_DATA_DIR) cannot be loaded: file system error ${fsCodeOf(e)} (no path is shown)`);
 
 /** One call of node:fs on the key file, its failure refused by fsRefusal. */
 function fsCall<T>(k: KeyFile, call: () => T): T {
@@ -55,18 +60,37 @@ export function prepareKeyFile(k: KeyFile, make: () => string): boolean {
   return false;
 }
 
+/** How a reader of a file refuses: a failure of node:fs (given that failure), and an entry that is not a regular file. */
+export interface FileRefusals { fs: (e: unknown) => Error; notAFile: () => Error }
+
 /**
- * The text of the key file, read through a descriptor opened read-only and non-blocking (a link is followed, so a link to
- * a regular file is read through it, and a dangling one gives ENOENT) and checked with fstat to be a regular file before
- * any byte is read: anything else is refused like a dangling link, nothing read from it. The descriptor is closed in
- * every path.
+ * The text of the file at `path`, read through a descriptor opened read-only and non-blocking (a link is followed, so a
+ * link to a regular file is read through it) and checked with fstat to be a regular file before any byte is read:
+ * anything else is refused by `r.notAFile`, nothing read from it. Null when the open finds no entry (ENOENT: nothing at
+ * the path, a dangling link, a missing folder); any other failure of node:fs is refused by `r.fs`. The descriptor is
+ * closed in every path.
+ */
+export function readRegularFile(path: string, r: FileRefusals): string | null {
+  let fd: number;
+  try { fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK); } catch (e) {
+    if ((e as { code?: unknown } | null | undefined)?.code === 'ENOENT') return null;
+    throw r.fs(e);
+  }
+  const call = <T>(f: () => T): T => { try { return f(); } catch (e) { throw r.fs(e); } };
+  try {
+    if (!call(() => fstatSync(fd)).isFile()) throw r.notAFile();
+    return call(() => readFileSync(fd, 'utf8'));
+  } finally {
+    call(() => closeSync(fd));
+  }
+}
+
+/**
+ * The text of the key file, read by readRegularFile: an entry that is not a regular file is refused like a dangling
+ * link, and nothing at the path (the file was prepared before) is a failure of node:fs like any other, ENOENT.
  */
 export function readKeyFile(k: KeyFile): string {
-  const fd = fsCall(k, () => openSync(join(k.dir, k.name), constants.O_RDONLY | constants.O_NONBLOCK));
-  try {
-    if (!fsCall(k, () => fstatSync(fd)).isFile()) throw notAFile(k);
-    return fsCall(k, () => readFileSync(fd, 'utf8'));
-  } finally {
-    fsCall(k, () => closeSync(fd));
-  }
+  const text = readRegularFile(join(k.dir, k.name), { fs: (e) => fsRefusal(k, e), notAFile: () => notAFile(k) });
+  if (text === null) throw fsRefusal(k, { code: 'ENOENT' });
+  return text;
 }

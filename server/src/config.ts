@@ -1,8 +1,9 @@
 // La configuration du service : tout vient de l'environnement (.env.production sur the host, hors depot) ou des
 // traceurs du pack (deployments/<chainId>*.json). Aucune adresse ecrite ici.
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { readdirSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { fsCodeOf, readRegularFile } from './key-file.js';
 
 export const RACINE = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const CHAIN_ID = Number(process.env.PC_CHAIN_ID ?? 560048);
@@ -54,7 +55,39 @@ export interface Socle {
 }
 export interface WrapperDeploye { PolicyWrapper: Hex; symbol: string; underlying: Hex; block: number; policyVersion: number; policyDescriptor: Hex }
 
-const lire = <T>(f: string): T | null => (existsSync(f) ? (JSON.parse(readFileSync(f, 'utf8')) as T) : null);
+/**
+ * A pack tracker, as the routes may answer with a refusal of its read in a 500 body: a refusal names the tracker by its
+ * base name under PC_DEPLOYMENTS_DIR (or `named by` the variable that gives its path) and Node's error code only, never
+ * a path nor Node's own error, and never a part of the tracker's content. Absent (null) only when the open finds no
+ * entry (ENOENT: nothing at the path, a dangling link, a missing folder). The read goes through readRegularFile
+ * (key-file.ts): a descriptor checked to be a regular file before any byte is read, so a directory or a FIFO is refused
+ * at once.
+ */
+const lire = <T>(f: string, by = 'under PC_DEPLOYMENTS_DIR'): T | null => {
+  const told = `the pack tracker ${basename(f)} ${by}`;
+  const text = readRegularFile(f, {
+    fs: (e) => new Error(`${told} cannot be read: file system error ${fsCodeOf(e)} (no path is shown)`),
+    notAFile: () => new Error(`${told} is not a regular file (a directory, a FIFO or another entry): nothing is read from it`),
+  });
+  if (text === null) return null;
+  try { return JSON.parse(text) as T; } catch {
+    // JSON.parse's message quotes the start of its input: the refusal shows none of it
+    throw new Error(`${told} is not valid JSON (its content is not shown)`);
+  }
+};
+/** A tracker whose path a variable may give (a rehearsal on a fork): read from that path when it is set, named by it. */
+const readOverridable = <T>(variable: string, fallback: string): T | null => {
+  const f = process.env[variable];
+  return f != null ? lire<T>(f, `named by ${variable}`) : lire<T>(fallback);
+};
+/** The entries of the deployments folder; none when the folder does not exist (ENOENT). Any other failure of node:fs is
+ *  refused naming PC_DEPLOYMENTS_DIR and Node's error code only. */
+const deploymentEntries = (): string[] => {
+  try { return readdirSync(DEPLOIEMENTS); } catch (e) {
+    if ((e as { code?: unknown } | null | undefined)?.code === 'ENOENT') return [];
+    throw new Error(`the deployments folder (PC_DEPLOYMENTS_DIR) cannot be listed: file system error ${fsCodeOf(e)} (no path is shown)`);
+  }
+};
 
 /**
  * Le socle du pack sur la chaine servie, tel que Deploy l'a ecrit. Absent : le service le dit, il n'invente rien.
@@ -71,8 +104,7 @@ export interface Trust { InstitutionSignatureVerifierLiveDomain: Hex; attestatio
 
 /** Les wrappers deployes sur une chaine (la chaine servie par defaut) : un fichier par symbole, ecrit par DeployWrapper. */
 export function wrappers(chainId: number = CHAIN_ID): WrapperDeploye[] {
-  if (!existsSync(DEPLOIEMENTS)) return [];
-  return readdirSync(DEPLOIEMENTS)
+  return deploymentEntries()
     .filter((f) => f.startsWith(`${chainId}-`) && f.endsWith('.json') && !f.includes('example-token'))
     .map((f) => lire<WrapperDeploye>(join(DEPLOIEMENTS, f)))
     .filter((w): w is WrapperDeploye => !!w && !!w.PolicyWrapper);
@@ -160,8 +192,7 @@ export function rpcDe(chainId: number): string {
  */
 export interface SourceFx { chainId: number; OnchainFXProvider: Hex; EUR: Hex; USD: Hex }
 export function sourceFx(): SourceFx | null {
-  if (!existsSync(DEPLOIEMENTS)) return null;
-  const f = readdirSync(DEPLOIEMENTS).find((x) => x.endsWith('-fx-source.json'));
+  const f = deploymentEntries().find((x) => x.endsWith('-fx-source.json'));
   return f ? lire<SourceFx>(join(DEPLOIEMENTS, f)) : null;
 }
 
@@ -172,7 +203,7 @@ export function sourceFx(): SourceFx | null {
  */
 export interface Marche { Morpho: Hex; marketId: Hex; loanToken: Hex; collateralToken: Hex; SignedPriceOracle: Hex; oracleSigner: Hex; irm: Hex; MarketVenuePolicy: Hex; MarketGate: Hex; policyLabel: string; block: number; mode?: 'unwrap-on-the-fly'; loanWrapper?: Hex; collateralWrapper?: Hex }
 export function marche(chainId: number = CHAIN_ID): Marche | null {
-  return lire<Marche>(process.env.PC_MARKET_TRACKER ?? join(DEPLOIEMENTS, `${chainId}-morpho-market.json`));
+  return readOverridable<Marche>('PC_MARKET_TRACKER', join(DEPLOIEMENTS, `${chainId}-morpho-market.json`));
 }
 /**
  * LE SECOND MODE DE 2D (18 novembre, proprietaire : « un wrap vers policy wrapper, transfer du wrapper puis unwrap a la
@@ -182,7 +213,7 @@ export function marche(chainId: number = CHAIN_ID): Marche | null {
  * de sortie, dans la meme transaction. Traceur ecrit par DeployUnwrapMarket (`loanWrapper`, `collateralWrapper`).
  */
 export function marcheDeballe(chainId: number = CHAIN_ID): Marche | null {
-  return lire<Marche>(process.env.PC_MARKET_UNWRAP_TRACKER ?? join(DEPLOIEMENTS, `${chainId}-morpho-market-unwrap.json`));
+  return readOverridable<Marche>('PC_MARKET_UNWRAP_TRACKER', join(DEPLOIEMENTS, `${chainId}-morpho-market-unwrap.json`));
 }
 
 export function explorateurTx(hash: string, chainId: number = CHAIN_ID): string {
