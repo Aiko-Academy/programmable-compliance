@@ -17,7 +17,7 @@
 import { Router } from 'express';
 import { AbiCoder, Contract, JsonRpcProvider, MaxUint256, NonceManager, Wallet, formatUnits, keccak256, parseUnits } from 'ethers';
 import { createECDH } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   buildEnvelope, hashEnvelope, enrich, readPolicyVersion, buildAttestation, describeRefusal, transferUnderPolicy, wrap,
@@ -125,7 +125,18 @@ const isSecp256k1PrivateKey = (cle: string): boolean => {
 export function oracle(): Wallet {
   mkdirSync(DONNEES, { recursive: true });
   const f = join(DONNEES, 'oracle.key');
-  if (!existsSync(f)) writeFileSync(f, Wallet.createRandom().privateKey + '\n', { mode: 0o600 });
+  // a missing key is created with flag 'wx' (O_CREAT|O_EXCL), so a symbolic link at the path is never followed: a link
+  // that resolves to no file is refused and left as it is, its path not named; when another writer creates the path in
+  // the window, a regular file is read as if it had been found, anything else is refused
+  const notAFile = 'the oracle key file (oracle.key under PC_DATA_DIR) is not a regular file (a symbolic link to no file, or another entry): no key is created through it, and it is left as it is';
+  const st = lstatSync(f, { throwIfNoEntry: false });
+  if (st?.isSymbolicLink() && !existsSync(f)) throw new Error(notAFile);
+  if (!st) {
+    try { writeFileSync(f, Wallet.createRandom().privateKey + '\n', { mode: 0o600, flag: 'wx' }); } catch (e) {
+      if ((e as { code?: unknown }).code !== 'EEXIST') throw e;
+      if (!lstatSync(f).isFile()) throw new Error(notAFile);
+    }
+  }
   const cle = readFileSync(f, 'utf8').trim();
   // refused before ethers reads it (its error echoes the value), out of the secp256k1 range too (ethers' curve library
   // is not asked); the file is left as it is, for its owner to look at

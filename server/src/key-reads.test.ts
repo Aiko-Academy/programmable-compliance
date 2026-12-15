@@ -26,14 +26,27 @@
 // run time from OpenSSL's explicit curve parameters, never written as a literal (key-range-pins.test.ts checks that
 // reading against the curve), and the expected addresses come from the public point node:crypto computes, hashed with
 // keccak-256, never from ethers' Wallet. The values tried are public constants or drawn at run time, never a key.
+// Unit W (fix/oracle-key-wx), written before the code: oracle() creates a missing oracle.key after an existsSync check,
+// and existsSync and writeFileSync both follow symbolic links, so a dangling link at oracle.key reads as absent and the
+// new private key is written to the link's target, wherever the service account can write. The fix creates the file
+// with flag 'wx' (O_CREAT|O_EXCL refuses any existing path, a link included), as chargerSignataire does in regles.ts.
+// Pinned through oracle() and GET /api/signer: a dangling link at oracle.key (its target missing in a separate temporary
+// folder, or that folder missing too) is refused by an Error naming oracle.key under PC_DATA_DIR, with no absolute path,
+// no name of the target and no run of 12 hex digits; the target is never created, the link is left as it was, and
+// GET /api/signer is a 500 whose error is that message, its body naming no path. A file that appears between the check
+// and the creation is driven by a hook on node:fs (racing, below): a regular well-formed key file is read back and its
+// address returned, a dangling link is refused as above. Not pinned, the brief being silent: a link at oracle.key whose
+// target exists.
 // Run: cd server && node --import tsx --test src/key-reads.test.ts
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import { createECDH, generateKeyPairSync, randomBytes } from 'node:crypto';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, statSync } from 'node:fs';
+import fs, { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, statSync, lstatSync, readdirSync, readlinkSync, realpathSync, symlinkSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { inspect } from 'node:util';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
@@ -477,4 +490,189 @@ test('GET /api/signer with no oracle.key: the file is created, 0600, holding 0x 
   assert.equal(priceSignerOf(r1.text), addressOf(born), 'priceSigner is the address of the key the route wrote');
   assert.equal(priceSignerOf(r2.text), priceSignerOf(r1.text), 'the next call reads the same key back, it does not make another');
   assert.equal(leakedRuns([born], r1.text, r2.text), 0, 'the key never reaches a body');
+});
+
+// ---- unit W: a missing oracle.key is created with flag 'wx', so a link at its path is never followed ----
+const LINK_TARGET_NAME = 'link-target.key';
+/** Where the dangling link at oracle.key points, in a separate temporary folder `dir`: the target only is missing, or
+ *  the folder that would hold it is missing too. */
+const LINK_CASES: [string, (dir: string) => string][] = [
+  ['the target missing in an existing separate folder', (dir) => join(dir, LINK_TARGET_NAME)],
+  ['the target and its folder missing', (dir) => join(dir, 'not-yet', LINK_TARGET_NAME)],
+];
+/** A path as the file system resolves it, for a path that may not exist: its nearest existing parent resolved. */
+const resolved = (p: string): string => { try { return realpathSync(p); } catch { return p === dirname(p) ? p : join(resolved(dirname(p)), basename(p)); } };
+/** The absolute paths a refusal must not name: each as given and as resolved (on macOS /var is /private/var). */
+const pathsOf = (...ps: string[]) => [...new Set(ps.flatMap((p) => [p, resolved(p)]))];
+/** A token that starts an absolute path, or a file URL, after the start, a space, a quote, a bracket or a separator. */
+const ABSOLUTE_PATH = /(?:^|[\s'"`([{=:,])\/+[^\s'"`/]/;
+/** A run of 12 hex digits: a part of a key, whichever key it is. */
+const HEX_RUN = /[0-9a-fA-F]{12}/;
+/** True when `text` holds a run of 12 hex digits outside the paths it names: a temporary folder's name can hold 12 digits
+ *  (a TMPDIR under a numbered session folder), and a path is the business of the absolute path check, not of this one. */
+const hexRunOutside = (text: string, paths: string[]) => HEX_RUN.test([...paths].sort((a, b) => b.length - a.length).reduce((s, p) => s.split(p).join('<path>'), text));
+/** What a thrown value tells besides its stack: the message, then each other own property (a path, a code, a cause). */
+const toldBy = (e: unknown) => (e instanceof Error
+  ? [e.message, ...Object.getOwnPropertyNames(e).filter((p) => p !== 'stack' && p !== 'message').map((p) => inspect((e as unknown as Record<string, unknown>)[p], { depth: 8 }))].join('\n')
+  : inspect(e, { depth: 8 }));
+/** The facts of a refusal of a link at oracle.key, as booleans: no message, path or key is shown by an assertion. */
+const refusalFacts = (error: unknown, paths: string[], target: string) => {
+  const message = error instanceof Error ? error.message : '';
+  return {
+    refused: error !== undefined,
+    isError: error instanceof Error,
+    namesOracleKeyUnderDataDir: message.includes('oracle.key') && message.includes('PC_DATA_DIR'),
+    namesNoAbsolutePath: error !== undefined && !ABSOLUTE_PATH.test(message) && !paths.some((p) => toldBy(error).includes(p)),
+    namesNotTheTarget: error !== undefined && !message.includes(basename(target)),
+    noHexRun: error !== undefined && !hexRunOutside(message, paths),
+  };
+};
+/** The link and its target after a call, as booleans: the target not created, its folder as it was, the link kept. */
+const linkFacts = (target: string, dir: string) => ({
+  targetAbsent: !existsSync(target),
+  targetFolderEmpty: readdirSync(dir).length === 0,
+  linkUnchanged: lstatSync(ORACLE_FILE, { throwIfNoEntry: false })?.isSymbolicLink() === true && readlinkSync(ORACLE_FILE) === target,
+});
+/** Runs `f` with a dangling symbolic link at oracle.key whose target `at` names in a separate temporary folder; the link
+ *  and the folder are removed afterwards, whatever happens. */
+async function withLink<T>(at: (dir: string) => string, f: (target: string, dir: string) => Promise<T> | T): Promise<T> {
+  const dir = mkdtempSync(join(tmpdir(), 'pc-oracle-link-target-'));
+  try {
+    mkdirSync(DATA, { recursive: true });
+    rmSync(ORACLE_FILE, { force: true });
+    const target = at(dir);
+    symlinkSync(target, ORACLE_FILE);
+    return await f(target, dir);
+  } finally {
+    rmSync(ORACLE_FILE, { force: true });
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+/** Runs `f` beside a concurrent writer: just before the first call of node:fs that would create oracle.key (writeFileSync,
+ *  or openSync with a creating flag), `plant` puts the writer's own entry at that path, then the call goes on as it was
+ *  asked. The hook stands for another process on the same folder, not for a part of oracle(): it fires on any creating
+ *  call to the path whatever its flag, the ESM exports of node:fs are synchronised so the modules' named imports see it,
+ *  and node:fs is restored whatever happens. `planted` says the window was reached. While `plant` runs, the hook passes
+ *  every call through. */
+function racing<T>(plant: () => void, f: () => T): { value?: T; error?: unknown; planted: boolean } {
+  const fsObject = fs as unknown as Record<'writeFileSync' | 'openSync', (...a: unknown[]) => unknown>;
+  const real = { writeFileSync: fsObject.writeFileSync, openSync: fsObject.openSync };
+  const at = resolve(ORACLE_FILE);
+  let planted = false;
+  const beforeCall = (path: unknown, flag: unknown, otherwise: string) => {
+    if (planted) return;
+    const p = typeof path === 'string' ? path : path instanceof URL ? fileURLToPath(path) : undefined;
+    const v = flag ?? otherwise;
+    const creates = typeof v === 'number' ? (v & fs.constants.O_CREAT) !== 0 : /[wa]/.test(String(v));
+    if (p !== undefined && resolve(p) === at && creates) { planted = true; plant(); }
+  };
+  fsObject.writeFileSync = function (this: unknown, ...a: unknown[]) {
+    const o = a[2];
+    beforeCall(a[0], typeof o === 'object' && o !== null ? (o as { flag?: unknown }).flag : undefined, 'w');
+    return real.writeFileSync.apply(this, a);
+  };
+  fsObject.openSync = function (this: unknown, ...a: unknown[]) { beforeCall(a[0], a[1], 'r'); return real.openSync.apply(this, a); };
+  syncBuiltinESMExports();
+  try {
+    const value = f();
+    return { value, planted };
+  } catch (error) {
+    return { error, planted };
+  } finally {
+    Object.assign(fsObject, real);
+    syncBuiltinESMExports();
+  }
+}
+const saidBy = (error: unknown) => (error !== undefined ? `threw: ${mask(error instanceof Error ? error.message : String(error)).slice(0, 240)}` : 'returned an address');
+
+test('oracle(): a dangling symbolic link at oracle.key is refused naming oracle.key under PC_DATA_DIR and no path, its target never created, the link left as it was', async (t) => {
+  const seen = [];
+  for (const [label, at] of LINK_CASES) {
+    seen.push(await withLink(at, async (target, dir) => {
+      const paths = pathsOf(root, DATA, ORACLE_FILE, dir, target, tmpdir());
+      const w = await watched(() => mods.oracle().address);
+      t.diagnostic(`${label}: oracle() ${saidBy(w.error)}`);
+      const refusal = { ...refusalFacts(w.error, paths, target), ...linkFacts(target, dir) };
+      // once the link is removed, the file is born where it was: regular, 0600, a key read back on the next call
+      rmSync(ORACLE_FILE, { force: true });
+      const first = mods.oracle().address;
+      const st = lstatSync(ORACLE_FILE);
+      const born = readFileSync(ORACLE_FILE, 'utf8').trim();
+      const keyShape = /^0x[0-9a-f]{64}$/.test(born);
+      const bornOnceRemoved = { regular: st.isFile(), mode: (st.mode & 0o777).toString(8), keyShape, addressOfItsKey: keyShape && addressOf(born) === first, sameOnNextCall: mods.oracle().address === first, targetAbsent: !existsSync(target) };
+      return { label, refusal, bornOnceRemoved };
+    }));
+  }
+  assert.deepEqual(seen, LINK_CASES.map(([label]) => ({
+    label,
+    refusal: { refused: true, isError: true, namesOracleKeyUnderDataDir: true, namesNoAbsolutePath: true, namesNotTheTarget: true, noHexRun: true, targetAbsent: true, targetFolderEmpty: true, linkUnchanged: true },
+    bornOnceRemoved: { regular: true, mode: '600', keyShape: true, addressOfItsKey: true, sameOnNextCall: true, targetAbsent: true },
+  })));
+});
+
+test('GET /api/signer: a dangling symbolic link at oracle.key is a 500 whose error is the message of oracle(), its body naming no path, the target never created', async (t) => {
+  const seen = [];
+  for (const [label, at] of LINK_CASES) {
+    seen.push(await withLink(at, async (target, dir) => {
+      const paths = pathsOf(root, DATA, ORACLE_FILE, dir, target, tmpdir());
+      const r = await get('/api/signer');
+      const said = errorOf(r.text);
+      t.diagnostic(mask(`${label}: GET /api/signer ${r.status} ${said.slice(0, 240)}`));
+      const after = linkFacts(target, dir);
+      // the reference: what oracle() itself says for the same link, read after the route (a refusal changes nothing)
+      const w = await watched(() => mods.oracle().address);
+      const message = w.error instanceof Error ? w.error.message : undefined;
+      return {
+        label, status: r.status,
+        errorIsTheMessageOfOracle: message !== undefined && said === message,
+        bodyNamesNoAbsolutePath: !ABSOLUTE_PATH.test(said) && !paths.some((p) => r.text.includes(p)),
+        bodyNamesNotTheTarget: !r.text.includes(basename(target)),
+        noHexRunInError: !hexRunOutside(said, paths),
+        ...after,
+      };
+    }));
+  }
+  assert.deepEqual(seen, LINK_CASES.map(([label]) => ({
+    label, status: 500, errorIsTheMessageOfOracle: true, bodyNamesNoAbsolutePath: true, bodyNamesNotTheTarget: true, noHexRunInError: true,
+    targetAbsent: true, targetFolderEmpty: true, linkUnchanged: true,
+  })));
+});
+
+test('oracle(): a regular key file created by another writer between the existence check and the creation is read back, its address returned, the file kept', (t) => {
+  mkdirSync(DATA, { recursive: true });
+  rmSync(ORACLE_FILE, { force: true });
+  const writers = fresh();
+  const content = `${writers}\n`;
+  try {
+    const r = racing(() => writeFileSync(ORACLE_FILE, content, { mode: 0o600, flag: 'wx' }), () => mods.oracle().address);
+    t.diagnostic(`oracle() ${saidBy(r.error)}`);
+    const st = lstatSync(ORACLE_FILE);
+    assert.deepEqual({
+      creationReached: r.planted,
+      threw: r.error !== undefined,
+      returnsTheWritersAddress: r.value === addressOf(writers),
+      fileKeepsTheWritersContent: readFileSync(ORACLE_FILE, 'utf8') === content,
+      regular: st.isFile(),
+      nextCallSame: mods.oracle().address === addressOf(writers),
+    }, { creationReached: true, threw: false, returnsTheWritersAddress: true, fileKeepsTheWritersContent: true, regular: true, nextCallSame: true });
+  } finally { rmSync(ORACLE_FILE, { force: true }); }
+});
+
+test('oracle(): a dangling link put at oracle.key between the existence check and the creation is refused like a link found there, its target never created', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'pc-oracle-link-target-'));
+  const target = join(dir, LINK_TARGET_NAME);
+  try {
+    mkdirSync(DATA, { recursive: true });
+    rmSync(ORACLE_FILE, { force: true });
+    const paths = pathsOf(root, DATA, ORACLE_FILE, dir, target, tmpdir());
+    const r = racing(() => symlinkSync(target, ORACLE_FILE), () => mods.oracle().address);
+    t.diagnostic(`oracle() ${saidBy(r.error)}`);
+    assert.deepEqual({ creationReached: r.planted, ...refusalFacts(r.error, paths, target), ...linkFacts(target, dir) }, {
+      creationReached: true, refused: true, isError: true, namesOracleKeyUnderDataDir: true, namesNoAbsolutePath: true, namesNotTheTarget: true, noHexRun: true,
+      targetAbsent: true, targetFolderEmpty: true, linkUnchanged: true,
+    });
+  } finally {
+    rmSync(ORACLE_FILE, { force: true });
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
