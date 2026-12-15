@@ -28,6 +28,7 @@ import { fileURLToPath } from 'node:url';
 import { Wallet, Contract, formatUnits, parseEther, parseUnits } from 'ethers';
 import { ensurePoolInBaseTokens } from './pool-base-guard.mjs';
 import { providerFor, callTx, sendTx } from './txutil.mjs';
+import { keyFrom } from './private-key.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const toolkit = join(here, '..', '..');
@@ -54,7 +55,8 @@ function loadByName() {
     }
   }
 }
-const key = (n) => { const v = process.env[n]; if (!v) throw new Error(`${n} not found (read by name)`); return v; };
+// Every key through keyFrom (private-key.mjs): a malformed value is refused naming the variable, never shown.
+const key = (n) => keyFrom(n, process.env);
 
 // ---------- the rates ----------
 /** The ECB euro reference rates of the last business day: { date, eurUsd, eurSgd }. */
@@ -114,6 +116,10 @@ const QUOTER_ABI = ['function quoteExactInputSingle((address tokenIn,address tok
 
 async function main() {
   loadByName();
+  // The keys are checked up front, before any network call: LP1's and LP2's always, the deployer's when it is set and
+  // non-empty (absent or empty, a dry run goes on without it, and it is read where an LP needs gas).
+  for (const n of ['LP1_PRIVATE_KEY', 'LP2_PRIVATE_KEY']) key(n);
+  if (process.env.DEPLOYER_PRIVATE_KEY) key('DEPLOYER_PRIVATE_KEY');
   const rates = await ratesFrom({ ecb: flag('--ecb'), eurUsd: arg('--eur-usd'), eurSgd: arg('--eur-sgd'), date: arg('--date') });
   log(`== recenter ${EXECUTE ? '(--execute, BROADCAST)' : '(--dry, read only)'} on ${rates.source}: EUR/USD ${rates.eurUsd}, EUR/SGD ${rates.eurSgd}, USD/SGD ${rates.usdSgd.toFixed(6)} ==`);
   const tr = JSON.parse(readFileSync(join(toolkit, 'test-layerzero', 'deployments-leg', 'fx-corridor.json'), 'utf8'));

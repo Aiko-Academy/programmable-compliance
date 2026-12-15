@@ -21,14 +21,17 @@ import { fileURLToPath } from 'node:url';
 import { Wallet, Contract, formatUnits, formatEther, parseEther } from 'ethers';
 import { ensurePairInBaseTokens, ensurePoolInBaseTokens } from './pool-base-guard.mjs';
 import { providerFor, callTx, sendTx } from './txutil.mjs';
+import { keyFrom } from './private-key.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const toolkit = join(here, '..', '..');
 const RPC = process.env.ARBITRUM_SEPOLIA_RPC_URL;
-const DEPLOYER_KEY = process.env.DEPLOYER_PRIVATE_KEY;
+// Every key through keyFrom (private-key.mjs), before any provider call: a malformed value is refused naming the
+// variable, and never reaches a Wallet whose error would echo it.
+const DEPLOYER_KEY = keyFrom('DEPLOYER_PRIVATE_KEY', process.env);
 const LP_KEYS = [
-  { label: 'LP1', key: process.env.LP1_PRIVATE_KEY },
-  { label: 'LP2', key: process.env.LP2_PRIVATE_KEY },
+  { label: 'LP1', key: keyFrom('LP1_PRIVATE_KEY', process.env) },
+  { label: 'LP2', key: keyFrom('LP2_PRIVATE_KEY', process.env) },
 ];
 
 const EURX = '0x939731bADd5c55070f563CD0a5293e835586C91F';

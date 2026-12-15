@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { Wallet, Contract, formatUnits, formatEther, parseEther } from 'ethers';
 import { ensurePairInBaseTokens, ensurePoolInBaseTokens } from './pool-base-guard.mjs';
 import { providerFor, callTx, sendTx } from './txutil.mjs';
+import { keyFrom } from './private-key.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const toolkit = join(here, '..', '..');
@@ -25,8 +26,12 @@ const tr = JSON.parse(readFileSync(tracePath, 'utf8'));
 const dst = tr.destination;
 
 const RPC = process.env.ARBITRUM_SEPOLIA_RPC_URL;
-const DEPLOYER_KEY = process.env.DEPLOYER_PRIVATE_KEY;
-const LP_KEYS = [{ label: 'LP1', key: process.env.LP1_PRIVATE_KEY }, { label: 'LP2', key: process.env.LP2_PRIVATE_KEY }];
+// Every key through keyFrom (private-key.mjs), before any provider call: a malformed value is refused naming the
+// variable, and never reaches a Wallet whose error would echo it. The LP keys sign only with --execute: read then.
+const DEPLOYER_KEY = keyFrom('DEPLOYER_PRIVATE_KEY', process.env);
+const LP_KEYS = EXECUTE
+  ? [{ label: 'LP1', key: keyFrom('LP1_PRIVATE_KEY', process.env) }, { label: 'LP2', key: keyFrom('LP2_PRIVATE_KEY', process.env) }]
+  : [];
 
 const EURX = dst.contracts.EURX_reception_TokenRep;
 const SGDX = dst.contracts.SGDX_delivery_TokenRep;

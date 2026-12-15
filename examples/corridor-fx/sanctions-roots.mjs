@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { Contract, JsonRpcProvider, Wallet, id } from 'ethers';
 import { callTx, providerFor } from './txutil.mjs';
 import { cleDepuis } from './key-file.mjs';
+import { keyFrom } from './private-key.mjs';
 
 export { cleDepuis };
 
@@ -94,9 +95,19 @@ async function main() {
   if (mode === 'publish') {
     const root = arg('--root'), version = BigInt(arg('--version'));
     if (!/^0x[0-9a-fA-F]{64}$/.test(root || '')) throw new Error('--root expected: 0x followed by 64 hex');
-    let key;
-    if (arg('--key-from')) key = cleDepuis(arg('--key-from'));
-    else { try { key = env('PUBLISHER_PRIVATE_KEY'); } catch { key = env('DEPLOYER_PRIVATE_KEY'); } }
+    // The key goes through keyFrom (private-key.mjs) under its name, before any provider call: a malformed value is refused
+    // naming the variable, never shown. A malformed PUBLISHER_PRIVATE_KEY is refused, never replaced by the deployer's.
+    // The key file reader accepts 64 hex digits with or without 0x: a missing 0x is added before keyFrom's rule.
+    let name, value;
+    if (arg('--key-from')) {
+      value = cleDepuis(arg('--key-from'));
+      name = arg('--key-from').slice(arg('--key-from').lastIndexOf(':') + 1);
+      if (!value.startsWith('0x')) value = `0x${value}`;
+    } else {
+      name = 'PUBLISHER_PRIVATE_KEY';
+      try { value = env(name); } catch { name = 'DEPLOYER_PRIVATE_KEY'; value = env(name); }
+    }
+    const key = keyFrom(name, { [name]: value });
     for (const c of cs) {
       const w = new Wallet(key, providerFor(c.tx, { ...process.env, [c.rpc]: rpcFor(c) }));
       const reg = new Contract(c.registry, ABI, w);
