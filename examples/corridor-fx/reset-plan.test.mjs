@@ -2,6 +2,7 @@
 // Witnesses of the reset plan (node --test). No network and no real key: a throwaway key and fabricated states.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { inspect } from 'node:util';
 import { Wallet } from 'ethers';
 import { plan, verifyKey, BENEFICIARY_MIN_ETH, PAYER_MIN_ETH, DRIFT_THRESHOLD_BPS } from './reset-plan.mjs';
 import * as txutil from './txutil.mjs';
@@ -110,6 +111,50 @@ test('verifyKey: the key that derives passes, another is refused with the word R
     'the refusal word, the role, the derived and the expected address, the stale variable hint');
   assert.equal(verifyKey('', w.address, 'x'), null);
   assert.equal(verifyKey(undefined, w.address, 'x'), null);
+});
+
+// verifyKey reads the key's shape through keyFrom's rule (exactly 0x and 64 hex digits) before it derives: ethers echoes
+// a malformed key in its own error, which reset.mjs prints as « Fatal: ... » and the service relays to the map. A
+// malformed key is refused with an error that carries no part of it and is not a derivation mismatch (no REFUSAL word).
+/** Every run of 8 characters of `value`. */
+const runs = (value) => Array.from({ length: Math.max(0, value.length - 7) }, (_, i) => value.slice(i, i + 8));
+/** The error's message and every own property but the stack (a cause or a value field included). */
+const shown = (e) => [e.message, ...Object.getOwnPropertyNames(e).filter((p) => p !== 'stack').map((p) => inspect(e[p], { depth: 8 }))].join('\n');
+
+const MALFORMED_KEYS = [
+  ['a key without 0x', (k) => k.slice(2)],
+  ['a key with a trailing space', (k) => `${k} `],
+  ['a key with a trailing carriage return (a file saved with CRLF)', (k) => `${k}\r`],
+  ['a key of 63 hex digits', (k) => k.slice(0, -1)],
+  ['a key of 65 hex digits', (k) => `${k}a`],
+  ['a key with 0X in place of 0x', (k) => `0X${k.slice(2)}`],
+  ['a key with a leading space', (k) => ` ${k}`],
+  ['a key with an inline comment', (k) => `${k} # payer, rotated 2026-12-01`],
+];
+for (const [label, make] of MALFORMED_KEYS) {
+  test(`verifyKey refuses ${label} before deriving: not a REFUSAL, no part of the key shown`, () => {
+    const w = Wallet.createRandom();
+    const bad = make(w.privateKey);
+    // against the address the well-formed key derives (a lenient reader would pass it), then against another one
+    for (const [expected, against] of [[w.address, 'the address its well-formed key derives'], [Wallet.createRandom().address, 'another address']]) {
+      let error = null, returned;
+      try { returned = verifyKey(bad, expected, 'the payer (BANK FR)'); } catch (e) { error = e; }
+      assert.ok(error instanceof Error, `${label}, against ${against}: verifyKey refuses it (it returned ${returned} instead)`);
+      assert.ok(!error.message.startsWith('REFUSAL'), `${label}, against ${against}: a malformed key is not a derivation mismatch (the error starts with REFUSAL)`);
+      const leaked = runs(bad).filter((r) => shown(error).includes(r)).length;
+      assert.equal(leaked, 0, `${label}, against ${against}: the error carries ${leaked} run(s) of 8 characters of the key`);
+    }
+  });
+}
+
+test('verifyKey: well-formed keys keep their behaviour (upper-case hex derives, a null key returns null)', () => {
+  const w = Wallet.createRandom();
+  const upper = `0x${w.privateKey.slice(2).toUpperCase()}`;
+  assert.equal(verifyKey(upper, w.address, 'x'), w.address, 'upper-case hex digits are a well-formed key');
+  assert.equal(verifyKey(null, w.address, 'x'), null, 'a null key returns null');
+  const other = Wallet.createRandom().address;
+  assert.throws(() => verifyKey(upper, other, 'the beneficiary (BANK SG1)'),
+    { message: `REFUSAL : the key sourced for the beneficiary (BANK SG1) derives from ${w.address}, the tracker expects ${other}. Stale environment variable ?` });
 });
 
 test('rpcUrls: the environment URL first, environment fallback, public fallback, no duplicate', () => {

@@ -14,7 +14,8 @@
 // 2026-11-06: one command plays the pass). The result files the runner writes into the tree are archived
 // outside it, then put back to their state before the pass (--keep leaves them in the tree).
 // Last stdout line, the seam with the chat and the map page: PC_LIVE_PASS={json}.
-// Exit: the runner's code; 64 usage; 69 runner or vLEI ecosystem unusable here; 75 another pass is running.
+// Exit: the runner's code; 64 usage or a mode the runner does not list; 69 runner or vLEI ecosystem unusable here;
+// 75 another pass is running.
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync, mkdirSync, copyFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
@@ -54,8 +55,6 @@ function finish(report, code) {
   process.exit(code);
 }
 const git = (...a) => spawnSync('git', ['-C', ROOT, ...a], { encoding: 'utf8' });
-// a deployed tree (the service's host) is not a git checkout: the result files are put back from a copy taken before the pass
-const IN_GIT = git('rev-parse', '--is-inside-work-tree').stdout.trim() === 'true';
 const rel = (f) => `examples/corridor-fx/${f}`;
 const results = () => readdirSync(CFX).filter((f) => /^live-result.*\.json$/.test(f));
 
@@ -69,6 +68,17 @@ if (flag('--list')) {
 
 const mode = argv[0];
 if (!mode || mode.startsWith('--')) finish({ refused: 'usage: live-pass-launcher.mjs <mode> [--amount N] [--dry] [--keep] | --list' }, 64);
+// The mode must be one the runner lists, matched exactly, before the lock, the start position or any other child: the
+// list is the runner's own usage line (`usage : a|b|c [--amount N] [--execute]`, printed when it runs without a mode),
+// read from the runner this launcher calls, never a second copy here. A runner that prints no usage line lists nothing.
+const listRun = spawnSync('node', [RUNNER], { cwd: TK, encoding: 'utf8' });
+const usageLine = `${listRun.stdout || ''}\n${listRun.stderr || ''}`.split('\n').find((l) => /^usage : \S/.test(l));
+if (!usageLine) finish({ mode, refused: `the runner printed no usage line, so it lists no mode: ${RUNNER}` }, 69);
+const runnerModes = usageLine.replace(/^usage : /, '').split(' ')[0].split('|');
+// The mode is named once, in the refused text: an unknown one can be long, and on macOS a pipe takes 8 KiB before exit.
+if (!runnerModes.includes(mode)) finish({ refused: `unknown mode: ${mode} (the runner lists ${runnerModes.join('|')})` }, 64);
+// a deployed tree (the service's host) is not a git checkout: the result files are put back from a copy taken before the pass
+const IN_GIT = git('rev-parse', '--is-inside-work-tree').stdout.trim() === 'true';
 const amount = opt('--amount');
 const modeArgs = [mode, ...(amount ? ['--amount', amount] : [])];
 

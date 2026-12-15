@@ -47,6 +47,7 @@ import { mkdirSync, existsSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { providerFor, withRetries, sendTx } from './txutil.mjs';
 import { eurxForWrap, eurxForTwoPasses, wrapRefusal } from './wrap-guard.mjs';
+import { keyFrom } from './private-key.mjs';
 import { attester as attestVlei, PROOF_ABI, POLICY_ABI as VLEI_ABI, party as partyVlei, leiKey } from '../../vlei/attester/attester.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -71,16 +72,8 @@ function loadEnv() {
     } catch { /* file absent */ }
   }
 }
-/** The private key in the variable `name` of `env`, an object of loaded variables (never the process environment itself).
- *  Every variable read here holds a private key: it reaches a wallet only as 0x and 64 hex digits, as loaded, untrimmed.
- *  A missing, empty or malformed value throws an Error that names the variable and carries no part of the value (no cause,
- *  no value field), so no library error can echo a key to stderr and the launcher's relay. */
-export function keyFrom(name, env) {
-  const v = env?.[name];
-  if (v === undefined || v === null || v === '') throw new Error(`variable ${name} not found (read by name)`);
-  if (typeof v !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(v)) throw new Error(`variable ${name} is not a private key (0x and 64 hex digits expected; its value is not shown)`);
-  return v;
-}
+// keyFrom(name, env), the one key reader of the corridor (private-key.mjs), re-exported as this runner's key reader.
+export { keyFrom };
 function key(name) { return keyFrom(name, process.env); }
 
 const ERC20 = [
@@ -1355,7 +1348,7 @@ if (process.argv[1] && process.argv[1].endsWith('live-pass.mjs')) {
     // vLEI (KYC_CP): require the vLEI policy in the tracer
     agent: modeAgent, 'refusal-vlei': modeRefusalVlei, 'agent-out-of-mandate': modeAgentOutOfMandate, theft: modeTheft, 'unexpected-counterparty': modeUnexpectedCounterparty,
   };
-  if (!modes[MODE]) { console.error('usage : funds|compliant|refusal|return|refusal-sanctions|refusal-bit|refusal-key-source|refusal-signature-source|refusal-root-stale|replay|agent|refusal-vlei|agent-out-of-mandate|theft|unexpected-counterparty [--amount N] [--execute]'); process.exit(2); }
+  if (!Object.hasOwn(modes, MODE)) { console.error('usage : funds|compliant|refusal|return|refusal-sanctions|refusal-bit|refusal-key-source|refusal-signature-source|refusal-root-stale|replay|agent|refusal-vlei|agent-out-of-mandate|theft|unexpected-counterparty [--amount N] [--execute]'); process.exit(2); }
   (async () => { const c = ctx(); void FEES; log(`mode ${MODE}, amount ${fmt(AMOUNT)} EURX, ${EXECUTE ? 'EXECUTE' : 'dry'}${c.vleiActive ? ', vLEI active (KYC_CP)' : ''}, ${new Date().toISOString()}`); await modes[MODE](c); })()
     .catch((e) => { console.error(`live-pass : ${e.message}`); process.exit(1); });
 }

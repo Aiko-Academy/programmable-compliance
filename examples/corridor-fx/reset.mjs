@@ -29,6 +29,7 @@ import { Wallet, Contract, formatUnits, formatEther, parseUnits, solidityPacked 
 import { ensurePoolInBaseTokens } from './pool-base-guard.mjs';
 import { providerFor, withRetries, callTx, sendTx } from './txutil.mjs';
 import { plan, verifyKey, BENEFICIARY_ETH_DOTATION } from './reset-plan.mjs';
+import { keyFrom } from './private-key.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const toolkit = join(here, '..', '..');
@@ -66,14 +67,18 @@ async function drift(quoter, tokenIn, tokenOut, input, reference) {
 
 async function main() {
   if (!process.env.DEPLOYER_PRIVATE_KEY) throw new Error('DEPLOYER_PRIVATE_KEY absent from the environment (source the .env.local of the repository root)');
+  // Every key reaches a wallet through keyFrom (private-key.mjs): its shape is checked, its value never shown. The payer's
+  // and the beneficiary's keys are optional: unset or empty, they stay '' and the plan says what cannot be done.
+  const deployerKey = keyFrom('DEPLOYER_PRIVATE_KEY', process.env);
+  const optionalKey = (name) => (process.env[name] ? keyFrom(name, process.env) : '');
   // The keys derive from the tracker's address, or we refuse (before any plan read or write).
-  const payerKey = process.env.BANK_FR_PRIVATE_KEY || '';
-  const benefKey = process.env.BANK_SG1_PRIVATE_KEY || process.env.BENEFICIARY_PRIVATE_KEY || '';
+  const payerKey = optionalKey('BANK_FR_PRIVATE_KEY');
+  const benefKey = optionalKey('BANK_SG1_PRIVATE_KEY') || optionalKey('BENEFICIARY_PRIVATE_KEY');
   verifyKey(payerKey, PAYER, 'the payer (BANK FR)');
   verifyKey(benefKey, BENEF, 'the beneficiary (BANK SG1)');
 
-  const deployerSep = new Wallet(process.env.DEPLOYER_PRIVATE_KEY, sep);
-  const deployerArb = new Wallet(process.env.DEPLOYER_PRIVATE_KEY, arb);
+  const deployerSep = new Wallet(deployerKey, sep);
+  const deployerArb = new Wallet(deployerKey, arb);
   const eurxSrc = new Contract(s.EURX_TokenRep, ERC20, deployerSep);
   const weurxSrc = new Contract(s.wEURX_PolicyWrapper, WRAP, sep);
   const eurxDst = new Contract(d.EURX_reception_TokenRep, ERC20, deployerArb);

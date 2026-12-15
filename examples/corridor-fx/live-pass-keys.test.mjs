@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0
 // Witness of the live pass's key reader, keyFrom(name, env) of live-pass.mjs: every variable it reads is a private key,
 // whatever its name, and reaches a wallet only once its value reads as 0x and 64 hex digits, so no library error (ethers appends value="..." to its own) can echo
-// it to stderr and the launcher's relay. A refusal names the variable and carries no part of the value. keyFrom is pure:
+// it to stderr and the launcher's relay. A refusal names the variable and carries no part of the value; the name is shown
+// only when it reads as a key variable name, /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/ (upper-case words of letters and digits
+// joined by single underscores, at least one underscore: every real key variable has one, a hex string never does),
+// since an operator variable that should hold a name can hold a key: otherwise the error says the name is malformed and
+// carries no part of it. keyFrom is pure:
 // it reads the object of loaded variables it is given, never the process environment, and trims nothing itself.
 // Throwaway keys only (Wallet.createRandom), no key file, no network. keyFrom is looked up at run time, so a missing
 // export fails an assertion, not the module link.
@@ -106,3 +110,74 @@ for (const [label, make] of MALFORMED) {
     });
   });
 }
+
+// The name itself can come from an operator variable (PC_PAYER_KEY and PC_ARRIVAL_OPERATOR_KEY hold the NAME of the
+// variable to read): one that holds a key, or anything else that is not a variable name, must not be echoed. A name is
+// shown only when it matches /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/: an upper-case letter first, then upper-case words of
+// letters and digits joined by single underscores, at least one underscore. A key in upper-case hex without 0x that
+// starts with A to F reads as letters and digits, and only the underscore tells it from a name.
+
+/** A generated key written without 0x in upper-case hex, its first character forced to A to F if it is a digit. */
+const upperHexName = () => {
+  const h = fresh().slice(2).toUpperCase();
+  return /^[A-F]/.test(h) ? h : `A${h.slice(1)}`;
+};
+
+/** keyFrom(name, env) with a name that is not a variable name must throw an Error that says the variable name is
+ *  malformed and carries no 8-character run of the name, nor of the value env holds under it, in its message or any other
+ *  own property (the stack left out, as above). The assertion messages here never print the name or the value. */
+function assertNameRefused(name, env, label) {
+  const keyFrom = reader();
+  let error = null, returned;
+  try { returned = keyFrom(name, env); } catch (e) { error = e; }
+  assert.ok(error instanceof Error, `${label}: keyFrom refuses the name (it returned a ${typeof returned} instead)`);
+  const shown = [error.message, ...Object.getOwnPropertyNames(error).filter((p) => p !== 'stack').map((p) => inspect(error[p], { depth: 8 }))].join('\n');
+  const leakedName = typeof name === 'string' ? runs(name).filter((r) => shown.includes(r)).length : 0;
+  assert.equal(leakedName, 0, `${label}: the error carries ${leakedName} run(s) of 8 characters of the name`);
+  const held = env?.[name];
+  const leakedValue = typeof held === 'string' ? runs(held).filter((r) => shown.includes(r)).length : 0;
+  assert.equal(leakedValue, 0, `${label}: the error carries ${leakedValue} run(s) of 8 characters of the value`);
+  assert.match(error.message, /malformed/i, `${label}: the error says the variable name is malformed`);
+}
+
+// Names as an operator variable can hand them over; each built fresh, so any echo of 8 characters or more is caught.
+const MALFORMED_NAMES = [
+  ['a generated private key in place of the name (0x and 64 hex digits)', () => fresh()],
+  ['a generated private key without 0x', () => fresh().slice(2)],
+  ['a generated private key with a trailing carriage return', () => `${fresh()}\r`],
+  ['a generated private key without 0x in upper-case hex, starting with A to F', upperHexName],
+  ['a name without an underscore', () => 'ARRIVALSLOTQZ7'],
+  ['a name with a trailing underscore', () => 'ARRIVAL_SLOT_'],
+  ['a name with a double underscore', () => 'ARRIVAL__SLOTQZ7'],
+  ['a name in lower case', () => 'bank_fr_private_key'],
+  ['a name in mixed case', () => 'Arrival_Operator_Slot'],
+  ['a name with spaces', () => 'NODE DEMO KEY'],
+  ['a name with a trailing space', () => 'ARRIVAL_SLOT_QZ7 '],
+  ['a name with a trailing carriage return', () => 'ARRIVAL_SLOT_QZ7\r'],
+  ['a name starting with a digit', () => '9ARRIVAL_SLOT_QZ'],
+  ['a name with dashes', () => 'ARRIVAL-SLOT-QZ7'],
+  ['a name, a newline, then a key', () => `ARRIVAL_SLOT_QZ7\n${fresh()}`],
+  ['an empty name', () => ''],
+];
+for (const [label, make] of MALFORMED_NAMES) {
+  test(`keyFrom refuses ${label} as a malformed variable name, showing no part of it`, () => {
+    const name = make();
+    assertNameRefused(name, {}, `${label}, nothing held under it`);
+    const named = make();
+    assertNameRefused(named, { [named]: fresh() }, `${label}, a well-formed key held under it`);
+  });
+}
+
+test('keyFrom refuses a missing name (undefined) as a malformed variable name', () => {
+  assertNameRefused(undefined, {}, 'undefined, nothing held');
+  assertNameRefused(undefined, { undefined: fresh() }, 'undefined, a key held under the name undefined');
+});
+
+test('keyFrom: a well-formed name is still named when its variable is missing or malformed', () => {
+  const keyFrom = reader();
+  for (const name of ['PC_PAYER_KEY_TARGET', 'BANK_SG1_PRIVATE_KEY', 'K9_2']) {
+    assert.throws(() => keyFrom(name, {}), (e) => e instanceof Error && e.message.includes(name), `${name}: missing, the error names it`);
+    const k = fresh();
+    assertRefused(name, { [name]: k.slice(0, -1) }, k.slice(0, -1), `${name}, a key of 63 hex digits`);
+  }
+});

@@ -1,15 +1,19 @@
 // PURE logic of the FX corridor reset (no network, no key): a plan from a read state, and the check that
 // the sourced key derives from the tracker's address. Tested by reset-plan.test.mjs, called by reset.mjs.
 import { Wallet } from 'ethers';
+import { isPrivateKey } from './private-key.mjs';
 
 export const DRIFT_THRESHOLD_BPS = 25;
 export const BENEFICIARY_MIN_ETH = 50_000_000_000_000n;      // 0.00005 ETH : enough to pay a withdrawTo on Arbitrum
 export const PAYER_MIN_ETH = 5_000_000_000_000_000n;         // 0.005 ETH Sepolia : enough to pay two transactions
 export const BENEFICIARY_ETH_DOTATION = 200_000_000_000_000n; // 0.0002 ETH
 
-/** Refuses if the key does not derive from the expected address (read from the tracker). Returns the derived address. An empty `key` returns null. */
+/** Refuses if the key does not derive from the expected address (read from the tracker). Returns the derived address. An empty `key` returns null.
+ *  A key that does not read as 0x and 64 hex digits is refused before any derivation (ethers would echo it in its own
+ *  error), with an error that carries no part of it and is not a derivation mismatch. */
 export function verifyKey(key, expected, role) {
   if (!key) return null;
+  if (!isPrivateKey(key)) throw new Error(`the key sourced for ${role} is not a private key (0x and 64 hex digits expected; its value is not shown)`);
   const derived = new Wallet(key).address;
   if (derived.toLowerCase() !== String(expected).toLowerCase()) {
     throw new Error(`REFUSAL : the key sourced for ${role} derives from ${derived}, the tracker expects ${expected}. Stale environment variable ?`);
