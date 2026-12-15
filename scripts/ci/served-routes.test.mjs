@@ -18,11 +18,16 @@ const A = (n) => `0x${String(n).padStart(40, '0')}`;
 const HOLDERS = ['payer', 'payer', 'lock', 'reserve', 'pool', 'pool', 'pool-eu', 'pool-eu', 'pool-us', 'pool-us', 'payee', 'payee'];
 const BOOK = { map: 'corridor', at: '2026-12-14T21:47:00.000Z', rows: HOLDERS.map((holder, i) => ({ holder, address: A(i + 1), symbol: 'EURX', amount: null })) };
 
-/** A catch-all service: every route answers `status`; the corridor ledger answers `book` (status and body). */
+/** A catch-all service: every route answers `status`; the corridor ledger answers `book` (status and a JSON body, or a
+ *  raw text body as a fallback page would). */
 function serve(status, book = { status: 200, body: BOOK }) {
   return new Promise((ok, ko) => {
     const s = createServer((q, r) => {
-      if ((q.url || '').startsWith('/api/demo/book')) { r.statusCode = book.status; r.setHeader('content-type', 'application/json'); r.end(JSON.stringify(book.body)); return; }
+      if ((q.url || '').startsWith('/api/demo/book')) {
+        r.statusCode = book.status;
+        if (typeof book.raw === 'string') { r.setHeader('content-type', 'text/html'); r.end(book.raw); return; }
+        r.setHeader('content-type', 'application/json'); r.end(JSON.stringify(book.body)); return;
+      }
       r.statusCode = status; r.end('ok');
     });
     s.on('error', ko);
@@ -64,16 +69,27 @@ test('a corridor ledger answering 500 refuses and names it', async () => {
   assert.match(r.out, /REFUS: \/api\/demo\/book\?map=corridor -> 500/);
 });
 
-test('a corridor ledger without the payee refuses, and one short of rows refuses', async () => {
-  const noPayee = { ...BOOK, rows: BOOK.rows.map((x) => (x.holder === 'payee' ? { ...x, holder: 'pool' } : x)) };
+test('a corridor ledger without the payer or the payee, or with other than twelve rows, refuses', async () => {
+  const without = (holder) => ({ ...BOOK, rows: BOOK.rows.map((x) => (x.holder === holder ? { ...x, holder: 'pool' } : x)) });
   const short = { ...BOOK, rows: BOOK.rows.slice(0, 11) };
-  for (const [body, why] of [[noPayee, /corridor book: no payee row/], [short, /corridor book: 11 rows, 12 expected/]]) {
+  const long = { ...BOOK, rows: [...BOOK.rows, { ...BOOK.rows[4], address: A(13) }] };
+  for (const [body, why] of [[without('payee'), /corridor book: no payee row/], [without('payer'), /corridor book: no payer row/],
+    [short, /corridor book: 11 rows, 12 expected/], [long, /corridor book: 13 rows, 12 expected/]]) {
     const s = await serve(200, { status: 200, body });
     const r = await run([`http://127.0.0.1:${s.address().port}`]);
     s.closeAllConnections(); s.close();
     assert.equal(r.status, 1, r.out);
     assert.match(r.out, why);
   }
+});
+
+test('a corridor ledger answering 200 with a page, not JSON, refuses and names the route', async () => {
+  // a web server's fallback can answer the page's HTML on any path, with 200: the ledger is judged by its body
+  const s = await serve(200, { status: 200, raw: '<!doctype html><html><body>app</body></html>' });
+  const r = await run([`http://127.0.0.1:${s.address().port}`]);
+  s.closeAllConnections(); s.close();
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /REFUS: \/api\/demo\/book\?map=corridor -> /);
 });
 
 test('a non-200 route refuses and names it', async () => {

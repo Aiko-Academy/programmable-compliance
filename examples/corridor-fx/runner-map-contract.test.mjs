@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import vm from 'node:vm';
 import { register } from 'tsx/esm/api';
 import { Wallet } from 'ethers';
 import { verifyKey } from './reset-plan.mjs';
@@ -20,9 +21,19 @@ const ROOT = join(HERE, '..', '..');
 register();
 const { translate } = await import(pathToFileURL(join(ROOT, 'server', 'src', 'lz-pass.ts')).href);
 
-// the map's default beats (env, idm, pm, cre, att): identity is 1, the rules engine 3; -1 is no beat
-const IDENTITY = 1, RULES = 3;
-const read = (text) => { const lines = [{ text, ok: true }]; return { beat: beatOf({ lines }), refusal: storyRefusal(lines) }; };
+// The corridor map reads with its own beats (docs/carte/scene-corridor.js, a browser script that sets
+// window.STORY.corridor): loaded here in a sandbox, so a change of that layout is the layout this contract judges.
+const sandbox = { window: {} };
+vm.runInNewContext(readFileSync(join(ROOT, 'docs', 'carte', 'scene-corridor.js'), 'utf8'), sandbox);
+const CORRIDOR = (sandbox.window.STORY?.corridor?.variants || []).find((v) => v.book === 'corridor');
+const beatIndex = (kind) => (CORRIDOR ? CORRIDOR.beats.indexOf(CORRIDOR.beatAt[kind]) : -2);
+const IDENTITY = beatIndex('identity'), RULES = beatIndex('rules'); // -1 is no beat
+const read = (text) => { const lines = [{ text, ok: true }]; return { beat: beatOf({ lines }, CORRIDOR), refusal: storyRefusal(lines) }; };
+
+test('the corridor map names an identity beat and a rules beat, distinct', () => {
+  assert.ok(CORRIDOR, 'scene-corridor.js sets a variant whose book is corridor');
+  assert.ok(IDENTITY >= 0 && RULES >= 0 && IDENTITY !== RULES, `identity ${IDENTITY}, rules ${RULES} in ${CORRIDOR && CORRIDOR.beats}`);
+});
 const source = (file) => readFileSync(join(HERE, file), 'utf8');
 
 test('the KYC verdict a runner prints reaches the map as an identity check, never as a compliance refusal', () => {
@@ -51,5 +62,5 @@ test('control: a compliance refusal is read as one, which is why a relayed word 
   assert.equal(read('M3 · REFUSED · SAN01 FAIL').beat, RULES);
   const relayed = read('vLEI · FI SG1 on FI FR: REFUSED (fi-fr-ancien-revoque, OOR Head of Operations, TEL revoked)');
   assert.notEqual(relayed.refusal, null, 'a KYC verdict written REFUSED would read as a compliance refusal');
-  assert.equal(relayed.beat, RULES, 'and would move the beat to the rules engine');
+  assert.equal(relayed.beat, RULES, 'and would move the beat to the corridor map’s rules beat');
 });

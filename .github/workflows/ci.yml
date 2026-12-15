@@ -5,7 +5,9 @@ on:
     branches: [main]
   pull_request:
 
-# Read only: no job here writes to the repository or calls an API with the token.
+# Read only: no job here writes to the repository. The actions use the read-only token: checkout fetches with it, and
+# setup-node reads with it the list of Node releases it installs from. The contracts job's checkout keeps it in the git
+# config (the default) and no later step of that job calls the remote; the corridor job's checkout does not keep it.
 permissions:
   contents: read
 
@@ -13,7 +15,7 @@ jobs:
   contracts:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (runs on Node 24)
         with:
           submodules: recursive
           # the surface gate compares its baseline with origin/main: the full history must be present
@@ -63,10 +65,10 @@ jobs:
   corridor:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (runs on Node 24)
         with:
           submodules: recursive
-          # no later step needs the token: it is not left in .git/config for the fetched code's build
+          # the token is not persisted for the later steps: the fetched code's build finds no credential in the checkout
           persist-credentials: false
       # the same Node as the contracts job, before the first node step (the fetch of the corridor dependencies)
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
