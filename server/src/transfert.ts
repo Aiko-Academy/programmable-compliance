@@ -14,6 +14,7 @@ import { Collection } from './magasin.js';
 import { ExampleRulesEngine, libelle } from './regles.js';
 import { diffuser, flux } from './evenements.js';
 import { annoncer, type Annonce, type AnnonceChecks, type AnnonceTx } from './annonces.js';
+import { keyFrom } from './private-key.js';
 
 export interface Transfert {
   id: string; // l'UETR
@@ -193,8 +194,8 @@ routeur.post('/api/transfer/:uetr/settle', async (req, res) => {
       res.json(vue(t));
       return;
     }
-    const cle = process.env[`PC_DEV_KEY_${t.originator}`];
-    if (!cle) { res.status(500).json({ error: `PC_DEV_KEY_${t.originator} missing` }); return; }
+    // read by name before any provider: a missing or malformed key is refused by its name, never its value
+    const cle = keyFrom(`PC_DEV_KEY_${t.originator}`, process.env);
     const p = new JsonRpcProvider(RPC, undefined, { cacheTimeout: -1 });
     const wallet = new Wallet(cle, p); const signer = new NonceManager(wallet);
     const o = t.envelope.parties.find((x) => x.role === 'originator')!, b = t.envelope.parties.find((x) => x.role === 'beneficiary')!;

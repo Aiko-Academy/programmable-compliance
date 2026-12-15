@@ -19,8 +19,15 @@ export const CLES_DEV = process.env.PC_DEV_KEYS === '1' && CHAIN_ID !== 560048;
  * service (PC_KEY_<code>), posee dans .env.production par le proprietaire. Absente : la jambe n'est pas
  * soumise, et le service le dit. Le liquidateur FI n'a qu'un portefeuille, celui du jeu du repo, dans les deux jeux.
  */
-export const cleDe = (code: string, jeu: JeuDePortefeuilles = 'commun'): string | undefined =>
-  (jeu === 'repo' || code === LIQUIDATEUR_FI ? process.env[`PC_REPO_KEY_${code}`] : undefined) ?? process.env[`PC_KEY_${code}`] ?? process.env[`PC_DEV_KEY_${code}`];
+export const cleDe = (code: string, jeu: JeuDePortefeuilles = 'commun'): string | undefined => {
+  const name = keyVariableOf(code, jeu);
+  return name === undefined ? undefined : process.env[name];
+};
+/** The name of the variable cleDe reads: the first one set, in its order, with the semantics of `??` (an empty value
+ *  is set, and stops the search); none set, undefined. The key itself is read by name (keyFrom, private-key.ts). */
+export const keyVariableOf = (code: string, jeu: JeuDePortefeuilles = 'commun'): string | undefined =>
+  [...(jeu === 'repo' || code === LIQUIDATEUR_FI ? [`PC_REPO_KEY_${code}`] : []), `PC_KEY_${code}`, `PC_DEV_KEY_${code}`]
+    .find((name) => process.env[name] != null);
 
 /**
  * LES PORTEFEUILLES DU REPO (31 octobre, proprietaire : des portefeuilles a part pour les cas 2C et 2D, admis avec les

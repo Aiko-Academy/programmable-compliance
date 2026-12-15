@@ -22,7 +22,8 @@ import {
   buildEnvelope, hashEnvelope, enrich, readPolicyVersion, buildAttestation, describeRefusal, transferUnderPolicy, wrap,
   type ComplianceAttestation, type TransactionEnvelope, type Hex, type Leg,
 } from 'programmable-compliance-toolkit';
-import { CHAIN_ID, CHAINE_CASH_2C, DONNEES, LIQUIDATEUR_FI, RPC, VARIANTES_JEU_REPO, cleDe, explorateurTx, jeuRepoPose, nomDeChaine, rpcDe, socle, sourceFx, wrappers, parties, type JeuDePortefeuilles } from './config.js';
+import { CHAIN_ID, CHAINE_CASH_2C, DONNEES, LIQUIDATEUR_FI, RPC, VARIANTES_JEU_REPO, cleDe, explorateurTx, jeuRepoPose, keyVariableOf, nomDeChaine, rpcDe, socle, sourceFx, wrappers, parties, type JeuDePortefeuilles } from './config.js';
+import { isPrivateKey, keyFrom } from './private-key.js';
 import { appelDirectSimule, appelPorte, apercuCloture, apercuLiquidation, marcheExige, modeDe, pousserPrix, preparerPartie, santeMarche, wrappersDuMarche, type ModeMarche } from './marche.js';
 import { provider, providerDe, lireParties, lireWrapper, soldes, KYB, domaineDeLiaison, separateurAttestation, type WrapperLu } from './chaine.js';
 import { Collection } from './magasin.js';
@@ -115,7 +116,10 @@ export function oracle(): Wallet {
   mkdirSync(DONNEES, { recursive: true });
   const f = join(DONNEES, 'oracle.key');
   if (!existsSync(f)) writeFileSync(f, Wallet.createRandom().privateKey + '\n', { mode: 0o600 });
-  return new Wallet(readFileSync(f, 'utf8').trim());
+  const cle = readFileSync(f, 'utf8').trim();
+  // refused before ethers reads it (its error echoes the value); the file is left as it is, for its owner to look at
+  if (!isPrivateKey(cle)) throw new Error('the oracle key file (oracle.key under PC_DATA_DIR) is not a private key (0x and 64 hex digits expected; its content is not shown)');
+  return new Wallet(cle);
 }
 /** L'echelle de Morpho : prix en unites du pret pour une unite de collateral, fois 1e36. */
 function echelle(decLoan: number, decColl: number): bigint { return 10n ** BigInt(36 + decLoan - decColl); }
@@ -376,8 +380,9 @@ routeur.post('/api/repo/:id/evaluate', async (req, res) => {
 
 /** Un signataire par partie : la cle confiee au service, jamais affichee. */
 function signataire(code: string, chainId: number = CHAIN_ID, jeu: JeuDePortefeuilles = 'commun'): NonceManager {
-  const cle = cleDe(code, jeu);
-  if (!cle) throw new Error(`no settlement key for ${code} on this service (PC_KEY_${code})`);
+  const name = keyVariableOf(code, jeu);
+  if (!name || !process.env[name]) throw new Error(`no settlement key for ${code} on this service (PC_KEY_${code})`);
+  const cle = keyFrom(name, process.env); // the variable cleDe picks, read by name: a malformed value is never shown
   // La meme cle de partie sur les deux registres ; sur le Shared Ledger, par le RPC prive (`PC_RPC_6565`).
   const p = chainId === CHAIN_ID ? new JsonRpcProvider(RPC, undefined, { cacheTimeout: -1 }) : fournisseurPour(rpcDe(chainId), chainId);
   return new NonceManager(new Wallet(cle, p));

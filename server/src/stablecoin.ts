@@ -8,7 +8,8 @@ import {
   buildEnvelope, hashEnvelope, enrich, readPolicyVersion, buildAttestation, describeRefusal, transferUnderPolicy, wrap,
   type ComplianceAttestation, type TransactionEnvelope, type Hex, type CheckResult,
 } from 'programmable-compliance-toolkit';
-import { CHAIN_ID, CLES_DEV, RPC, TAUX_SGD, cleDe, explorateurTx, socle, wrappers, parties } from './config.js';
+import { CHAIN_ID, CLES_DEV, RPC, TAUX_SGD, explorateurTx, keyVariableOf, socle, wrappers, parties } from './config.js';
+import { keyFrom } from './private-key.js';
 import { provider, lireParties, lireWrapper, soldes, KYB, domaineDeLiaison, separateurAttestation } from './chaine.js';
 import { Collection } from './magasin.js';
 import { ExampleRulesEngine, chargerSignataire, libelle } from './regles.js';
@@ -180,8 +181,9 @@ function codeDe(s: Stablecoin, wallet: Hex): string {
   return role === 'originator' ? s.originator : role === 'intermediary' ? s.intermediary : role === 'beneficiary' ? s.beneficiary : 'UNKNOWN';
 }
 function signataire(code: string): NonceManager {
-  const cle = cleDe(code);
-  if (!cle) throw new Error(`no settlement key for ${code} on this service (PC_KEY_${code})`);
+  const name = keyVariableOf(code);
+  if (!name || !process.env[name]) throw new Error(`no settlement key for ${code} on this service (PC_KEY_${code})`);
+  const cle = keyFrom(name, process.env); // the variable cleDe picks, read by name: a malformed value is never shown
   return new NonceManager(new Wallet(cle, new JsonRpcProvider(RPC, undefined, { cacheTimeout: -1 })));
 }
 async function avecReprise<T>(signer: NonceManager, fn: () => Promise<T>): Promise<T> {
