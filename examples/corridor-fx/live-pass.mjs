@@ -356,7 +356,7 @@ async function attestInCache(c, keyCache, args) {
 /** The payer (controlled party of the source wrapper): its presentation, its linkage, its LEI against the LEI expected by FI SG1. */
 async function vleiPayer(c, uetr, { party: party = c.vleiPayerParty, amount = AMOUNT, wallet = c.payer, expectedLei: expectedLei = c.expectedLeis.payer } = {}) {
   const r = await attestInCache(c, `payer|${party}|${wallet}|${uetr}|${amount}|${expectedLei}`, {
-    name: party, chainId: c.tr.source.chainId, wallet, asset: c.wSrc.target, policy: c.vleiSrc, uetr, amount, decimales: 18, assetSymbol: 'EURX', expectedLei: expectedLei,
+    name: party, chainId: c.tr.source.chainId, wallet, asset: c.wSrc.target, policy: c.vleiSrc, uetr, amount, decimals: 18, assetSymbol: 'EURX', expectedLei: expectedLei,
   });
   c.vleiDerniers.payer = r;
   return r;

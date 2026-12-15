@@ -18,6 +18,8 @@ import {
 } from 'ethers';
 import { termsValues } from '../../examples/corridor-fx/reliance-terms.mjs';
 import { attester, lier, PROOF_ABI, POLICY_ABI, cesrHash, cleLei, leiValide, partie, VLEI, RACINE_DEPOT } from './attester.mjs';
+// Read by name at run time: a missing English alias fails its test, it does not stop the file from linking.
+import * as attesterModule from './attester.mjs';
 
 const TOOLKIT = RACINE_DEPOT;
 const ARTEFACT = join(TOOLKIT, 'out-lz', 'VleiAttestationPolicy.sol', 'VleiAttestationPolicy.json');
@@ -51,7 +53,8 @@ async function raisonRefus(appel) {
   }
   return 'NO REFUSAL';
 }
-const base = (extra) => ({ chainId: CHAIN, asset: WSRC, policy: pol, cleAttesteur: attK.privateKey, ...extra });
+// The English API the callers use (examples/corridor-fx/live-pass.mjs): amount, decimals, attesterKey in, report out.
+const base = (extra) => ({ chainId: CHAIN, asset: WSRC, policy: pol, attesterKey: attK.privateKey, ...extra });
 
 before(async () => {
   // 1. the policy artifact, recompiled if missing or older than its source
@@ -107,10 +110,19 @@ test('LEI: ISO 7064 MOD 97-10 key identical to tools/lei.py, demo LEIs valid', (
   assert.ok(!leiValide('DEMO00FIFRPAYER00118'), 'a wrong check digit is refused');
 });
 
+test('English export aliases: party and leiKey are the same functions as partie and cleLei', () => {
+  for (const [english, french] of [['party', 'partie'], ['leiKey', 'cleLei']]) {
+    const alias = Reflect.get(attesterModule, english);
+    assert.equal(typeof alias, 'function', `attester.mjs exports ${english}`);
+    assert.equal(alias, Reflect.get(attesterModule, french), `${english} is the same function as ${french}`);
+  }
+  assert.equal(Reflect.get(attesterModule, 'leiKey')?.('DEMO00FISG2XXXXXXX'), 'DEMO00FISG2XXXXXXX81'); // tools/lei.py calculer
+});
+
 test('payer OOR: attestation signed, bound to the transfer, accepted by runFor (Continue = 2)', async () => {
   uetrPayeur = uetr();
-  const r = await attester(base({ name: 'fi-fr-payeur', wallet: wPayeur.address, uetr: uetrPayeur, montant: EUR(1000), expectedLei: LEI_FR }));
-  assert.equal(r.signed, true, JSON.stringify(r.rapport.reasons));
+  const r = await attester(base({ name: 'fi-fr-payeur', wallet: wPayeur.address, uetr: uetrPayeur, amount: EUR(1000), expectedLei: LEI_FR }));
+  assert.equal(r.signed, true, JSON.stringify(r.report.reasons));
   const p = partie('fi-fr-payeur');
   assert.equal(r.att.role, 1);
   assert.equal(r.att.wallet, wPayeur.address);
@@ -120,68 +132,68 @@ test('payer OOR: attestation signed, bound to the transfer, accepted by runFor (
   assert.equal(r.att.rootAid, ROOT);
   assert.equal(r.att.mandateSaid, ZeroHash);
   assert.equal(r.att.maxAmount, 0n);
-  assert.equal(r.rapport.telStatus, 'issued');
-  assert.equal(r.rapport.attester, attK.address);
+  assert.equal(r.report.telStatus, 'issued');
+  assert.equal(r.report.attester, attK.address);
   const [, rr, ss, v] = r.proof;
-  assert.equal(recoverAddress(r.rapport.digest, Signature.from({ r: rr, s: ss, v })), attK.address, 'signature over the digest READ in the contract');
+  assert.equal(recoverAddress(r.report.digest, Signature.from({ r: rr, s: ss, v })), attK.address, 'signature over the digest READ in the contract');
   assert.equal(await pol.runFor(WSRC, wPayeur.address, ADAPTER, EUR(1000), contexte(uetrPayeur, r.proof)), 2n);
   preuvePayeur = r.proof;
 });
 
 test('reliance terms: the attester signs the terms PINNED in the policy, and refuses an asset with none', async () => {
-  const r = await attester(base({ name: 'fi-fr-payeur', wallet: wPayeur.address, uetr: uetr(), montant: EUR(1000), expectedLei: LEI_FR }));
+  const r = await attester(base({ name: 'fi-fr-payeur', wallet: wPayeur.address, uetr: uetr(), amount: EUR(1000), expectedLei: LEI_FR }));
   assert.equal(r.att.termsHash, TERMES.termsHash);
   assert.equal(r.att.allocation, TERMES.allocation);
   assert.equal(r.att.disputeRef, TERMES.disputeRef);
   assert.match(r.att.sourceRef, /^0x[0-9a-f]{64}$/);
-  assert.deepEqual(r.rapport.terms, { termsHash: TERMES.termsHash, allocation: TERMES.allocation, disputeRef: TERMES.disputeRef, sourceRef: r.att.sourceRef });
+  assert.deepEqual(r.report.terms, { termsHash: TERMES.termsHash, allocation: TERMES.allocation, disputeRef: TERMES.disputeRef, sourceRef: r.att.sourceRef });
   const sans = getAddress(hexlify(randomBytes(20)));
-  const n = await attester(base({ name: 'fi-fr-payeur', wallet: wPayeur.address, uetr: uetr(), montant: EUR(1000), expectedLei: LEI_FR, asset: sans }));
+  const n = await attester(base({ name: 'fi-fr-payeur', wallet: wPayeur.address, uetr: uetr(), amount: EUR(1000), expectedLei: LEI_FR, asset: sans }));
   assert.equal(n.signed, false);
   assert.equal(n.proof, undefined);
-  assert.deepEqual(n.rapport.reasons, ['no reliance terms pinned for this asset in the policy configuration']);
+  assert.deepEqual(n.report.reasons, ['no reliance terms pinned for this asset in the policy configuration']);
 });
 
 test('KYC_CP: an expected LEI different from the credential one is refused, without attestation', async () => {
   const autre = cleLei('DEMO00FISG2XXXXXXX');
-  const r = await attester(base({ name: 'fi-fr-payeur', wallet: wPayeur.address, uetr: uetr(), montant: EUR(1000), expectedLei: autre }));
+  const r = await attester(base({ name: 'fi-fr-payeur', wallet: wPayeur.address, uetr: uetr(), amount: EUR(1000), expectedLei: autre }));
   assert.equal(r.signed, false);
   assert.equal(r.proof, undefined);
-  assert.ok(r.rapport.reasons.includes(`KYC_CP: presented LEI ${LEI_FR} differs from the expected LEI ${autre}`), JSON.stringify(r.rapport.reasons));
-  assert.equal(r.rapport.presentation.verdict, true, 'the presentation itself is valid: only the LEI comparison refuses');
+  assert.ok(r.report.reasons.includes(`KYC_CP: presented LEI ${LEI_FR} differs from the expected LEI ${autre}`), JSON.stringify(r.report.reasons));
+  assert.equal(r.report.presentation.verdict, true, 'the presentation itself is valid: only the LEI comparison refuses');
   const mal = await attester(base({ name: 'fi-fr-payeur', wallet: wPayeur.address, uetr: uetr(), expectedLei: 'DEMO00FIFRPAYER00118' }));
   assert.equal(mal.signed, false);
-  assert.match(mal.rapport.reasons.join(' | '), /expected LEI DEMO00FIFRPAYER00118 is malformed/);
+  assert.match(mal.report.reasons.join(' | '), /expected LEI DEMO00FIFRPAYER00118 is malformed/);
 });
 
 test('revoked OOR: presentation replaced by the former holder one, no attestation', async () => {
-  const r = await attester(base({ name: 'fi-fr-payeur', wallet: wPayeur.address, uetr: uetr(), montant: EUR(1000), presentation: 'vlei/sorties/presentations/oor-pers-fifr-ancien.cesr' }));
+  const r = await attester(base({ name: 'fi-fr-payeur', wallet: wPayeur.address, uetr: uetr(), amount: EUR(1000), presentation: 'vlei/sorties/presentations/oor-pers-fifr-ancien.cesr' }));
   assert.equal(r.signed, false);
   assert.equal(r.proof, undefined);
-  assert.equal(r.rapport.telStatus, 'revoked');
-  assert.match(r.rapport.reasons.join(' | '), /revoked/);
+  assert.equal(r.report.telStatus, 'revoked');
+  assert.match(r.report.reasons.join(' | '), /revoked/);
 });
 
 test('revoked OOR: the former holder sheet, with its own attachment, is refused', async () => {
-  const r = await attester(base({ name: 'fi-fr-ancien-revoque', wallet: wAncien.address, uetr: uetr(), montant: EUR(1000), expectedLei: LEI_FR }));
+  const r = await attester(base({ name: 'fi-fr-ancien-revoque', wallet: wAncien.address, uetr: uetr(), amount: EUR(1000), expectedLei: LEI_FR }));
   assert.equal(r.signed, false);
   assert.equal(r.proof, undefined);
-  assert.equal(r.rapport.telStatus, 'revoked');
-  assert.equal(r.rapport.presentation.verdict, false);
-  assert.match(r.rapport.reasons.join(' | '), /revoked/);
+  assert.equal(r.report.telStatus, 'revoked');
+  assert.equal(r.report.presentation.verdict, false);
+  assert.match(r.report.reasons.join(' | '), /revoked/);
 });
 
 test('agent under a mandate within the ceiling: role 3, ceiling and mandate signed, the chain applies the ceiling', async () => {
   const u = uetr();
   const p = partie('fi-fr-agent-mandate');
-  const r = await attester(base({ name: 'fi-fr-agent-mandate', wallet: wAgent.address, uetr: u, montant: EUR(1000), expectedLei: LEI_FR }));
-  assert.equal(r.signed, true, JSON.stringify(r.rapport.reasons));
+  const r = await attester(base({ name: 'fi-fr-agent-mandate', wallet: wAgent.address, uetr: u, amount: EUR(1000), expectedLei: LEI_FR }));
+  assert.equal(r.signed, true, JSON.stringify(r.report.reasons));
   assert.equal(r.att.role, 3);
   assert.equal(r.att.maxAmount, EUR('250000.00'));
   assert.equal(r.att.mandateSaid, cesrHash(p.credentialSaid));
   assert.equal(r.att.credentialSaid, cesrHash(p.mandate.oorSaid), 'the role credential is the principal OOR');
   assert.equal(r.att.holderAid, cesrHash(p.holderAid), 'the holder is the agent');
-  assert.equal(r.rapport.role, 'MANDAT');
+  assert.equal(r.report.role, 'MANDAT');
   const ctx = contexte(u, r.proof);
   assert.equal(await pol.runFor(WSRC, wAgent.address, ADAPTER, EUR(1000), ctx), 2n);
   assert.equal(await pol.runFor(WSRC, wAgent.address, ADAPTER, EUR(250000), ctx), 2n, 'upper bound included');
@@ -189,17 +201,26 @@ test('agent under a mandate within the ceiling: role 3, ceiling and mandate sign
 });
 
 test('agent above the ceiling (by one wei): refused by the intent check, no attestation', async () => {
-  const r = await attester(base({ name: 'fi-fr-agent-mandate', wallet: wAgent.address, uetr: uetr(), montant: EUR(250000) + 1n }));
+  const r = await attester(base({ name: 'fi-fr-agent-mandate', wallet: wAgent.address, uetr: uetr(), amount: EUR(250000) + 1n }));
   assert.equal(r.signed, false);
   assert.equal(r.proof, undefined);
-  assert.match(r.rapport.reasons.join(' | '), /amount 250000\.000000000000000001 greater than maxAmount 250000\.00/);
+  assert.match(r.report.reasons.join(' | '), /amount 250000\.000000000000000001 greater than maxAmount 250000\.00/);
+});
+
+test('decimals: an amount in 6-decimal units is read with decimals 6, for the intent check and the signed ceiling', async () => {
+  const over = await attester(base({ name: 'fi-fr-agent-mandate', wallet: wAgent.address, uetr: uetr(), amount: 250_000_000_001n, decimals: 6 }));
+  assert.equal(over.signed, false);
+  assert.match(over.report.reasons.join(' | '), /amount 250000\.000001 greater than maxAmount 250000\.00/);
+  const within = await attester(base({ name: 'fi-fr-agent-mandate', wallet: wAgent.address, uetr: uetr(), amount: 1_000_000_000n, decimals: 6, expectedLei: LEI_FR }));
+  assert.equal(within.signed, true, JSON.stringify(within.report.reasons));
+  assert.equal(within.att.maxAmount, 250_000_000_000n, 'the mandate ceiling 250000.00 in 6-decimal units');
 });
 
 test('attachment of another address: refused', async () => {
   const intrus = Wallet.createRandom().address;
-  const r = await attester(base({ name: 'fi-fr-payeur', wallet: intrus, uetr: uetr(), montant: EUR(1000) }));
+  const r = await attester(base({ name: 'fi-fr-payeur', wallet: intrus, uetr: uetr(), amount: EUR(1000) }));
   assert.equal(r.signed, false);
-  assert.ok(r.rapport.reasons.includes('wallet attachment: the attachment targets another address'), JSON.stringify(r.rapport.reasons));
+  assert.ok(r.report.reasons.includes('wallet attachment: the attachment targets another address'), JSON.stringify(r.report.reasons));
 });
 
 test('altered EVM counter-signature or from another key: refused', async () => {
@@ -214,16 +235,16 @@ test('altered EVM counter-signature or from another key: refused', async () => {
     const altere = { ...l, evm: { ...l.evm, signature: sig.slice(0, 10) + octet + sig.slice(12) } };
     mkdirSync(process.env.VLEI_LIAISONS_DIR, { recursive: true });
     writeFileSync(join(process.env.VLEI_LIAISONS_DIR, `fi-fr-payeur-${CHAIN}.json`), JSON.stringify(altere, null, 2));
-    const a = await attester(base({ name: 'fi-fr-payeur', wallet: wPayeur.address, uetr: uetr(), montant: EUR(1000) }));
+    const a = await attester(base({ name: 'fi-fr-payeur', wallet: wPayeur.address, uetr: uetr(), amount: EUR(1000) }));
     assert.equal(a.signed, false);
-    assert.match(a.rapport.reasons.join(' | '), /EVM counter-signature/);
-    assert.equal(a.rapport.binding.reasons.some((x) => x.startsWith('holder signature KERI')), false, 'the KERI signature stays valid: only the EVM direction refuses');
+    assert.match(a.report.reasons.join(' | '), /EVM counter-signature/);
+    assert.equal(a.report.binding.reasons.some((x) => x.startsWith('holder signature KERI')), false, 'the KERI signature stays valid: only the EVM direction refuses');
     // (b) a valid signature, but from another key than the wallet's
     const autre = { ...l, evm: { ...l.evm, signature: Wallet.createRandom().signMessageSync(l.canonical) } };
     writeFileSync(join(process.env.VLEI_LIAISONS_DIR, `fi-fr-payeur-${CHAIN}.json`), JSON.stringify(autre, null, 2));
-    const b = await attester(base({ name: 'fi-fr-payeur', wallet: wPayeur.address, uetr: uetr(), montant: EUR(1000) }));
+    const b = await attester(base({ name: 'fi-fr-payeur', wallet: wPayeur.address, uetr: uetr(), amount: EUR(1000) }));
     assert.equal(b.signed, false);
-    assert.match(b.rapport.reasons.join(' | '), /EVM counter-signature from another address/);
+    assert.match(b.report.reasons.join(' | '), /EVM counter-signature from another address/);
   } finally {
     process.env.VLEI_LIAISONS_DIR = vrai;
   }

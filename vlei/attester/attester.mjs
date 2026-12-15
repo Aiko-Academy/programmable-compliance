@@ -67,6 +67,8 @@ export function partie(nom) {
   if (!existsSync(f)) throw new Error(`unknown vLEI party: ${nom} (${f})`);
   return JSON.parse(readFileSync(f, 'utf8'));
 }
+/** The English names of the same two functions (the callers' API); the French exports stay. */
+export { partie as party, cleLei as leiKey };
 
 /** The verifier, called as its contract describes: JSON on standard output, 0 true, 1 false, 2 error. */
 function verificateur(args) {
@@ -162,11 +164,12 @@ const lei20 = (lei) => {
 const sourceConsultee = () => keccak256(readFileSync(CONFIG));
 
 /**
- * The checks, then the signature. Returns { signe, proof, att, rapport }; `signe` false means NO attestation:
+ * The checks, then the signature. Returns { signed, proof, att, report }; `signed` false means NO attestation:
  * the caller must send nothing. `policy` is an ethers Contract of the policy of the chain where the attestation will be invoked.
- * `montant` is in wrapper units (bigint), `leiAttendu` the LEI the caller expects for this counterparty (KYC_CP).
+ * `amount` is in wrapper units (bigint) read with `decimals` (18 by default), `attesterKey` the attester's private key,
+ * `expectedLei` the LEI the caller expects for this counterparty (KYC_CP).
  */
-export async function attester({ name: nom, chainId, wallet, asset, policy, uetr, montant, decimales = 18, assetSymbol: actif = 'EURX', cleAttesteur, presentation, expectedLei: leiAttendu }) {
+export async function attester({ name: nom, chainId, wallet, asset, policy, uetr, amount: montant, decimals: decimales = 18, assetSymbol: actif = 'EURX', attesterKey: cleAttesteur, presentation, expectedLei: leiAttendu }) {
   const p = partie(nom);
   const montantDecimal = montant === undefined ? undefined : formatUnits(montant, decimales);
   const pres = verifierPresentation(p, { montant: montantDecimal, assetSymbol: actif, presentation });
@@ -197,15 +200,15 @@ export async function attester({ name: nom, chainId, wallet, asset, policy, uetr
     reasons: raisons,
   };
   if (p.role === 'MANDAT') rapport.mandate = { ...(pres.mandate || p.mandate), intent: pres.intent || null };
-  if (raisons.length) return { signed: false, rapport };
+  if (raisons.length) return { signed: false, report: rapport };
 
   // The reliance terms are PINNED by the relying party in the policy configuration: the attester reads them, never invents them.
   const cfg = await policy.configOf(asset);
   if (!cfg.enabled || cfg.termsHash === ZeroHash || cfg.disputeRef === ZeroHash || Number(cfg.allocation) === 0) {
-    return { signed: false, rapport: { ...rapport, reasons: ['no reliance terms pinned for this asset in the policy configuration'] } };
+    return { signed: false, report: { ...rapport, reasons: ['no reliance terms pinned for this asset in the policy configuration'] } };
   }
   const verifiedAt = Math.floor(Date.parse(pres.checkedAt) / 1000);
-  if (!Number.isFinite(verifiedAt)) return { signed: false, rapport: { ...rapport, reasons: ['unreadable verification instant'] } };
+  if (!Number.isFinite(verifiedAt)) return { signed: false, report: { ...rapport, reasons: ['unreadable verification instant'] } };
   const mandat = p.role === 'MANDAT';
   const att = {
     uetr, wallet: getAddress(wallet), lei: lei20(lei), role: ROLES[pres.role],
@@ -228,7 +231,7 @@ export async function attester({ name: nom, chainId, wallet, asset, policy, uetr
     terms: { termsHash: att.termsHash, allocation: att.allocation, disputeRef: att.disputeRef, sourceRef: att.sourceRef },
     maxAmount: att.maxAmount.toString(),
   });
-  return { signed: true, att, proof: [tuple, sig.r, sig.s, sig.v], rapport };
+  return { signed: true, att, proof: [tuple, sig.r, sig.s, sig.v], report: rapport };
 }
 
 // ── command line ────────────────────────────────────────────────────────────────────────────────────────────────
