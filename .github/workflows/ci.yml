@@ -18,6 +18,11 @@ jobs:
           submodules: recursive
           # the surface gate compares its baseline with origin/main: the full history must be present
           fetch-depth: 0
+      # the Node the tests are written and measured with: the runner's own Node (24 on ubuntu-26.04) reads the folder
+      # arguments of `node --test` as module paths, and the test steps stopped before their first test
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 20.20.2
       - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
         with:
           # the forge release the bytecode checks were measured with (commit 51a52c59)
@@ -63,6 +68,10 @@ jobs:
           submodules: recursive
           # no later step needs the token: it is not left in .git/config for the fetched code's build
           persist-credentials: false
+      # the same Node as the contracts job, before the first node step (the fetch of the corridor dependencies)
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 20.20.2
       - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
         with:
           # the forge release the bytecode checks were measured with (commit 51a52c59)
