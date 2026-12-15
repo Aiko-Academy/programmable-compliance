@@ -12,9 +12,19 @@ import { fileURLToPath } from 'node:url';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'served-routes.mjs');
 
-function serve(status) {
+// The corridor ledger as the service answers it (server/src/livre.ts): twelve rows from the tracer, the payer's and the
+// payee's among them; a balance the chain does not give stays null, the row stays.
+const A = (n) => `0x${String(n).padStart(40, '0')}`;
+const HOLDERS = ['payer', 'payer', 'lock', 'reserve', 'pool', 'pool', 'pool-eu', 'pool-eu', 'pool-us', 'pool-us', 'payee', 'payee'];
+const BOOK = { map: 'corridor', at: '2026-12-14T21:47:00.000Z', rows: HOLDERS.map((holder, i) => ({ holder, address: A(i + 1), symbol: 'EURX', amount: null })) };
+
+/** A catch-all service: every route answers `status`; the corridor ledger answers `book` (status and body). */
+function serve(status, book = { status: 200, body: BOOK }) {
   return new Promise((ok, ko) => {
-    const s = createServer((_q, r) => { r.statusCode = status; r.end('ok'); });
+    const s = createServer((q, r) => {
+      if ((q.url || '').startsWith('/api/demo/book')) { r.statusCode = book.status; r.setHeader('content-type', 'application/json'); r.end(JSON.stringify(book.body)); return; }
+      r.statusCode = status; r.end('ok');
+    });
     s.on('error', ko);
     s.listen(0, '127.0.0.1', () => ok(s));
   });
@@ -41,6 +51,29 @@ test('every route answering 200 passes', async () => {
   s.closeAllConnections(); s.close();
   assert.equal(r.status, 0, r.out);
   assert.match(r.out, /routes under/);
+  assert.match(r.out, /corridor book 12 rows/);
+});
+
+// The routes answering 200 do not prove the service serves its data: on 2026-12-14 every route answered 200 while the
+// corridor ledger answered 500 (the service read a stale tracer). The ledger is read too, by what the map needs.
+test('a corridor ledger answering 500 refuses and names it', async () => {
+  const s = await serve(200, { status: 500, body: { error: 'stale tracer' } });
+  const r = await run([`http://127.0.0.1:${s.address().port}`]);
+  s.closeAllConnections(); s.close();
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /REFUS: \/api\/demo\/book\?map=corridor -> 500/);
+});
+
+test('a corridor ledger without the payee refuses, and one short of rows refuses', async () => {
+  const noPayee = { ...BOOK, rows: BOOK.rows.map((x) => (x.holder === 'payee' ? { ...x, holder: 'pool' } : x)) };
+  const short = { ...BOOK, rows: BOOK.rows.slice(0, 11) };
+  for (const [body, why] of [[noPayee, /corridor book: no payee row/], [short, /corridor book: 11 rows, 12 expected/]]) {
+    const s = await serve(200, { status: 200, body });
+    const r = await run([`http://127.0.0.1:${s.address().port}`]);
+    s.closeAllConnections(); s.close();
+    assert.equal(r.status, 1, r.out);
+    assert.match(r.out, why);
+  }
 });
 
 test('a non-200 route refuses and names it', async () => {
