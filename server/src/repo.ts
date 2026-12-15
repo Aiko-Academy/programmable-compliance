@@ -16,6 +16,7 @@
 // le taux EUR/USD lu sur l'OnchainFXProvider deploye, au bloc de la lecture.
 import { Router } from 'express';
 import { AbiCoder, Contract, JsonRpcProvider, MaxUint256, NonceManager, Wallet, formatUnits, keccak256, parseUnits } from 'ethers';
+import { createECDH } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -111,14 +112,24 @@ reparerCollision20261030();
 const ZERO = '0x0000000000000000000000000000000000000000' as Hex;
 const objet = (r: Repo) => `Repo ${r.id}`;
 
+/** True when `cle` (0x and 64 hex digits) is a secp256k1 private key, in [1, n - 1]: node:crypto (OpenSSL) decides, by
+ *  its error code, so no curve library's message is relied on (isP256PrivateKey in regles.ts does the same for P-256). */
+const isSecp256k1PrivateKey = (cle: string): boolean => {
+  try { createECDH('secp256k1').setPrivateKey(Buffer.from(cle.slice(2), 'hex')); return true; } catch (e) {
+    if ((e as { code?: unknown }).code === 'ERR_CRYPTO_INVALID_KEYTYPE') return false;
+    throw e;
+  }
+};
+
 /** Le prix de reference, signe par la cle d'oracle du service (secp256k1, nee dans server/data/). */
 export function oracle(): Wallet {
   mkdirSync(DONNEES, { recursive: true });
   const f = join(DONNEES, 'oracle.key');
   if (!existsSync(f)) writeFileSync(f, Wallet.createRandom().privateKey + '\n', { mode: 0o600 });
   const cle = readFileSync(f, 'utf8').trim();
-  // refused before ethers reads it (its error echoes the value); the file is left as it is, for its owner to look at
-  if (!isPrivateKey(cle)) throw new Error('the oracle key file (oracle.key under PC_DATA_DIR) is not a private key (0x and 64 hex digits expected; its content is not shown)');
+  // refused before ethers reads it (its error echoes the value), out of the secp256k1 range too (ethers' curve library
+  // is not asked); the file is left as it is, for its owner to look at
+  if (!isPrivateKey(cle) || !isSecp256k1PrivateKey(cle)) throw new Error('the oracle key file (oracle.key under PC_DATA_DIR) is not a private key (0x and 64 hex digits expected; its content is not shown)');
   return new Wallet(cle);
 }
 /** L'echelle de Morpho : prix en unites du pret pour une unite de collateral, fois 1e36. */

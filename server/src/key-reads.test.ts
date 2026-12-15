@@ -12,17 +12,32 @@
 // call: it counts what a route sends, and nothing leaves the machine. Keys are canaries made at run time
 // (Wallet.createRandom), never a literal; a leak is any run of 12 hex digits of a canary in a body, an error, a log line
 // or an event. The expected refusal is the message of the corridor's reader for the same input (loaded at run time).
+// Unit O (fix/oracle-key-range), written before the code: an oracle.key of the right shape once trimmed (0x and 64 hex
+// digits) that is not a secp256k1 private key (0, the order n, n + 1, 2^256 - 1, the all-zero key amid whitespace, n in
+// upper-case hex digits, a random value above n) is refused by oracle() itself with exactly the error of a malformed
+// oracle.key (the same class and existing message, no cause, no other own property), the file left as it is: through
+// oracle(), GET /api/signer (policy-manager.ts, its priceSigner) and POST /api/repo/:id/price (the repo price signing),
+// each body equal to the body of a malformed oracle.key. The boundaries 1 and n - 1 stay accepted and give the address
+// of their public point, and a missing oracle.key is still born 0600. Today such a value reaches ethers' Wallet, whose
+// bundled curve library refuses it with its own error, without quoting it only by chance (key-range-pins.test.ts pins
+// that refusal). For the reviewer, what these tests cannot see: the range decision must not rely on ethers' or any
+// curve library's error or message; the fix decides with node:crypto (createECDH('secp256k1').setPrivateKey, refused by
+// its error code, as isP256PrivateKey does for P-256 in regles.ts) before ethers reads the value. The order n is read at
+// run time from OpenSSL's explicit curve parameters, never written as a literal (key-range-pins.test.ts checks that
+// reading against the curve), and the expected addresses come from the public point node:crypto computes, hashed with
+// keccak-256, never from ethers' Wallet. The values tried are public constants or drawn at run time, never a key.
 // Run: cd server && node --import tsx --test src/key-reads.test.ts
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
-import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync, statSync } from 'node:fs';
+import { createECDH, generateKeyPairSync, randomBytes } from 'node:crypto';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { inspect } from 'node:util';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
-import { Wallet } from 'ethers';
+import { Wallet, getAddress, keccak256 } from 'ethers';
 
 const root = mkdtempSync(join(tmpdir(), 'pc-key-reads-'));
 const DATA = join(root, 'data');
@@ -102,11 +117,12 @@ before(async () => {
   const transfert = await import('./transfert.js');
   const repo = await import('./repo.js');
   const stablecoin = await import('./stablecoin.js');
+  const policyManager = await import('./policy-manager.js');
   const { abonner } = await import('./evenements.js');
   mods = { transferts: transfert.transferts, repos: repo.repos, stablecoins: stablecoin.transferts2, oracle: repo.oracle, abonner };
   const e = express();
   e.use(express.json());
-  e.use('/', transfert.routeur); e.use('/', repo.routeur); e.use('/', stablecoin.routeur);
+  e.use('/', transfert.routeur); e.use('/', repo.routeur); e.use('/', stablecoin.routeur); e.use('/', policyManager.routeur);
   await new Promise<void>((ok) => { app = e.listen(0, '127.0.0.1', () => ok()); });
   base = `http://127.0.0.1:${(app.address() as AddressInfo).port}`;
 });
@@ -320,4 +336,145 @@ test('oracle(): a well-formed key file gives its own address; a missing one is c
   assert.equal(statSync(ORACLE_FILE).mode & 0o777, 0o600, 'readable by the service account only');
   assert.match(readFileSync(ORACLE_FILE, 'utf8').trim(), /^0x[0-9a-f]{64}$/, 'it holds a private key: 0x and 64 hex digits');
   assert.equal(mods.oracle().address, first, 'the next call reads the same key back, it does not make another');
+});
+
+// ---- unit O: an oracle.key of the right shape that is not a secp256k1 private key ----
+/** One DER element at offset `o`: its tag and the bounds of its content (definite lengths, as OpenSSL writes them). */
+const der = (b: Buffer, o: number) => {
+  let len = b[o + 1], head = 2;
+  if (len & 0x80) { const k = len & 0x7f; len = 0; for (let i = 0; i < k; i++) len = len * 256 + b[o + 2 + i]; head = 2 + k; }
+  return { tag: b[o], start: o + head, end: o + head + len };
+};
+const children = (b: Buffer, node: { start: number; end: number }) => {
+  const out: ReturnType<typeof der>[] = [];
+  for (let o = node.start; o < node.end; o = out[out.length - 1].end) out.push(der(b, o));
+  return out;
+};
+/** The order n of secp256k1 as OpenSSL states it: the fifth field of the ECParameters of an SPKI exported with explicit
+ *  parameters (SEC 1, C.2: version, fieldID, curve, base, order, cofactor). The key pair is thrown away. */
+const secp256k1Order = (): bigint => {
+  const { publicKey } = generateKeyPairSync('ec', { namedCurve: 'secp256k1', paramEncoding: 'explicit' });
+  const b = publicKey.export({ type: 'spki', format: 'der' });
+  const [algorithm] = children(b, der(b, 0));
+  const [, parameters] = children(b, algorithm);
+  const order = children(b, parameters)[4];
+  return BigInt(`0x${b.subarray(order.start, order.end).toString('hex')}`);
+};
+const N = secp256k1Order();
+const MAX = (1n << 256n) - 1n;
+/** A 256-bit integer as a key file holds it: 0x and 64 hex digits. */
+const hex64 = (v: bigint) => `0x${v.toString(16).padStart(64, '0')}`;
+/** A value drawn at run time in [n + 1, 2^256 - 1]: a canary of the right shape that is not a secp256k1 private key. */
+const aboveOrder = () => N + 1n + (BigInt(`0x${randomBytes(32).toString('hex')}`) % (MAX - N));
+/** Contents of the right shape once trimmed (0x and 64 hex digits) that are not secp256k1 private keys: outside [1, n - 1]. */
+const OUT_OF_RANGE: [string, () => string][] = [
+  ['0', () => `${hex64(0n)}\n`],
+  ['n, the order of secp256k1', () => `${hex64(N)}\n`],
+  ['n + 1', () => `${hex64(N + 1n)}\n`],
+  ['2^256 - 1', () => `${hex64(MAX)}\n`],
+  ['the all-zero key, surrounded by spaces, a tab and a CRLF', () => `  \t0x${'0'.repeat(64)} \r\n`],
+  ['n in upper-case hex digits', () => `0x${N.toString(16).padStart(64, '0').toUpperCase()}\n`],
+  ['a random value above n', () => `${hex64(aboveOrder())}\n`],
+];
+/** The boundaries of the range, both secp256k1 private keys (public constants, never a key in use). */
+const BOUNDARIES: [string, string][] = [['1', hex64(1n)], ['n - 1', hex64(N - 1n)]];
+/** The address of a secp256k1 private key: the last 20 bytes of the keccak-256 of the public point node:crypto (OpenSSL)
+ *  computes, with its checksum; never ethers' Wallet, the reader under test. */
+const addressOf = (key: string) => {
+  const e = createECDH('secp256k1');
+  e.setPrivateKey(Buffer.from(key.slice(2), 'hex'));
+  const xy = e.getPublicKey('hex').slice(2); // uncompressed: 04, x, y
+  return getAddress(`0x${keccak256(`0x${xy}`).slice(-40)}`);
+};
+/** The existing refusal of a malformed oracle.key (repo.ts, since 66dd34d): every out-of-range content must give it. */
+const ORACLE_REFUSAL = 'the oracle key file (oracle.key under PC_DATA_DIR) is not a private key (0x and 64 hex digits expected; its content is not shown)';
+/** Puts exactly `content` in oracle.key, created 0600 as the service creates it. */
+const writeOracle = (content: string) => { mkdirSync(DATA, { recursive: true }); rmSync(ORACLE_FILE, { force: true }); writeFileSync(ORACLE_FILE, content, { mode: 0o600 }); };
+/** A content malformed for the existing check (63 hex digits): the reference refusal. */
+const malformedOracle = () => `${fresh().slice(0, -1)}\n`;
+/** What a thrown value is made of: its class, its message (masked), its own properties beyond message and stack, a cause. */
+const errorShape = (e: unknown) => (e instanceof Error
+  ? { class: e.constructor.name, message: mask(e.message), extras: Object.getOwnPropertyNames(e).filter((p) => p !== 'stack' && p !== 'message'), hasCause: 'cause' in e }
+  : { class: `not an Error: ${typeof e}`, message: mask(String(e)), extras: [] as string[], hasCause: false });
+const priceSignerOf = (text: string) => { try { return (JSON.parse(text) as { priceSigner?: string }).priceSigner; } catch { return undefined; } };
+const PRICE = `/api/repo/${encodeURIComponent(REPO)}/price`;
+const postPrice = async () => { const r = await fetch(base + PRICE, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ value: '0.95' }) }); return { status: r.status, text: await r.text() }; };
+const storedPriceOf = async () => { const r = await get(`/api/repo/${encodeURIComponent(REPO)}`); return { status: r.status, price: (JSON.parse(r.text) as { price?: unknown }).price }; };
+
+test('oracle(): an oracle.key of the right shape that is not a secp256k1 private key is refused with the error of a malformed file, the file left as it was', async (t) => {
+  writeOracle(malformedOracle());
+  const reference = await watched(() => mods.oracle().address);
+  assert.deepEqual(errorShape(reference.error), { class: 'Error', message: ORACLE_REFUSAL, extras: [], hasCause: false }, 'a malformed oracle.key is refused with its existing error (the reference refusal)');
+  const seen = [];
+  for (const [shape, f] of OUT_OF_RANGE) {
+    const content = f();
+    writeOracle(content);
+    const w = await watched(() => mods.oracle().address);
+    t.diagnostic(`${shape}: ${w.error !== undefined ? `refused: ${mask(w.error instanceof Error ? w.error.message : String(w.error)).slice(0, 240)}` : 'accepted'}`);
+    seen.push({ shape, refused: w.error !== undefined, ...errorShape(w.error), leakedRuns: leakedRuns([content.trim()], w.error !== undefined ? shown(w.error) : '', w.logs, w.events), fileUnchanged: readFileSync(ORACLE_FILE, 'utf8') === content });
+  }
+  assert.deepEqual(seen, OUT_OF_RANGE.map(([shape]) => ({ shape, refused: true, class: 'Error', message: ORACLE_REFUSAL, extras: [], hasCause: false, leakedRuns: 0, fileUnchanged: true })));
+});
+
+test('GET /api/signer: an oracle.key out of the secp256k1 range is a 500 with the body of a malformed oracle.key, the file left as it was', async (t) => {
+  writeOracle(malformedOracle());
+  const reference = await get('/api/signer');
+  assert.deepEqual({ status: reference.status, error: errorOf(reference.text) }, { status: 500, error: ORACLE_REFUSAL }, 'a malformed oracle.key is a 500 with the oracle refusal (the reference body; the service signer key is well formed)');
+  const seen = [];
+  for (const [shape, f] of OUT_OF_RANGE) {
+    const content = f();
+    writeOracle(content);
+    const w = await watched(() => get('/api/signer'));
+    const body = w.value?.text ?? shown(w.error);
+    t.diagnostic(mask(`${shape}: ${w.value?.status} ${body.slice(0, 240)}`));
+    seen.push({ shape, status: w.value?.status, body: mask(body), leakedRuns: leakedRuns([content.trim()], body, w.logs, w.events), fileUnchanged: readFileSync(ORACLE_FILE, 'utf8') === content });
+  }
+  assert.deepEqual(seen, OUT_OF_RANGE.map(([shape]) => ({ shape, status: 500, body: mask(reference.text), leakedRuns: 0, fileUnchanged: true })));
+});
+
+test('POST /api/repo/:id/price: an oracle.key out of the secp256k1 range is a 500 with the body of a malformed oracle.key, the stored price and the file left as they were', async (t) => {
+  // the reference: the route signs the new price with oracle() before any chain read, so a malformed oracle.key is its 500
+  putRepo(A(2));
+  const before = await storedPriceOf();
+  assert.equal(before.status, 200, 'the repo is readable through GET /api/repo/:id');
+  writeOracle(malformedOracle());
+  const reference = await postPrice();
+  assert.deepEqual({ status: reference.status, error: errorOf(reference.text) }, { status: 500, error: ORACLE_REFUSAL }, 'the route answers a malformed oracle.key with the oracle refusal (the reference body)');
+  const seen = [];
+  for (const [shape, f] of OUT_OF_RANGE) {
+    const content = f();
+    putRepo(A(2));
+    writeOracle(content);
+    const w = await watched(() => postPrice());
+    const body = w.value?.text ?? shown(w.error);
+    t.diagnostic(mask(`${shape}: ${w.value?.status} ${body.slice(0, 240)}`));
+    seen.push({ shape, status: w.value?.status, body: mask(body), leakedRuns: leakedRuns([content.trim()], body, w.logs, w.events), stored: await storedPriceOf(), fileUnchanged: readFileSync(ORACLE_FILE, 'utf8') === content });
+  }
+  assert.deepEqual(seen, OUT_OF_RANGE.map(([shape]) => ({ shape, status: 500, body: mask(reference.text), leakedRuns: 0, stored: before, fileUnchanged: true })));
+});
+
+test('oracle(): the secp256k1 boundaries 1 and n - 1 are accepted, oracle() and GET /api/signer give the address of their public point', async () => {
+  const seen = [], expected = [];
+  for (const [shape, k] of BOUNDARIES) {
+    const content = `${k}\n`;
+    writeOracle(content);
+    const w = await watched(() => mods.oracle().address);
+    const r = await get('/api/signer');
+    seen.push({ shape, oracle: w.error === undefined ? w.value : `threw: ${mask(w.error instanceof Error ? w.error.message : String(w.error))}`, status: r.status, priceSigner: priceSignerOf(r.text), fileUnchanged: readFileSync(ORACLE_FILE, 'utf8') === content });
+    expected.push({ shape, oracle: addressOf(k), status: 200, priceSigner: addressOf(k), fileUnchanged: true });
+  }
+  assert.deepEqual(seen, expected);
+});
+
+test('GET /api/signer with no oracle.key: the file is created, 0600, holding 0x and 64 hex digits, priceSigner is its address and stays so', async () => {
+  rmSync(ORACLE_FILE, { force: true });
+  const r1 = await get('/api/signer'), r2 = await get('/api/signer');
+  assert.equal(r1.status, 200);
+  assert.ok(existsSync(ORACLE_FILE), 'the route created oracle.key');
+  assert.equal(statSync(ORACLE_FILE).mode & 0o777, 0o600, 'readable by the service account only');
+  const born = readFileSync(ORACLE_FILE, 'utf8').trim();
+  assert.equal(/^0x[0-9a-f]{64}$/.test(born), true, 'it holds a private key: 0x and 64 hex digits (the content is not shown)');
+  assert.equal(priceSignerOf(r1.text), addressOf(born), 'priceSigner is the address of the key the route wrote');
+  assert.equal(priceSignerOf(r2.text), priceSignerOf(r1.text), 'the next call reads the same key back, it does not make another');
+  assert.equal(leakedRuns([born], r1.text, r2.text), 0, 'the key never reaches a body');
 });

@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0
 // Regression pins of the curve libraries' refusal of an out-of-range private key (unit N, fix/p256-range), written with
-// the range witnesses of signer-key.test.ts and dev-signer-key.test.ts. The service checks the range of its P-256 key
-// file itself (chargerSignataire, regles.ts) and reads its settlement keys through keyFrom (private-key.ts), which checks
-// the shape only: a value of the right shape outside [1, n - 1] still reaches the SDK's InstitutionSigner (P-256, through
-// @noble/curves, allowed as ^1.9.0) or ethers' Wallet (secp256k1, through the curve library ethers bundles), and their
-// error reaches the routes' 500 bodies. Both refuse such a value today without quoting it; these pins fail the suite on
-// the day a library upgrade starts quoting it, in hex or in decimal. The SDK is the build the server loads
+// the range witnesses of signer-key.test.ts and dev-signer-key.test.ts. The keys they cover: on P-256, the service signer
+// key file (signer.key or dev-signer.key under PC_DATA_DIR, read by chargerSignataire, regles.ts), which reaches the SDK's
+// InstitutionSigner (through @noble/curves, allowed as ^1.9.0); on secp256k1, the settlement keys read through keyFrom
+// (private-key.ts) and the oracle key file (oracle.key under PC_DATA_DIR, read by oracle(), repo.ts), which reach ethers'
+// Wallet (through the curve library ethers bundles). keyFrom checks the shape only, so a settlement key of the right
+// shape outside [1, n - 1] still reaches ethers; the two key files are range-checked by their loaders with node:crypto
+// (oracle.key from unit O, fix/oracle-key-range, witnessed by key-reads.test.ts). A library's error reaches the routes'
+// 500 bodies. Both libraries refuse such a value today without quoting it; these pins fail the suite on the day a library
+// upgrade starts quoting it, in hex or in decimal. The SDK is the build the server loads
 // (programmable-compliance-toolkit), and ethers the one the server resolves.
 // The curve orders are read at run time from OpenSSL's explicit curve parameters (an SPKI exported by node:crypto with
 // paramEncoding 'explicit'), never written as a literal, and checked against the curve itself: (n - 1)G is -G. The values
