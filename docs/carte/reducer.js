@@ -244,7 +244,7 @@ export function reduce(state, action) {
           if (legs.leg1Tx) addTx(zone, legs.leg1Tx, HOODI, 'leg 1');
           if (legs.leg2Tx) addTx(zone, legs.leg2Tx, HOODI, 'leg 2');
           if (legs.slClearing && legs.slClearing.tx) addTx(zone, legs.slClearing.tx, legs.slClearing.chainId, 'Shared Ledger clearing');
-          // the bridges of the cash tokens (settlement-adapter-uc2a.ts, pont and pontDest): the outbound deposit is on
+          // the bridges of the cash tokens (settlement-adapter-uc2a.ts, both bridge records): the outbound deposit is on
           // the Shared Ledger side (the record's chainId), the return deposit on Hoodi, whatever chainId the record carries
           for (const side of [legs.pont, legs.pontDest]) {
             if (!side) continue;

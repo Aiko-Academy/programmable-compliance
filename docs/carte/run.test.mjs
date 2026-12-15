@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0
 // Witness of the map runtime's reducer (carte/reducer.js, an ES module: apps/bank is type module; .js because nginx serves no .mjs type), written before the module. Run:
 //   node --test apps/bank/public/concept/carte/run.test.mjs
-// The events reproduce what the node writes (server/src/index.ts, ligneRun and its callers): eventType DEMO_RUN,
-// data { runId, op, ok, text, ...run.ref }. The replay records reproduce /api/demo/replay (toRequestDto).
+// The events reproduce what the node writes (server/src/index.ts: the function that appends a line to a run and emits
+// it as an event, and its callers): eventType DEMO_RUN, data { runId, op, ok, text, ...run.ref }. The replay records
+// reproduce /api/demo/replay (toRequestDto).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -267,8 +268,9 @@ test('the seen ids are bounded over a long day', () => {
 });
 
 test('bridge deposits: out on the Shared Ledger side, back on Hoodi, whatever the record chainId says', () => {
-  // recorded 2026-11-04 (motion-design/settlement-ii/facts/facts.json, uc2a-euraud accepted): aller depotBloc 2074052 is a Shared
-  // Ledger height, the retour hash has its receipt at Hoodi block 3947920; both records carry chainId 6565
+  // recorded 2026-11-04 (motion-design/settlement-ii/facts/facts.json, uc2a-euraud accepted): the outbound deposit's block
+  // 2074052 is a Shared Ledger height, the return deposit's hash has its receipt at Hoodi block 3947920; both records
+  // carry chainId 6565. The record's keys are the settlement node's own names, kept as the node spells them
   const legs = { pont: { aller: { sens: 'SL->Hoodi', devise: 'EUR', chainId: 6565, depotTx: H1 }, retour: { sens: 'Hoodi->SL', devise: 'EUR', chainId: 6565, depotTx: H2 } },
     pontDest: { aller: { sens: 'SL->Hoodi', devise: 'AUD', chainId: 6565, depotTx: H3 }, retourErreur: 'transaction execution reverted' } };
   const s = reduce(initialState(ZONES), { type: 'records', zone: 'wrapper', records: [{ found: true, settlementTx: H4, settlementChainId: 560048, settlementLegs: legs }] });
@@ -288,8 +290,9 @@ test('events without an id are all applied, never deduplicated against each othe
   assert.equal(s.zones.fr.state, 'done');
 });
 
-// measured live on 2026-11-06 (15:06:52 UTC): the node broadcasts a run's lines out of order (ligneRun does not wait for
-// emitEvent, which awaits its insert), so « done » arrived before « price -25% ... tx 0x... » and the map missed the tx
+// measured live on 2026-11-06 (15:06:52 UTC): the node broadcasts a run's lines out of order (the function that writes a
+// run's line does not wait for emitEvent, which awaits its insert), so « done » arrived before « price -25% ... tx 0x... »
+// and the map missed the tx
 test('a line that arrives after « done » still lands on its finished zone', () => {
   const Z = [{ id: 'down', op: 'uc3:price-down' }, { id: 'open', op: 'uc3:open' }];
   let s = run(initialState(Z), { type: 'click', zone: 'down' }, { type: 'posting' }, { type: 'accepted', runId: 'run-d' },
@@ -873,4 +876,97 @@ test('recorded checks: a PASS attestation states its wrapper\'s checks; a refusa
   assert.deepEqual(no[0].detail.check, { code: 'customer-due-diligence', name: 'Customer due diligence', outcome: 'FAIL' });
   assert.equal(no[1].detail.outcome, 'REJECT', 'the refused attestation');
   assert.deepEqual(recordedChecks('repo:price-down', 'M9 price signed 89.0493 EUR'), []);
+});
+
+// ---------- the concept page's refusal detector (docs/concept.html, pinned 2026-12-15 at 6708491) ----------
+// The case page sends a run line to its refusal step when one regex literal matches the relayed text, in the branch that
+// reads `ev.type==='run'`. A rename of the page's identifiers leaves that literal as it is, and the words the corridor
+// runners print (the KYC verdict, the reset's stale key) never match it: the service relays them as written
+// (server/src/lz-pass.ts, translate). The literal is found by its anchors, never by the name of the function it calls.
+// The page is read from the git index of the repository that holds this file (the blob a commit carries), never from
+// the working copy.
+import { spawnSync } from 'node:child_process';
+import { realpathSync } from 'node:fs';
+import { dirname, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+// the repository is found from this file's folder: a caller's GIT_DIR, GIT_WORK_TREE or GIT_INDEX_FILE would read another
+const GIT_ENV = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_(DIR|WORK_TREE|INDEX_FILE|COMMON_DIR)$/.test(k)));
+const git = (args, input) => spawnSync('git', args, { cwd: HERE, env: GIT_ENV, input, maxBuffer: 1 << 28 });
+
+/** One tracked file, read from the index: its entry by exact path bytes, its blob by id through `git cat-file --batch`. */
+function indexText(rel) {
+  const top = git(['rev-parse', '--show-toplevel']);
+  assert.equal(top.status, 0, `this test's folder is in no git work tree: ${String(top.stderr).trim()}`);
+  const root = String(top.stdout).replace(/\n$/, '');
+  assert.equal(relative(realpathSync(root), realpathSync(HERE)).split(sep).join('/'), 'docs/carte', 'the work tree found is the one that holds this test');
+  const list = git(['-C', root, 'ls-files', '-s', '-z']);
+  assert.equal(list.status, 0, `git ls-files -s -z failed: ${String(list.stderr).trim()}`);
+  const want = Buffer.from(rel, 'utf8');
+  const found = [];
+  let start = 0, n = 0;
+  for (let i = 0; i < list.stdout.length; i++) {
+    if (list.stdout[i] !== 0) continue;
+    const e = list.stdout.subarray(start, i); start = i + 1; n++;
+    const tab = e.indexOf(9);
+    const [mode, sha, stage] = e.subarray(0, tab).toString('latin1').split(' ');
+    if (e.subarray(tab + 1).equals(want)) found.push({ n, mode, sha, stage });
+  }
+  assert.equal(found.length, 1, `${rel}: one index entry expected, ${found.length} found (a conflict leaves one per stage)`);
+  const [e] = found;
+  const at = `index entry #${e.n} (${rel})`;
+  assert.ok(e.stage === '0' && /^100(644|755)$/.test(e.mode), `${at} is no regular file at stage 0 (mode ${e.mode}, stage ${e.stage}): a link or a submodule is not the page`);
+  const cat = git(['-C', root, 'cat-file', '--batch'], `${e.sha}\n`);
+  assert.equal(cat.status, 0, `${at}: git cat-file --batch failed`);
+  const nl = cat.stdout.indexOf(10);
+  const head = cat.stdout.subarray(0, nl < 0 ? 0 : nl).toString('latin1');
+  const [id, type, size] = head.split(' ');
+  assert.ok(nl > 0 && id === e.sha && type === 'blob' && /^\d+$/.test(size || ''), `${at} is unreadable: « ${head} »`);
+  const body = cat.stdout.subarray(nl + 1, nl + 1 + Number(size));
+  assert.equal(body.length, Number(size), `${at} is truncated`);
+  assert.equal(body.includes(0), false, `${at} holds a NUL byte: not the text page`);
+  return body.toString('utf8');
+}
+
+/** The regex literal tested against `String(d.text||'')` in the page's run branch: { source, flags }. */
+function refusalDetector(page) {
+  const branch = "ev.type==='run'";
+  const tested = ".test(String(d.text||''))";
+  const at = page.indexOf(branch);
+  assert.notEqual(at, -1, `the page has a branch reading ${branch}`);
+  assert.equal(page.indexOf(branch, at + 1), -1, `the page has one branch reading ${branch}`);
+  const next = page.indexOf('ev.type===', at + branch.length);
+  const t = page.indexOf(tested, at);
+  assert.ok(t !== -1 && (next === -1 || t < next), `the run branch tests ${tested} before the next event branch`);
+  const before = page.slice(page.lastIndexOf('\n', t) + 1, t);
+  const m = before.match(/[(!\s]\/((?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\[\n])+)\/([a-z]*)$/);
+  assert.ok(m, `a regex literal stands right before ${tested}: « ${before.trim()} »`);
+  return { source: m[1], flags: m[2] };
+}
+
+// the two lines the service relays for a runner's refusal word (STEPS: the KYC verdict, and « Fatal: » of the reset)
+const relayedKyc = (word) => `vLEI · FI SG1 on FI FR: ${word} (fi-fr-agent-mandate, OOR Head of Operations, TEL revoked) : revoked`;
+const relayedReset = (word) => `error · ${word} : the key sourced for the payer (BANK FR) derives from 0x${'1'.repeat(40)}, the tracker expects 0x${'9'.repeat(40)}. Stale environment variable ?`;
+// the word the runners print after the rename, and the word they printed at 6708491 (built from fragments)
+const RUNNER_WORDS = ['REFUSAL', 'REF' + 'US'];
+let detectorRead = null;
+const detector = () => detectorRead || (detectorRead = refusalDetector(indexText('docs/concept.html')));
+
+test('concept page: the refusal detector of the run branch keeps its literal, source and flags', () => {
+  assert.deepEqual(detector(), { source: 'REJECT|refused at evaluation|not submitted|REFUSED', flags: 'i' });
+});
+
+test('concept page: no relayed runner word reaches the refusal detector, in either spelling', () => {
+  const { source, flags } = detector();
+  for (const word of RUNNER_WORDS) {
+    for (const text of [relayedKyc(word), relayedReset(word)]) {
+      assert.equal(new RegExp(source, flags).test(text), false, `the page would show a refusal for: ${text}`);
+    }
+  }
+});
+
+test('concept page: control, a refusal at evaluation is detected', () => {
+  const { source, flags } = detector();
+  assert.equal(new RegExp(source, flags).test('M3 · REFUSED · SAN01 FAIL'), true);
 });

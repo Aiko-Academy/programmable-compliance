@@ -174,7 +174,7 @@ export function recordedTxLabel(label) {
 
 // The checks of a recorded run: the recordings keep the attestation's verdict, not each check's. An attestation PASS means
 // every check its wrapper requires passed (wEURX: customer due diligence, sanctions screening, transaction threshold; wFUND:
-// investor eligibility, counterparty due diligence, holder KYC attestation; regles.ts and the wrappers' requiredChecks), so the
+// investor eligibility, counterparty due diligence, holder KYC attestation; the service's rules and requiredChecks), so the
 // replay states those; a refusal states only the check its line names. Live runs carry run-check events of their own.
 const CASH_CHECKS = [['customer-due-diligence', 'Customer due diligence'], ['sanctions-screening', 'Sanctions screening'], ['transaction-threshold', 'Transaction threshold']];
 const COLL_CHECKS = [['investor-eligibility', 'Investor eligibility'], ['counterparty-due-diligence', 'Counterparty due diligence'], ['holder-kyc-attestation', 'Holder KYC attestation']];

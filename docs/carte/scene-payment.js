@@ -27,8 +27,8 @@
     { id: 'cre', short: 'rules engine', tag: 'S T' }, { id: 'att', short: 'attestation' },
   ];
   // one row of actors, the same in both views and both cases. Blue only for what runs checks: in 1A and in 1B the verdict
-  // is the settlement node's (server/src/transfert.ts and stablecoin.ts evaluate, production branch: noeud.attendre, one
-  // result per check code over the participants the node returns, each with its BIC, server/src/noeud.ts). The FIs and
+  // is the settlement node's (the service's transfer and stablecoin evaluation, production branch: the node client's
+  // evaluation call, one result per check code over the participants the node returns, each with its BIC). The FIs and
   // the FX dealer run no check of these runs: grey. The payer and the payee are FIs: drawn as an FI, as on the corridor and
   // the repo map (prompt 20, D0)
   var actors = function (fxSub) {
@@ -62,9 +62,9 @@
   };
 
   // ---------- case 1A: tokenised deposit, settled in cash tokens ----------
-  // the node settles (server/src/transfert.ts settle, production branch: noeud.regler): the EUR vault deposit on the
-  // Shared ledger testnet, the SGD vault deposit on the SGD testnet by the FX dealer, then the four legs in one
-  // transaction through the UC2a orchestrator, each wrapper verifying its proof (one PolicyRunComplete per wrapper,
+  // the node settles (the service's transfer settlement, production branch: the node's settle call): the EUR vault
+  // deposit on the Shared ledger testnet, the SGD vault deposit on the SGD testnet by the FX dealer, then the four legs in
+  // one transaction through the UC2a orchestrator, each wrapper verifying its proof (one PolicyRunComplete per wrapper,
   // run.test.mjs proofsOf on the recorded settlement); the lanes in that order
   var WRAPS_1A = ['DT-EUR', 'CB-EUR', 'CB-SGD', 'DT-SGD'];
   var A = {

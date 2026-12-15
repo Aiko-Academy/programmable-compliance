@@ -58,13 +58,13 @@ svg text{fill:currentColor}
 .fl.on{opacity:1}
 .eur{stroke:var(--eur)} .sgd{stroke:var(--sgd)} .sec{stroke:var(--sec)} .cmp{stroke:var(--cmp)} .rd{stroke:currentColor}
 text.eur{fill:var(--eur);stroke:#fff} text.sgd{fill:var(--sgd);stroke:#fff} text.sec{fill:var(--sec);stroke:#fff} text.cmp{fill:var(--cmp);stroke:#fff} text.rd{fill:currentColor;stroke:#fff}
-.cas{margin:0 0 12px;padding:12px 16px;border-radius:10px;border:1px solid var(--glass-edge);background:var(--accent-soft)}
-.cas i{display:block;font-style:normal;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:500;margin-bottom:2px}
-.cas b{display:block;font-size:20px;font-weight:600;color:var(--accent);letter-spacing:.01em}
-.cas span{display:block;margin-top:3px;font-size:14px;color:var(--muted)}
-.cas ul{margin:9px 0 0;padding:0;list-style:none;display:flex;flex-wrap:wrap;gap:7px}
-.cas li{font-size:13px;padding:3px 10px;border-radius:999px;background:#FFFFFF;border:1px solid var(--glass-edge);color:var(--ink)}
-.cas li b{display:inline;font-size:13px;color:var(--muted);font-weight:500;margin-right:5px}
+.case{margin:0 0 12px;padding:12px 16px;border-radius:10px;border:1px solid var(--glass-edge);background:var(--accent-soft)}
+.case i{display:block;font-style:normal;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:500;margin-bottom:2px}
+.case b{display:block;font-size:20px;font-weight:600;color:var(--accent);letter-spacing:.01em}
+.case span{display:block;margin-top:3px;font-size:14px;color:var(--muted)}
+.case ul{margin:9px 0 0;padding:0;list-style:none;display:flex;flex-wrap:wrap;gap:7px}
+.case li{font-size:13px;padding:3px 10px;border-radius:999px;background:#FFFFFF;border:1px solid var(--glass-edge);color:var(--ink)}
+.case li b{display:inline;font-size:13px;color:var(--muted);font-weight:500;margin-right:5px}
 .live{font-family:monospace;font-size:13px;padding:6px 12px;border-radius:8px;margin:0 0 10px;border:1px solid var(--glass-edge);background:var(--accent-soft);color:var(--accent)}
 .live.ok{border-color:#2e7d32;color:#2e7d32;background:#e8f5e9}.live.ko{border-color:#c62828;color:#c62828;background:#ffebee}.live.wait{opacity:.8}
 .badge{font-size:17px;font-weight:700;fill:var(--lit-line);opacity:0;transition:opacity .25s}
@@ -88,19 +88,19 @@ text.eur{fill:var(--eur);stroke:#fff} text.sgd{fill:var(--sgd);stroke:#fff} text
 .moments span{font-size:12.5px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);background:var(--glass);border:1px solid var(--glass-edge);border-radius:999px;padding:5px 14px}
 .moments span.on{background:rgba(31,53,115,.9);color:#fff;border-color:rgba(255,255,255,.6)}
 .moments span.ko{background:#c62828;color:#fff;border-color:#c62828}
-button.nonheureux{border-color:#c62828;color:#8c1d2c}
-button.nonheureux:hover{border-color:#c62828;background:#ffebee}
+button.unhappy{border-color:#c62828;color:#8c1d2c}
+button.unhappy:hover{border-color:#c62828;background:#ffebee}
 .moments i{font-style:normal;color:var(--muted);opacity:.45}
 .dim{opacity:.2;transition:opacity .3s}
-.refus{border:2px solid #c62828;background:#ffebee;border-radius:10px;padding:11px 14px;margin:9px 0 3px;color:#8c1d2c}
-.refus b{display:block;font-size:15px;color:#c62828;margin-bottom:5px;letter-spacing:.02em;text-transform:uppercase}
-.refus .dit{margin-top:6px;font-weight:600}
-.refus .chips{margin-top:7px}
-.attente{border:1px solid var(--glass-edge);background:var(--accent-soft);border-radius:10px;padding:10px 13px;margin:9px 0 0;font-size:13px}
-.attente b{display:block;color:var(--accent);margin-bottom:5px}
-.attente .pol{margin:6px 0}
-.attente ol{margin:3px 0 0;padding-left:20px;color:var(--muted)}
-.attente a{display:inline-block;margin-top:7px}
+.refusal{border:2px solid #c62828;background:#ffebee;border-radius:10px;padding:11px 14px;margin:9px 0 3px;color:#8c1d2c}
+.refusal b{display:block;font-size:15px;color:#c62828;margin-bottom:5px;letter-spacing:.02em;text-transform:uppercase}
+.refusal .statement{margin-top:6px;font-weight:600}
+.refusal .chips{margin-top:7px}
+.waiting{border:1px solid var(--glass-edge);background:var(--accent-soft);border-radius:10px;padding:10px 13px;margin:9px 0 0;font-size:13px}
+.waiting b{display:block;color:var(--accent);margin-bottom:5px}
+.waiting .policy{margin:6px 0}
+.waiting ol{margin:3px 0 0;padding-left:20px;color:var(--muted)}
+.waiting a{display:inline-block;margin-top:7px}
 .step h2.ko{color:#c62828}
 .list button{padding:4px 9px;font-size:13px;font-family:monospace;border-radius:7px}
 .list .uc{font-size:12px;color:var(--muted);align-self:center;margin:0 4px 0 8px;letter-spacing:.06em;text-transform:uppercase}
@@ -109,49 +109,49 @@ button.nonheureux:hover{border-color:#c62828;background:#ffebee}
 .hint{font-size:13px;color:var(--muted);margin-top:8px}
 figure.hidden{display:none}
 @media (max-width:900px){header{grid-template-columns:1fr}.step{grid-template-columns:1fr}}
-.panneaux{display:grid;grid-template-columns:minmax(300px,1fr) minmax(360px,1.4fr) minmax(320px,1.2fr);gap:12px;margin-top:12px}
-.pan{background:var(--glass);-webkit-backdrop-filter:blur(14px) saturate(140%);backdrop-filter:blur(14px) saturate(140%);border:1px solid var(--glass-edge);border-radius:12px;padding:10px 12px;box-shadow:var(--glass-shadow);min-width:0}
-.pan h3{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:600;margin:0 0 8px}
-.pan h3+ul,.pan h3+div{margin-bottom:10px}
-.lancer{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.lancer .champ{font-size:13px;color:var(--muted)} .lancer input{font:500 14px monospace;border:1px solid var(--line);border-radius:7px;padding:5px 8px;width:7ch}
-.lancer .run{background:rgba(31,53,115,.88);color:#fff;border-color:rgba(255,255,255,.6)} .lancer .run:disabled{opacity:.45;cursor:default}
-.lancer .hint{flex-basis:100%;margin:0 0 4px;font-size:12.5px}
+.panels{display:grid;grid-template-columns:minmax(300px,1fr) minmax(360px,1.4fr) minmax(320px,1.2fr);gap:12px;margin-top:12px}
+.panel{background:var(--glass);-webkit-backdrop-filter:blur(14px) saturate(140%);backdrop-filter:blur(14px) saturate(140%);border:1px solid var(--glass-edge);border-radius:12px;padding:10px 12px;box-shadow:var(--glass-shadow);min-width:0}
+.panel h3{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:600;margin:0 0 8px}
+.panel h3+ul,.panel h3+div{margin-bottom:10px}
+.launcher{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.launcher .field{font-size:13px;color:var(--muted)} .launcher input{font:500 14px monospace;border:1px solid var(--line);border-radius:7px;padding:5px 8px;width:7ch}
+.launcher .run{background:rgba(31,53,115,.88);color:#fff;border-color:rgba(255,255,255,.6)} .launcher .run:disabled{opacity:.45;cursor:default}
+.launcher .hint{flex-basis:100%;margin:0 0 4px;font-size:12.5px}
 .journal{margin-top:8px;max-height:260px;overflow:auto;font-size:13px;border-top:1px solid var(--line);padding-top:6px}
 .journal .lj{padding:2px 0;color:var(--muted)} .journal .lj.ok{color:#2e7d32} .journal .lj.ko{color:#c62828}
 .mono{font-family:monospace;font-size:12.5px;overflow-wrap:anywhere} .muted{color:var(--muted)}
-.etapes{list-style:none;margin:0;padding:0;max-height:520px;overflow:auto}
-.etapes .et{padding:6px 8px;border-radius:8px;cursor:pointer;border:1px solid transparent}
-.etapes .et:hover{border-color:var(--line)} .etapes .et.on{background:var(--lit);border-color:var(--lit-line)}
-.etapes .eth{display:flex;gap:8px;align-items:baseline;font-size:13.5px} .etapes .eth .n{color:var(--muted);min-width:1.6em}
-.etapes .items{list-style:none;margin:4px 0 0 1.6em;padding:0 0 0 8px;border-left:2px solid var(--line);font-size:12.5px}
-.etapes .items li{margin:2px 0;overflow-wrap:anywhere}
+.steps{list-style:none;margin:0;padding:0;max-height:520px;overflow:auto}
+.steps .entry{padding:6px 8px;border-radius:8px;cursor:pointer;border:1px solid transparent}
+.steps .entry:hover{border-color:var(--line)} .steps .entry.on{background:var(--lit);border-color:var(--lit-line)}
+.steps .entry-head{display:flex;gap:8px;align-items:baseline;font-size:13.5px} .steps .entry-head .n{color:var(--muted);min-width:1.6em}
+.steps .items{list-style:none;margin:4px 0 0 1.6em;padding:0 0 0 8px;border-left:2px solid var(--line);font-size:12.5px}
+.steps .items li{margin:2px 0;overflow-wrap:anywhere}
 .k{font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--key)}
 a.tx{color:var(--accent);text-decoration:underline dotted;text-underline-offset:2px} a.tx:hover{text-decoration:underline}
 .chip{display:inline-block;border-radius:10px;padding:0 7px;font-size:11px;font-weight:600} .chip.ok{background:#e8f5e9;color:#2e7d32} .chip.ko{background:#ffebee;color:#c62828}
 table.pos{border-collapse:collapse;width:100%;font-size:12.5px} table.pos th,table.pos td{text-align:left;vertical-align:top;padding:4px 6px;border-bottom:1px solid var(--line)} table.pos th{font-weight:600} table.pos td div{white-space:nowrap}
 .delta{margin-left:6px;font-weight:700;font-size:11.5px} .delta.up{color:#2e7d32} .delta.down{color:#c62828}
 .positions{overflow-x:auto}
-.ecrans{list-style:none;margin:0;padding:0;font-size:13px} .ecrans li{margin:3px 0;overflow-wrap:anywhere} .ecrans a{color:var(--accent)}
-@media (max-width:1100px){.panneaux{grid-template-columns:1fr}}
+.screens{list-style:none;margin:0;padding:0;font-size:13px} .screens li{margin:3px 0;overflow-wrap:anywhere} .screens a{color:var(--accent)}
+@media (max-width:1100px){.panels{grid-template-columns:1fr}}
 .ops{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 10px;padding:8px 10px;border-radius:12px;background:var(--glass);border:1px solid var(--glass-edge);box-shadow:var(--glass-shadow)}
 .ops .grp{display:flex;gap:6px;align-items:center;flex-wrap:wrap} .ops .sep{width:1px;height:26px;background:var(--line);margin:0 4px}
-.ops .lib{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:600;margin-right:4px}
-.ops button{font-size:15px;padding:9px 16px} .ops button.op{background:rgba(31,53,115,.88);color:#fff;border-color:rgba(255,255,255,.6)} .ops button.tout{font-weight:600}
+.ops .caption{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:600;margin-right:4px}
+.ops button{font-size:15px;padding:9px 16px} .ops button.op{background:rgba(31,53,115,.88);color:#fff;border-color:rgba(255,255,255,.6)} .ops button.scenario{font-weight:600}
 .ops button .n{display:inline-block;min-width:1.4em;height:1.4em;line-height:1.4em;border-radius:50%;background:rgba(255,255,255,.22);font-size:12px;text-align:center;margin-right:7px}
-.ops button.running{background:var(--lit-line);color:#fff;border-color:var(--lit-line)} .ops button.running::after{content:'';display:inline-block;width:11px;height:11px;margin-left:8px;border:2px solid #fff;border-right-color:transparent;border-radius:50%;animation:tourne .8s linear infinite;vertical-align:-1px}
+.ops button.running{background:var(--lit-line);color:#fff;border-color:var(--lit-line)} .ops button.running::after{content:'';display:inline-block;width:11px;height:11px;margin-left:8px;border:2px solid #fff;border-right-color:transparent;border-radius:50%;animation:spin .8s linear infinite;vertical-align:-1px}
 .ops button.done{box-shadow:inset 0 0 0 2px #2e7d32} .ops button.failed{box-shadow:inset 0 0 0 2px #c62828} .ops button:disabled{opacity:.5;cursor:default}
 .ops input{font:500 15px monospace;border:1px solid var(--line);border-radius:8px;padding:7px 9px;width:8ch}
-.ops .champ{font-size:13px;color:var(--muted)}
-@keyframes tourne{to{transform:rotate(360deg)}}
+.ops .field{font-size:13px;color:var(--muted)}
+@keyframes spin{to{transform:rotate(360deg)}}
 .journal .lj{flex-wrap:wrap} .journal .lj .lt{flex:1;min-width:0} .chips{display:flex;flex-wrap:wrap;gap:4px;flex-basis:100%;padding-left:1.6em} .chips a{font-size:11px;padding:1px 7px;border-radius:9px;background:var(--accent-soft);color:var(--accent);text-decoration:none} .chips a:hover{text-decoration:underline}
-.resultat{margin-top:8px;padding:8px 10px;border-radius:9px;background:#e8f5e9;border:1px solid #2e7d32;font-size:13px} .resultat.ko{background:#ffebee;border-color:#c62828} .resultat b{display:block;margin-bottom:3px} .resultat .chips{padding-left:0;margin-top:5px}
-.progression{display:flex;align-items:center;gap:10px;margin:0 0 8px} .progression .barre{flex:1;height:8px;border-radius:4px;background:var(--accent-soft);overflow:hidden} .progression .barre i{display:block;height:100%;width:0;background:var(--accent);transition:width .4s} .progression .etat{font-family:monospace;font-size:12px;color:var(--muted);white-space:nowrap}
+.result{margin-top:8px;padding:8px 10px;border-radius:9px;background:#e8f5e9;border:1px solid #2e7d32;font-size:13px} .result.ko{background:#ffebee;border-color:#c62828} .result b{display:block;margin-bottom:3px} .result .chips{padding-left:0;margin-top:5px}
+.progression{display:flex;align-items:center;gap:10px;margin:0 0 8px} .progression .bar{flex:1;height:8px;border-radius:4px;background:var(--accent-soft);overflow:hidden} .progression .bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .4s} .progression .state{font-family:monospace;font-size:12px;color:var(--muted);white-space:nowrap}
 .journal .lj{display:flex;gap:8px;align-items:baseline} .journal .lj::before{content:'·';width:1em;text-align:center;color:var(--muted)} .journal .lj.ok::before{content:'✓';color:#2e7d32} .journal .lj.ko::before{content:'✗';color:#c62828}
-.journal .lj.run::before{content:'';width:10px;height:10px;border:2px solid var(--lit-line);border-right-color:transparent;border-radius:50%;animation:tourne .8s linear infinite;align-self:center}
-.journal .lj.run.passe::before{content:'✓';border:0;width:1em;height:auto;animation:none;color:#2e7d32}
-@keyframes allume{0%{filter:brightness(1.35) drop-shadow(0 0 6px rgba(184,121,10,.6))}100%{filter:none}}
-.box.lit,.coin.lit,.circ.lit,.srv.lit,.cloud.lit{animation:allume .9s ease-out}
+.journal .lj.run::before{content:'';width:10px;height:10px;border:2px solid var(--lit-line);border-right-color:transparent;border-radius:50%;animation:spin .8s linear infinite;align-self:center}
+.journal .lj.run.passed::before{content:'✓';border:0;width:1em;height:auto;animation:none;color:#2e7d32}
+@keyframes light-up{0%{filter:brightness(1.35) drop-shadow(0 0 6px rgba(184,121,10,.6))}100%{filter:none}}
+.box.lit,.coin.lit,.circ.lit,.srv.lit,.cloud.lit{animation:light-up .9s ease-out}
 @media (prefers-reduced-motion:reduce){.box.lit,.coin.lit,.circ.lit,.srv.lit,.cloud.lit,.ops button.running::after,.journal .lj.run::before{animation:none}}
 </style>
 
@@ -177,7 +177,7 @@ table.pos{border-collapse:collapse;width:100%;font-size:12.5px} table.pos th,tab
   </div>
 </header>
 
-<div id="cas" class="cas" hidden></div>
+<div id="case" class="case" hidden></div>
 <div id="live" class="live" hidden></div>
 <div id="ops" class="ops" hidden></div>
 <div id="moments" class="moments" hidden></div>
@@ -190,23 +190,23 @@ table.pos{border-collapse:collapse;width:100%;font-size:12.5px} table.pos th,tab
 <figcaption class="legend"><span>frame: country · box: server · cloud: network</span><span><i style="border-color:var(--lit-line)"></i>used at this step</span></figcaption></figure>
 
 <div class="list" id="list"></div>
-<section id="panneaux" class="panneaux" hidden>
-  <div class="pan">
+<section id="panels" class="panels" hidden>
+  <div class="panel">
     <h3>Journal</h3>
-    <div id="progression" class="progression" hidden><div class="barre"><i></i></div><span class="etat"></span></div>
-    <div id="lancer" class="lancer" hidden></div>
+    <div id="progression" class="progression" hidden><div class="bar"><i></i></div><span class="state"></span></div>
+    <div id="launcher" class="launcher" hidden></div>
     <div id="journal" class="journal" aria-live="polite"></div>
-    <div id="attente" class="attente" hidden></div>
+    <div id="waiting" class="waiting" hidden></div>
   </div>
-  <div class="pan">
+  <div class="panel">
     <h3>Steps and transactions</h3>
-    <ul id="etapes" class="etapes"></ul>
+    <ul id="steps" class="steps"></ul>
   </div>
-  <div class="pan">
+  <div class="panel">
     <h3>Positions</h3>
     <div id="positions" class="positions"></div>
     <h3>Screens to consult</h3>
-    <ul id="ecrans" class="ecrans"></ul>
+    <ul id="screens" class="screens"></ul>
   </div>
 </section>
 </div>
@@ -221,52 +221,52 @@ table.pos{border-collapse:collapse;width:100%;font-size:12.5px} table.pos th,tab
 // to decide. The font comes from Google Fonts and is not there on the first pass: the page is laid out with
 // what the browser has, then the layout is REDONE when it arrives (`document.fonts.ready`, at the bottom of
 // this script).
-const PINCEAU=document.createElement('canvas').getContext('2d');
-const POLICE=(poids,taille)=>`${poids} ${taille}px  system-ui, -apple-system, sans-serif`;
-let CACHE_TEXTE=new Map();
-function largeurTexte(s,poids,taille){
-  const k=`${poids}/${taille}/${s}`;let v=CACHE_TEXTE.get(k);
-  if(v===undefined){PINCEAU.font=POLICE(poids,taille);v=PINCEAU.measureText(String(s)).width;CACHE_TEXTE.set(k,v);}
+const MEASURE_CTX=document.createElement('canvas').getContext('2d');
+const FONT=(weight,size)=>`${weight} ${size}px  system-ui, -apple-system, sans-serif`;
+let TEXT_CACHE=new Map();
+function textWidth(s,weight,size){
+  const k=`${weight}/${size}/${s}`;let v=TEXT_CACHE.get(k);
+  if(v===undefined){MEASURE_CTX.font=FONT(weight,size);v=MEASURE_CTX.measureText(String(s)).width;TEXT_CACHE.set(k,v);}
   return v;
 }
 // THE INK OF A LINE, NOT ITS EM BOX: what separates a name from the shape it names is what you SEE. The em
 // box of a 24 rises 25 units above the baseline when the capitals rise only 17: measuring one for the other
-// is believing in eight units of air that do not exist. `texte` absent: the general metrics of the font
-// ('Hxgp'). `texte` given: the ink of THIS string, which alone says its real air ("Identity" rises higher
+// is believing in eight units of air that do not exist. `text` absent: the general metrics of the font
+// ('Hxgp'). `text` given: the ink of THIS string, which alone says its real air ("Identity" rises higher
 // than a capital because of its d and its t).
-function encre(taille,poids,texte){
-  const k=`encre/${poids}/${taille}/${texte===undefined?'':texte}`;let v=CACHE_TEXTE.get(k);
-  if(v===undefined){PINCEAU.font=POLICE(poids,taille);const m=PINCEAU.measureText(texte===undefined?'Hxgp':texte);
-    v={cap:m.actualBoundingBoxAscent||taille*0.72,desc:m.actualBoundingBoxDescent||taille*0.22};
-    CACHE_TEXTE.set(k,v);}
+function ink(size,weight,text){
+  const k=`ink/${weight}/${size}/${text===undefined?'':text}`;let v=TEXT_CACHE.get(k);
+  if(v===undefined){MEASURE_CTX.font=FONT(weight,size);const m=MEASURE_CTX.measureText(text===undefined?'Hxgp':text);
+    v={cap:m.actualBoundingBoxAscent||size*0.72,desc:m.actualBoundingBoxDescent||size*0.22};
+    TEXT_CACHE.set(k,v);}
   return v;
 }
 // A BAND TITLE RENDERS IN CAPITALS, WITH LETTER-SPACING (`.bandlabel`): measuring it as it is written in the
 // source renders it twenty units too short, and the first object of the row used to stick to it. So the
 // string is measured AS IT IS RENDERED, transformation and letter-spacing included.
-const largeurTitreDeBande=(t)=>largeurTexte(String(t).toUpperCase(),600,20)+String(t).length*0.06*20;
+const bandTitleWidth=(t)=>textWidth(String(t).toUpperCase(),600,20)+String(t).length*0.06*20;
 // THE AIR OF THE TEMPLATE, in units of the diagram, the same everywhere: between a shape and its name,
 // between a name and its badge, between two neighbouring objects of a row. The geometric control measures
 // these three airs and refuses below them.
-const AIR_LIBELLE=10, AIR_BADGE=8, AIR_VOISINS=18;
+const AIR_LABEL=10, AIR_BADGE=8, AIR_NEIGHBOURS=18;
 // THE AIR BETWEEN A FLOW LABEL AND A LINE, its own included. Written separately because it is measured
 // differently: a line has no box, it has a thickness, and what you see is the distance from the text ink
 // to the line.
-const AIR_TRAIT=6;
+const AIR_LINE=6;
 // THE VERTICAL GEOMETRY OF A NAMED OBJECT: the shape, its name below, its badge under the name. The whole
 // block centres in ITS band, instead of raising the shape by fourteen units on a guess: the name gains its
-// air without the badge leaving the band at the bottom. (These four functions read BANDES_Y and bandeDe,
+// air without the badge leaving the band at the bottom. (These four functions read BANDS_Y and bandOf,
 // defined below: they are only called at drawing time.)
-function hauteurSous(c){const n=encre(24,700,c.t);
-  return AIR_LIBELLE+n.cap+n.desc+(c.kind==='coin'?AIR_BADGE+encre(17,700).cap+encre(17,700).desc:0);}
-function cyDessine(c){
-  const bande=BANDES_Y[bandeDe(c.y+c.h/2)];const dy=c.dy||0;
-  if(!bande)return c.y+c.h/2+dy;
-  const haut=bande[0]+Math.max(6,(bande[1]-bande[0]-(c.h+hauteurSous(c)))/2);
-  return Math.round(haut+c.h/2)+dy;
+function heightBelow(c){const n=ink(24,700,c.t);
+  return AIR_LABEL+n.cap+n.desc+(c.kind==='coin'?AIR_BADGE+ink(17,700).cap+ink(17,700).desc:0);}
+function cyDrawn(c){
+  const band=BANDS_Y[bandOf(c.y+c.h/2)];const dy=c.dy||0;
+  if(!band)return c.y+c.h/2+dy;
+  const top=band[0]+Math.max(6,(band[1]-band[0]-(c.h+heightBelow(c)))/2);
+  return Math.round(top+c.h/2)+dy;
 }
-function yNom(c){return Math.round(cyDessine(c)+c.h/2+AIR_LIBELLE+encre(24,700,c.t).cap);}
-function yBadge(c){return Math.round(yNom(c)+encre(24,700,c.t).desc+AIR_BADGE+encre(17,700).cap);}
+function yName(c){return Math.round(cyDrawn(c)+c.h/2+AIR_LABEL+ink(24,700,c.t).cap);}
+function yBadge(c){return Math.round(yName(c)+ink(24,700,c.t).desc+AIR_BADGE+ink(17,700).cap);}
 // A BADGE'S GEOMETRY IS COMPUTED IN ONE PLACE ONLY, read by the label placer AND by the drawing. It used to
 // be computed in two, with two different rules as soon as a box's badge passed below: the placer reserved
 // the badge's place INSIDE the box, the badge sat BELOW, and it fell back onto a flow label
@@ -274,21 +274,21 @@ function yBadge(c){return Math.round(yNom(c)+encre(24,700,c.t).desc+AIR_BADGE+en
 // Three ranks, in this order: under the coin for a token; inside the box when the text fits there; under the
 // box otherwise, provided its band keeps the room, failing which it stays inside the box and overflows,
 // which the control reports. A badge never leaves its band: outside the band it would read as a flow label.
-function boiteBadge(c,txt,rang){
-  const w=largeurTexte(txt,700,17),e=encre(17,700,txt),cx=c.x+c.w/2;
-  const fin=(x,anchor,y,x0,x1)=>({x,anchor,y,x0,x1,y0:y-e.cap,y1:y+e.desc});
-  if(c.kind==='coin'){const y=yBadge(c);return fin(cx,'middle',y,cx-w/2,cx+w/2);}
-  if(w<=c.w-20){const y=c.y+c.h-7;return fin(c.x+10,'start',y,c.x+10,c.x+10+w);}
-  const bande=BANDES_Y[bandeDe(c.y+c.h/2)];
-  if(rang!=='above'){const y=c.y+c.h+AIR_BADGE+e.cap;
-    if(bande&&y+e.desc<=bande[1]-4)return fin(cx,'middle',y,cx-w/2,cx+w/2);}
+function badgeBox(c,txt,rank){
+  const w=textWidth(txt,700,17),e=ink(17,700,txt),cx=c.x+c.w/2;
+  const result=(x,anchor,y,x0,x1)=>({x,anchor,y,x0,x1,y0:y-e.cap,y1:y+e.desc});
+  if(c.kind==='coin'){const y=yBadge(c);return result(cx,'middle',y,cx-w/2,cx+w/2);}
+  if(w<=c.w-20){const y=c.y+c.h-7;return result(c.x+10,'start',y,c.x+10,c.x+10+w);}
+  const band=BANDS_Y[bandOf(c.y+c.h/2)];
+  if(rank!=='above'){const y=c.y+c.h+AIR_BADGE+e.cap;
+    if(band&&y+e.desc<=band[1]-4)return result(cx,'middle',y,cx-w/2,cx+w/2);}
   // ABOVE THE BOX when the bottom is taken: same grammar, on the free side. Under the box arrive all the
   // arrows that leave it, and a wide badge there necessarily crosses two of them ("LIQUIDATED · 97.40 %" is
   // 215 units for a box of 210, and the two legs descend to 546 and 626). Above, the band often keeps the
   // room, and nothing passes there.
   {const y=c.y-AIR_BADGE-e.desc;
-   if(bande&&y-e.cap>=bande[0]+4)return fin(cx,'middle',y,cx-w/2,cx+w/2);}
-  const y2=c.y+c.h-7;return fin(c.x+10,'start',y2,c.x+10,c.x+10+w);
+   if(band&&y-e.cap>=band[0]+4)return result(cx,'middle',y,cx-w/2,cx+w/2);}
+  const y2=c.y+c.h-7;return result(c.x+10,'start',y2,c.x+10,c.x+10+w);
 }
 // ---------- LOGICAL VIEW ----------
 const C={};
@@ -317,12 +317,12 @@ const ROOT=location.pathname.replace(/concept\/?(transfer|stablecoin)?\/?$/,'');
 // 200) where no line passes; the shapes on the right; the bands are separated by twenty-pixel intervals
 // (GAP_TOPS) where the flow drops and all their labels live. The stablecoin page has no band for the bridges
 // nor for the Shared Ledger: its underlying assets on Hoodi live in band 3.
-const BANDES_COMMUNES=[
+const COMMON_BANDS=[
   {r:[20,16,1560,100],t:'Institutions',s:''},
   {r:[20,136,1560,140],t:'PC model',s:'off chain'},
   {r:[20,296,1560,140],t:'Policy Wrappers',s:'on chain · Hoodi',key:true},
 ];
-const BANDES_PONTS=[
+const BRIDGE_BANDS=[
   {r:[20,456,1160,74],t:'Bridges',s:''},
   // TWO REGISTERS ON THE SAME ROW (owner, 16 September): the euro on the Shared Ledger, European side,
   // the Singapore dollar on the SGD Testnet, the chain the AUT holds at home. The euro coins are all
@@ -331,12 +331,12 @@ const BANDES_PONTS=[
   {r:[620,550,560,140],t:'SGD Testnet',s:'Singapore dollar · AUT',lx:630},
   {r:[1200,456,380,234],t:'Payment systems',s:'read the journal',lx:1210,ly:574},
 ];
-const BANDES_PAR_CAS={
-  all:{y:[[16,116],[136,276],[296,436],[456,530],[550,690]],h:720,bands:[...BANDES_COMMUNES,...BANDES_PONTS]},
-  transfer:{y:[[16,116],[136,276],[296,436],[456,530],[550,690]],h:720,bands:[...BANDES_COMMUNES,...BANDES_PONTS]},
+const BANDS_BY_CASE={
+  all:{y:[[16,116],[136,276],[296,436],[456,530],[550,690]],h:720,bands:[...COMMON_BANDS,...BRIDGE_BANDS]},
+  transfer:{y:[[16,116],[136,276],[296,436],[456,530],[550,690]],h:720,bands:[...COMMON_BANDS,...BRIDGE_BANDS]},
   // THE SECOND TRANSFER CASE (16 September): EURX and SGDX stablecoins directly on Hoodi, with no bridge nor
   // Shared Ledger, the FX dealer as the intermediary (close to the UC2b of settlement).
-  stablecoin:{y:[[16,116],[136,276],[296,436],[456,596]],h:620,bands:[...BANDES_COMMUNES,{r:[20,456,1560,140],t:'Underlying assets',s:'on chain · Hoodi'}]},
+  stablecoin:{y:[[16,116],[136,276],[296,436],[456,596]],h:620,bands:[...COMMON_BANDS,{r:[20,456,1560,140],t:'Underlying assets',s:'on chain · Hoodi'}]},
 };
 // THE AIR BETWEEN TWO BANDS, and it is the measurement that fixed it (17 September). The gap is the corridor where
 // ALL the flows drop and where ALL their labels land: its height decides the number of text rows it carries, hence
@@ -347,23 +347,23 @@ const BANDES_PAR_CAS={
 // storyboard sets it at 7.8 inches wide instead of 9.0. We do not rewrite the coordinates for all that, we SHIFT:
 // each band and each shape drops by this air for each band that precedes it, and the frame grows by the same amount.
 const AIR=65;
-const Y_AVANT=BANDES_PAR_CAS[UC].y.map((b)=>[b[0],b[1]]);
-const bandeAvant=(y)=>Y_AVANT.findIndex(([t,b])=>y>=t-1&&y<=b+1);
-const BANDES_Y=Y_AVANT.map(([t,b],k)=>[t+AIR*k,b+AIR*k]);
-const GAP_TOPS=BANDES_Y.map((b)=>b[1]);
+const Y_BEFORE=BANDS_BY_CASE[UC].y.map((b)=>[b[0],b[1]]);
+const bandBefore=(y)=>Y_BEFORE.findIndex(([t,b])=>y>=t-1&&y<=b+1);
+const BANDS_Y=Y_BEFORE.map(([t,b],k)=>[t+AIR*k,b+AIR*k]);
+const GAP_TOPS=BANDS_Y.map((b)=>b[1]);
 // THE DROP OF A FLOW IN ITS GAP. Measurement of 17 September: putting it in the MIDDLE (one row of labels on
 // each side) does not read better than leaving it at the top (two rows below), because the height of a row and the
 // air of a band fillet are worth the same seventeen and six units on both sides: the gap carries two rows in both
 // cases. What decides is therefore the HEIGHT of the gap, not the place of the line in it, and centering was
 // moving the vertical lines without gaining anything (91 gaps against 68).
-const MI_GAP=10;
-const HAUTEUR=BANDES_PAR_CAS[UC].h+AIR*(Y_AVANT.length-1);
-const BANDS=BANDES_PAR_CAS[UC].bands.map((b)=>{
+const GAP_DROP=10;
+const HEIGHT=BANDS_BY_CASE[UC].h+AIR*(Y_BEFORE.length-1);
+const BANDS=BANDS_BY_CASE[UC].bands.map((b)=>{
   // a band that spans several zones (the payment systems, on the right) follows the top and grows by the
   // air it spans: shifting it by its centre was making it leave its frame.
-  const kh=Math.max(0,bandeAvant(b.r[1])),kb=Math.max(kh,bandeAvant(b.r[1]+b.r[3]));
+  const kh=Math.max(0,bandBefore(b.r[1])),kb=Math.max(kh,bandBefore(b.r[1]+b.r[3]));
   const o={...b,r:[b.r[0],b.r[1]+AIR*kh,b.r[2],b.r[3]+AIR*(kb-kh)]};
-  if(b.ly!==undefined)o.ly=b.ly+AIR*Math.max(0,bandeAvant(b.ly));
+  if(b.ly!==undefined)o.ly=b.ly+AIR*Math.max(0,bandBefore(b.ly));
   return o;});
 // institutions (band 0)
 circ('frbank',255,52,'French FI','FR · originator');
@@ -407,29 +407,29 @@ box('meps',1220,608,340,66,'SGD Testnet · SGD','reads the journal');
 coin('eurx',840,526,32,'EURX','French FI · 18 dec','','EURX, the PC-pc representation of a euro stablecoin held by French FI, 18 decimals');
 coin('sgdx',1160,526,32,'SGDX','FX dealer','','SGDX, the PC-pc representation of a Singapore dollar stablecoin held by the FX dealer, 18 decimals');
 // The shapes follow their band: same shift, computed from their original position.
-for(const c of Object.values(C)){const k=bandeAvant(c.y+c.h/2);if(k>0)c.y+=AIR*k;}
+for(const c of Object.values(C)){const k=bandBefore(c.y+c.h/2);if(k>0)c.y+=AIR*k;}
 // THE DRAWING OF A CASE: the shapes the case does not touch leave, the others spread over the width
 // (`pos`: the centre of a circle or a coin, the left edge of a box).
 // WHAT A COIN WRAPS: the Policy Wrapper on the left, its underlying on the right. Used to set one under the
 // other when both are on screen (the stablecoin page).
-const SOUS_JACENT={weurx:'eurx',wsgdx:'sgdx'};
-const CAS={
-  all:{sans:['bdf','gleif','mas','eurx','sgdx','weurx','wsgdx'],pos:{},sub:{}},
-  transfer:{sans:['issuers','dteur','dtsgd','bdf','gleif','mas','eurx','sgdx','weurx','wsgdx'],pos:{idm:644,pm:976,issuers:700,fxp:1040},sub:{}},
+const UNDERLYING_OF={weurx:'eurx',wsgdx:'sgdx'};
+const CASES={
+  all:{hide:['bdf','gleif','mas','eurx','sgdx','weurx','wsgdx'],pos:{},sub:{}},
+  transfer:{hide:['issuers','dteur','dtsgd','bdf','gleif','mas','eurx','sgdx','weurx','wsgdx'],pos:{idm:644,pm:976,issuers:700,fxp:1040},sub:{}},
   // THE SECOND TRANSFER CASE (16 September): EURX and SGDX directly on Hoodi, with no bridge nor Shared Ledger,
   // the FX dealer (FXP) as the active intermediary (close to the UC2b of settlement, transposed into the PC
   // vocabulary).
   // 'issuers' hides here as in the transfer view: its flow to the Identity Manager was leaving above the frame
   // and its label "vLEI, KYC" was cut there (capture of 21 September).
-  stablecoin:{sans:['issuers','bdf','gleif','mas','wdteur','wcbdceur','fx','wdtsgd','wcbdcsgd','breur','brsgd','dteur','cbdceur','cbdcsgd','dtsgd','t2','meps'],pos:{idm:644,pm:976,issuers:700,fxp:1040},sub:{fxp:'FR · intermediary'}},
+  stablecoin:{hide:['issuers','bdf','gleif','mas','wdteur','wcbdceur','fx','wdtsgd','wcbdcsgd','breur','brsgd','dteur','cbdceur','cbdcsgd','dtsgd','t2','meps'],pos:{idm:644,pm:976,issuers:700,fxp:1040},sub:{fxp:'FR · intermediary'}},
 };
 // The issuers speak through the group: their flows and their lights are sent to it.
 const ALIAS={bdf:'issuers',gleif:'issuers',mas:'issuers'};
 const AL=(id)=>ALIAS[id]||id;
-for(const id of CAS[UC].sans)delete C[id];
-for(const [id,k] of Object.entries(CAS[UC].cls||{})){if(C[id])C[id].cls=k;}
-for(const [id,x] of Object.entries(CAS[UC].pos)){const c=C[id];if(!c)continue;c.x=c.kind==='box'?x:x-c.w/2;}
-for(const [id,s] of Object.entries(CAS[UC].sub)){if(C[id])C[id].s=s;}
+for(const id of CASES[UC].hide)delete C[id];
+for(const [id,k] of Object.entries(CASES[UC].cls||{})){if(C[id])C[id].cls=k;}
+for(const [id,x] of Object.entries(CASES[UC].pos)){const c=C[id];if(!c)continue;c.x=c.kind==='box'?x:x-c.w/2;}
+for(const [id,s] of Object.entries(CASES[UC].sub)){if(C[id])C[id].s=s;}
 // THE ROW OF POLICY WRAPPERS SPREADS, IT DOES NOT COPY ITSELF. Its positions dated from coins of 82 units;
 // at 96, they overlapped and the first passed under the band's name. A number placed by hand would have held for
 // one view and broken the five others, since each case shows a different number of objects. We therefore spread
@@ -444,54 +444,54 @@ for(const [id,s] of Object.entries(CAS[UC].sub)){if(C[id])C[id].s=s;}
 // left and the Singapore dollar on the right, and this cut is a MESSAGE ("we have a shared ledger on the European
 // side and a separate ledger for SGD Testnet"): spreading over the whole width would make it disappear. Each
 // frame therefore keeps its objects, and spreads them only between its label column and its right edge.
-function etalerLesBandes(){
+function spreadBands(){
   // MARGIN: the air kept at the edge of the frame. At twelve units, the last name of a row was touching the
   // line of its band, which shows all the more as the rest of the row now breathes.
-  const COLONNE=265, MARGE=22, ECART_MIN=AIR_VOISINS, ECART_MAX=320;
+  const COLUMN=265, MARGIN=22, SPACING_MIN=AIR_NEIGHBOURS, SPACING_MAX=320;
   for(const b of BANDS){
     const [bx,by,bw,bh]=b.r;
-    const dedans=Object.values(C).filter((c)=>{
+    const inside=Object.values(C).filter((c)=>{
       const cx=c.x+c.w/2, cy=c.y+c.h/2;
       return cx>bx&&cx<bx+bw&&cy>by&&cy<by+bh;
     }).sort((u,v)=>u.x-v.x);
-    if(dedans.length<2)continue;
+    if(inside.length<2)continue;
     // THE FOOTPRINT OF AN OBJECT IS ITS SHAPE OR ITS LABEL, THE WIDER OF THE TWO. A circle spans 56 units
     // and its name 185: spreading the shapes while ignoring the labels makes them overlap and leave the
     // frame, which is exactly what happened on the first pass. A box's title is INSIDE the box, so its
     // footprint is the box; the name of a circle or a coin is below and centred, so its footprint is the
     // label, MEASURED in its font (see the top of the script) and not estimated per character: the estimate
     // was making "wDT-EUR" twelve units too narrow, and two neighbours stuck together.
-    const emprise=(c)=>c.kind==='box'?c.w:Math.max(c.w,Math.ceil(largeurTexte(c.t||'',700,24)));
+    const footprint=(c)=>c.kind==='box'?c.w:Math.max(c.w,Math.ceil(textWidth(c.t||'',700,24)));
     // THE BAND DECLARES WHERE ITS LABEL IS, WE DO NOT GUESS IT FROM THE POSITIONS. The first pass read the
     // current x ("are all the objects right of the column?"), and a box starting at 220 made the answer no,
     // so the content left the edge again and passed UNDER the label. The band that carries its label above
     // is the one that declares a `ly` (the payment systems, on the right): it is the only one whose content
     // leaves the edge.
-    const aGauche=b.ly===undefined;
+    const labelOnLeft=b.ly===undefined;
     // THE TITLE COLUMN IS MEASURED TOO. A column of 265 units placed for all the bands was costing 65 units
     // to the densest row, the one of the Policy Wrappers of the overview, which carries nine named objects:
     // that is exactly where the air was missing. The widest title of the band, its air, and the content
     // starts. The ceiling stays 265, so that the wide rows keep their original margin.
     const lx=b.lx||30;
-    const titre=Math.max(largeurTitreDeBande(b.t),
-      ...(b.s?b.s.split(' · ').map((l)=>largeurTexte(l,400,17)):[0]));
-    const colonne=Math.min(COLONNE,Math.max(120,Math.ceil(lx-bx+titre+30)));
-    const debut=bx+(aGauche?colonne:MARGE), fin=bx+bw-MARGE;
-    const somme=dedans.reduce((t,c)=>t+emprise(c),0);
-    let ecart=(fin-debut-somme)/(dedans.length-1);
+    const titleWidth=Math.max(bandTitleWidth(b.t),
+      ...(b.s?b.s.split(' · ').map((l)=>textWidth(l,400,17)):[0]));
+    const column=Math.min(COLUMN,Math.max(120,Math.ceil(lx-bx+titleWidth+30)));
+    const start=bx+(labelOnLeft?column:MARGIN), end=bx+bw-MARGIN;
+    const sum=inside.reduce((t,c)=>t+footprint(c),0);
+    let spacing=(end-start-sum)/(inside.length-1);
     // A DENSE BAND SPREADS ANYWAY. The first pass kept the original layout as soon as the air fell under the
     // target, and it is precisely where the air is missing that one must spread: the row of Policy Wrappers of
     // the overview was leaving two units between two names there. We give up only if the footprints no longer
     // fit in the frame, the case where only a cut of the content would help.
-    if(ecart<2)continue;
+    if(spacing<2)continue;
     // AND A SPARSE ROW REGROUPS. Spreading two objects over a band of 1560 units sends each to one end and
     // leaves a thousand units of emptiness in the middle: it is the same unequal occupation that we were
-    // correcting, taken from the other end. Beyond ECART_MAX we stop spacing and CENTRE the group in its
+    // correcting, taken from the other end. Beyond SPACING_MAX we stop spacing and CENTRE the group in its
     // frame. Measurement before: 1110 to 1144 units between the two underlyings of the repo pages, 502
     // between the Policy Wrappers of the stablecoin, 458 between the institutions.
-    let x=debut;
-    if(ecart>ECART_MAX){ecart=ECART_MAX;x=debut+(fin-debut-somme-ecart*(dedans.length-1))/2;}
-    for(const c of dedans){const e=emprise(c);c.x=Math.round(x+(e-c.w)/2);x+=e+ecart;}
+    let x=start;
+    if(spacing>SPACING_MAX){spacing=SPACING_MAX;x=start+(end-start-sum-spacing*(inside.length-1))/2;}
+    for(const c of inside){const e=footprint(c);c.x=Math.round(x+(e-c.w)/2);x+=e+spacing;}
   }
   // AND THE UNDERLYING LINES UP UNDER ITS WRAPPER. The geography of 16 September put the cash leg under one
   // column and the collateral leg under another, so that the eye follows a leg from top to bottom; each band
@@ -499,46 +499,46 @@ function etalerLesBandes(){
   // it wraps. A wrapped coin therefore follows its wrapper, after the spreading. The underlyings are narrower
   // than their wrappers: lining them up this way cannot make them touch, since the wrappers themselves do
   // not touch.
-  for(const [emb,sous] of Object.entries(SOUS_JACENT)){
-    const a=C[emb],b=C[sous];if(!a||!b)continue;
+  for(const [wrapper,underlying] of Object.entries(UNDERLYING_OF)){
+    const a=C[wrapper],b=C[underlying];if(!a||!b)continue;
     b.x=Math.round(a.x+a.w/2-b.w/2);
   }
 }
-etalerLesBandes();
+spreadBands();
 // ---------- THE FLOWS: lines between two shapes, per step (Appia method) ----------
 // A flow routes itself: between two bands, a descent or an ascent with a drop in the gap; across an
 // intermediate band, through a channel (the free space between two shapes); within a band, a "U" through
 // the gap below. `dx`, `dx2` shift start and arrival, `dy` the drop.
 const F=[];
 function edge(c){return {l:c.x,r:c.x+c.w,t:c.y,b:c.y+c.h,cx:c.x+c.w/2,cy:c.y+c.h/2};}
-const bandeDe=(y)=>BANDES_Y.findIndex(([t,b])=>y>=t-1&&y<=b+1);
-function canaux(bi){
-  const formes=Object.values(C).filter(c=>bandeDe(c.y+c.h/2)===bi).map(c=>[c.x,c.x+c.w]).sort((u,v)=>u[0]-v[0]);
-  const ch=[];for(let k=0;k+1<formes.length;k++){const g0=formes[k][1],g1=formes[k+1][0];if(g1-g0>=8)ch.push((g0+g1)/2);}
+const bandOf=(y)=>BANDS_Y.findIndex(([t,b])=>y>=t-1&&y<=b+1);
+function channels(bi){
+  const shapes=Object.values(C).filter(c=>bandOf(c.y+c.h/2)===bi).map(c=>[c.x,c.x+c.w]).sort((u,v)=>u[0]-v[0]);
+  const ch=[];for(let k=0;k+1<shapes.length;k++){const g0=shapes[k][1],g1=shapes[k+1][0];if(g1-g0>=8)ch.push((g0+g1)/2);}
   return ch;
 }
 const nearest=(list,x)=>list.reduce((m,c)=>Math.abs(c-x)<Math.abs(m-x)?c:m,list[0]);
 // To or from an institution, the line touches the FLANK of the circle and rises or falls outside the width
 // of the name written below: it never crosses that name.
-function flanc(c,versX,dx,cote){const ccx=c.x+28,ccy=c.y+28;const droite=cote?cote==='droite':versX>=ccx;const demi=Math.max(74,Math.round(c.t.length*8/2)+8);const xd=ccx+(droite?1:-1)*(demi+Math.abs(dx||0));return {p:[droite?ccx+28:ccx-28,ccy],xd,ccy};}
-function lien(step,uc,from,to,cls,label,o){
+function flank(c,towardX,dx,side){const ccx=c.x+28,ccy=c.y+28;const right=side?side==='right':towardX>=ccx;const half=Math.max(74,Math.round(c.t.length*8/2)+8);const xd=ccx+(right?1:-1)*(half+Math.abs(dx||0));return {p:[right?ccx+28:ccx-28,ccy],xd,ccy};}
+function addFlow(step,uc,from,to,cls,label,o){
   o=o||{};const A=C[AL(from)],B=C[AL(to)];if(!A||!B)return;const a=edge(A),b=edge(B);const dx=o.dx||0,dx2=o.dx2!==undefined?o.dx2:dx;const dy=Math.max(-8,Math.min(8,o.dy||0));
   let pts;
   const x1=a.cx+dx,x2=b.cx+dx2;
   if(Math.abs(a.cy-b.cy)<30){
-    const gy=GAP_TOPS[bandeDe(a.cy)]+MI_GAP+dy;pts=[[x1,a.b],[x1,gy],[x2,gy],[x2,b.b]];
+    const gy=GAP_TOPS[bandOf(a.cy)]+GAP_DROP+dy;pts=[[x1,a.b],[x1,gy],[x2,gy],[x2,b.b]];
   } else {
-    const down=a.cy<b.cy;const bi0=bandeDe(a.cy),bi1=bandeDe(b.cy);const pas=down?1:-1;
-    const gapApres=(k)=>(down?GAP_TOPS[k]:GAP_TOPS[k-1])+MI_GAP+dy;
-    let gy=gapApres(bi0);let cx=x1;
-    if(A.kind==='circ'){const f=flanc(A,x2,dx,o.cote);pts=[f.p,[f.xd,f.ccy],[f.xd,gy]];cx=f.xd;}
+    const down=a.cy<b.cy;const bi0=bandOf(a.cy),bi1=bandOf(b.cy);const dir=down?1:-1;
+    const gapAfter=(k)=>(down?GAP_TOPS[k]:GAP_TOPS[k-1])+GAP_DROP+dy;
+    let gy=gapAfter(bi0);let cx=x1;
+    if(A.kind==='circ'){const f=flank(A,x2,dx,o.side);pts=[f.p,[f.xd,f.ccy],[f.xd,gy]];cx=f.xd;}
     else pts=[[x1,down?a.b:a.t],[x1,gy]];
-    for(let k=bi0+pas;k!==bi1;k+=pas){cx=nearest(canaux(k),x2);pts.push([cx,gy]);gy=gapApres(k);pts.push([cx,gy]);}
-    if(B.kind==='circ'){const f=flanc(B,cx,dx2);pts.push([f.xd,gy],[f.xd,f.ccy],f.p);}
+    for(let k=bi0+dir;k!==bi1;k+=dir){cx=nearest(channels(k),x2);pts.push([cx,gy]);gy=gapAfter(k);pts.push([cx,gy]);}
+    if(B.kind==='circ'){const f=flank(B,cx,dx2);pts.push([f.xd,gy],[f.xd,f.ccy],f.p);}
     else pts.push([x2,gy],[x2,down?b.t:b.b]);
   }
   const path='M'+pts.map(p=>p.join(',')).join(' L');
-  F.push({id:'f'+F.length,path,pts,cls,label,step,uc,bi0:bandeDe(a.cy),bi1:bandeDe(b.cy),read:!!o.read,below:A.kind==='circ'?true:dy>0,lx:o.lx,ly:o.ly,anchorFixe:o.anchor,lp:[0,0],anchor:'middle'});
+  F.push({id:'f'+F.length,path,pts,cls,label,step,uc,bi0:bandOf(a.cy),bi1:bandOf(b.cy),read:!!o.read,below:A.kind==='circ'?true:dy>0,lx:o.lx,ly:o.ly,anchorFixed:o.anchor,lp:[0,0],anchor:'middle'});
 }
 // THE LABELS LAND AFTERWARDS, STEP BY STEP: a label lives on a horizontal segment of its flow, above or
 // below, in the middle, at the start or at the arrival; it avoids the vertical lines of the other flows of
@@ -548,63 +548,63 @@ function lien(step,uc,from,to,cls,label,o){
 // the trace (below): written by hand, they lagged by the air of a band (y 364..384 announced for an ink really
 // placed in 334..351) and said a width of 158 for a text that occupies more than two hundred. A false obstacle
 // is worse than an absent one: it moves what was going well.
-const OBSTACLES_FIXES=(()=>{const y=287+AIR*2,e=encre(18,700,'\u21c5 Compliance Attestation');
-  return [{x0:1172,x1:1172+largeurTexte('\u21c5 Compliance Attestation',700,18),y0:y-e.cap,y1:y+e.desc},
+const FIXED_OBSTACLES=(()=>{const y=287+AIR*2,e=ink(18,700,'\u21c5 Compliance Attestation');
+  return [{x0:1172,x1:1172+textWidth('\u21c5 Compliance Attestation',700,18),y0:y-e.cap,y1:y+e.desc},
           {x0:1160-3,x1:1160+3,y0:256+AIR,y1:296+AIR*2}];})();
-const POSE_BADGE=new Map();
-function placerLibelles(){
-  const parPas=new Map();for(const f of F){if(!parPas.has(f.step))parPas.set(f.step,[]);parPas.get(f.step).push(f);}
-  for(const [pas,flux] of parPas){
-    const verticaux=[],horizontaux=[],poses=[...OBSTACLES_FIXES];
+const BADGE_SPOTS=new Map();
+function placeLabels(){
+  const byStep=new Map();for(const f of F){if(!byStep.has(f.step))byStep.set(f.step,[]);byStep.get(f.step).push(f);}
+  for(const [stepIndex,flows] of byStep){
+    const verticals=[],horizontals=[],occupied=[...FIXED_OBSTACLES];
     // THE LINES OF THE PRECEDING STEPS ARE OBSTACLES (16 September, a defect seen by the owner): a flow
     // already passed stays on screen, faded, and bars a label just as surely as a lit line. The placer was
     // only seeing the lines of the current step; the pass of the screens did not measure them either.
-    const ucDuPas=STEPS[pas]&&STEPS[pas].uc;
-    for(const f of F){if(f.step>=pas||f.uc!==ucDuPas)continue;
+    const stepUc=STEPS[stepIndex]&&STEPS[stepIndex].uc;
+    for(const f of F){if(f.step>=stepIndex||f.uc!==stepUc)continue;
       for(let k=0;k+1<f.pts.length;k++){const [p,q]=[f.pts[k],f.pts[k+1]];
-        if(Math.abs(p[0]-q[0])<0.5)verticaux.push({x:p[0],y0:Math.min(p[1],q[1]),y1:Math.max(p[1],q[1]),f});
-        else horizontaux.push({y:p[1],x0:Math.min(p[0],q[0]),x1:Math.max(p[0],q[0]),f});}}
+        if(Math.abs(p[0]-q[0])<0.5)verticals.push({x:p[0],y0:Math.min(p[1],q[1]),y1:Math.max(p[1],q[1]),f});
+        else horizontals.push({y:p[1],x0:Math.min(p[0],q[0]),x1:Math.max(p[0],q[0]),f});}}
     // every shape (and the name written under a circle) is an obstacle: a label never lands on a shape
     for(const c of Object.values(C)){
-      if(c.kind==='circ'){const w=largeurTexte(c.t,700,24);
-        poses.push({x0:c.x+28-w/2,x1:c.x+28+w/2,y0:c.y,y1:yNom(c)+encre(24,700,c.t).desc});}
-      else poses.push({x0:c.x,x1:c.x+c.w,y0:c.y,y1:c.y+c.h});}
+      if(c.kind==='circ'){const w=textWidth(c.t,700,24);
+        occupied.push({x0:c.x+28-w/2,x1:c.x+28+w/2,y0:c.y,y1:yName(c)+ink(24,700,c.t).desc});}
+      else occupied.push({x0:c.x,x1:c.x+c.w,y0:c.y,y1:c.y+c.h});}
     // THE EDGES OF THE BANDS ARE OBSTACLES, their inside is not (owner, 17 September). A label placed astride
     // the fillet of a band reads as barred, exactly as if it were by a flow line: "wCBDC-EUR → dealer" and
     // "mint → wCBDC-SGD" were crossed by the Policy Wrappers fillet at step 5. The inside stays free: "lock
     // wSGD" lives very well there, next to its shape, and forbidding it would have left no room.
     for(const bd of BANDS){const [bx,by,bw,bh]=bd.r;
-      poses.push({x0:bx,x1:bx+bw,y0:by-AIR_TRAIT,y1:by+AIR_TRAIT},{x0:bx,x1:bx+bw,y0:by+bh-AIR_TRAIT,y1:by+bh+AIR_TRAIT});}
+      occupied.push({x0:bx,x1:bx+bw,y0:by-AIR_LINE,y1:by+AIR_LINE},{x0:bx,x1:bx+bw,y0:by+bh-AIR_LINE,y1:by+bh+AIR_LINE});}
     // THE LINES OF THE CURRENT STEP ARE BUILT HERE, BEFORE THE BADGES, AND NOT AFTER (17 September in the
-    // evening). The loop lived under the badge placement: `heurte()` was therefore only seeing the lines of
+    // evening). The loop lived under the badge placement: `collides()` was therefore only seeing the lines of
     // the PRECEDING steps, and a badge was conscientiously moving away from what was faded while placing
     // itself on what was about to light up with it. A defect measured at step 17 of the overview, where the
     // arrow "collateral → liquidator" crossed "LIQUIDATED · 97.35 %": the shift of fourteen by fourteen was
     // looking for a spot against an empty list and kept the first one, the one of the line. The order is the
     // whole correction.
-    for(const f of flux)for(let k=0;k+1<f.pts.length;k++){const [p,q]=[f.pts[k],f.pts[k+1]];if(Math.abs(p[0]-q[0])<0.5)verticaux.push({x:p[0],y0:Math.min(p[1],q[1]),y1:Math.max(p[1],q[1]),f});else horizontaux.push({y:p[1],x0:Math.min(p[0],q[0]),x1:Math.max(p[0],q[0]),f});}
-    const badges=(STEPS[pas]&&STEPS[pas].badge)||{};
+    for(const f of flows)for(let k=0;k+1<f.pts.length;k++){const [p,q]=[f.pts[k],f.pts[k+1]];if(Math.abs(p[0]-q[0])<0.5)verticals.push({x:p[0],y0:Math.min(p[1],q[1]),y1:Math.max(p[1],q[1]),f});else horizontals.push({y:p[1],x0:Math.min(p[0],q[0]),x1:Math.max(p[0],q[0]),f});}
+    const badges=(STEPS[stepIndex]&&STEPS[stepIndex].badge)||{};
     // A BADGE PASSES UNDER ITS BOX WHEN IT DOES NOT FIT THERE, AND THEN ARRIVES IN THE CORRIDOR OF THE FLOWS:
     // it moves away there. A badge has no white outline, so nothing erases the line that touches it, and
     // "LIQUIDATED · 97.40 %" was falling onto the arrow of the collateral leg. We shift it along its box,
     // fourteen by fourteen, until a spot that neither a line nor a shape occupies; its spot is kept per step,
     // because the lines change from one step to the next, and the trace rereads it.
-    for(const id in badges){const c=C[id];if(!c)continue;let b=boiteBadge(c,badges[id]);
+    for(const id in badges){const c=C[id];if(!c)continue;let b=badgeBox(c,badges[id]);
       if(b.anchor==='middle'){
-        const heurte=(q)=>verticaux.some(v=>v.x>q.x0-2&&v.x<q.x1+2&&v.y1>q.y0-2&&v.y0<q.y1+2)
-          ||horizontaux.some(h=>h.y>q.y0-2&&h.y<q.y1+2&&h.x1>q.x0-2&&h.x0<q.x1+2)
-          ||poses.some(pb=>pb.x1>q.x0-2&&pb.x0<q.x1+2&&pb.y1>q.y0-2&&pb.y0<q.y1+2);
-        let pose=null;
-        for(const cand of (c.kind==='box'?[b,boiteBadge(c,badges[id],'above')]:[b])){
+        const collides=(q)=>verticals.some(v=>v.x>q.x0-2&&v.x<q.x1+2&&v.y1>q.y0-2&&v.y0<q.y1+2)
+          ||horizontals.some(h=>h.y>q.y0-2&&h.y<q.y1+2&&h.x1>q.x0-2&&h.x0<q.x1+2)
+          ||occupied.some(pb=>pb.x1>q.x0-2&&pb.x0<q.x1+2&&pb.y1>q.y0-2&&pb.y0<q.y1+2);
+        let spot=null;
+        for(const cand of (c.kind==='box'?[b,badgeBox(c,badges[id],'above')]:[b])){
           if(cand.anchor!=='middle')continue;
           for(const d of [0,14,-14,28,-28,42,-42,56,-56]){
             const q={...cand,x:cand.x+d,x0:cand.x0+d,x1:cand.x1+d};
             if(q.x0<212||q.x1>1590)continue;
-            if(!heurte(q)){pose=q;break;}}
-          if(pose)break;}
-        if(pose)b=pose;}
-      POSE_BADGE.set(pas+'/'+id,b);
-      poses.push({x0:b.x0,x1:b.x1,y0:b.y0,y1:b.y1});}
+            if(!collides(q)){spot=q;break;}}
+          if(spot)break;}
+        if(spot)b=spot;}
+      BADGE_SPOTS.set(stepIndex+'/'+id,b);
+      occupied.push({x0:b.x0,x1:b.x1,y0:b.y0,y1:b.y1});}
     // THREE ORDERS TRIED, THE ONE THAT LEAVES NO LABEL AS A LAST RESORT WINS (17 September). The placer puts
     // the labels one after another without ever going back: the order therefore decides the result as soon as
     // room runs out. A short label landed in the middle of the only free row and the long one that followed
@@ -612,7 +612,7 @@ function placerLibelles(){
     // the order of the narrative, the widest first, the narrowest first, and keep the attempt that counts the
     // fewest last resorts, stopping as soon as an attempt has none. The TRACE order does not move: it is the
     // one of `F`, and it carries the order of the narrative.
-    const placerUn=(f,poses)=>{
+    const placeOne=(f,occupied)=>{
       const segs=[];for(let k=0;k+1<f.pts.length;k++){const [p,q]=[f.pts[k],f.pts[k+1]];if(Math.abs(p[1]-q[1])<0.5&&Math.abs(q[0]-p[0])>=40)segs.push({y:p[1],x0:Math.min(p[0],q[0]),x1:Math.max(p[0],q[0])});}
       if(!segs.length){const [p,q]=[f.pts[0],f.pts[f.pts.length-1]];segs.push({y:f.pts[1][1],x0:Math.min(p[0],q[0]),x1:Math.max(p[0],q[0])});}
       segs.sort((u,v)=>(v.x1-v.x0)-(u.x1-u.x0));
@@ -623,20 +623,20 @@ function placerLibelles(){
       // the free-space test EXEMPTED the flow from its own segments (`v.f!==f`), so the only line that
       // necessarily runs along the label was the only one we were not measuring. It is the one that barred
       // "RFQ 1.4712", "mint → wCBDC-SGD", "PvP · wCBDC-SGD" and "CT 1 · dealer → transit".
-      const e18=encre(18,700,f.label),largeur=largeurTexte(f.label,700,18);
-      const boite=(x,anchor,y)=>({x0:anchor==='middle'?x-largeur/2:anchor==='start'?x:x-largeur,x1:anchor==='middle'?x+largeur/2:anchor==='start'?x+largeur:x,y0:y-e18.cap,y1:y+e18.desc});
-      const libre=(b)=>b.x0>=212&&b.x1<=1590&&!verticaux.some(v=>v.x>b.x0-AIR_TRAIT&&v.x<b.x1+AIR_TRAIT&&v.y1>b.y0-AIR_TRAIT&&v.y0<b.y1+AIR_TRAIT)
-        &&!horizontaux.some(hz=>hz.y>b.y0-AIR_TRAIT&&hz.y<b.y1+AIR_TRAIT&&hz.x1>b.x0-AIR_TRAIT&&hz.x0<b.x1+AIR_TRAIT)
-        &&!poses.some(pb=>pb.x1>b.x0-4&&pb.x0<b.x1+4&&pb.y1>b.y0-2&&pb.y0<b.y1+2);
-      let choix=null;
+      const e18=ink(18,700,f.label),labelWidth=textWidth(f.label,700,18);
+      const boxAt=(x,anchor,y)=>({x0:anchor==='middle'?x-labelWidth/2:anchor==='start'?x:x-labelWidth,x1:anchor==='middle'?x+labelWidth/2:anchor==='start'?x+labelWidth:x,y0:y-e18.cap,y1:y+e18.desc});
+      const isFree=(b)=>b.x0>=212&&b.x1<=1590&&!verticals.some(v=>v.x>b.x0-AIR_LINE&&v.x<b.x1+AIR_LINE&&v.y1>b.y0-AIR_LINE&&v.y0<b.y1+AIR_LINE)
+        &&!horizontals.some(hz=>hz.y>b.y0-AIR_LINE&&hz.y<b.y1+AIR_LINE&&hz.x1>b.x0-AIR_LINE&&hz.x0<b.x1+AIR_LINE)
+        &&!occupied.some(pb=>pb.x1>b.x0-4&&pb.x0<b.x1+4&&pb.y1>b.y0-2&&pb.y0<b.y1+2);
+      let choice=null;
       // THE ROWS COMPUTE FROM THE INK instead of being written by hand. Under the line, the first possible
-      // line has its base at AIR_TRAIT + capital height; above, at AIR_TRAIT + descender. The old 13 and -5
+      // line has its base at AIR_LINE + capital height; above, at AIR_LINE + descender. The old 13 and -5
       // were placing the text ON the line in both directions: at 18 bold, a capital rises 13 and a descender
       // falls 4, so "13 below" started right on the line and "5 above" ended there.
-      const BAS=Math.round(AIR_TRAIT+e18.cap),HAUT=-Math.round(AIR_TRAIT+e18.desc),PAS=Math.round(e18.cap+e18.desc+4);
-      if(f.lx!==undefined){choix={x:f.lx,anchor:f.anchorFixe||'middle',y:f.ly!==undefined?f.ly:f.below?segs[0].y+BAS:segs[0].y+HAUT};}
+      const BELOW=Math.round(AIR_LINE+e18.cap),ABOVE=-Math.round(AIR_LINE+e18.desc),PITCH=Math.round(e18.cap+e18.desc+4);
+      if(f.lx!==undefined){choice={x:f.lx,anchor:f.anchorFixed||'middle',y:f.ly!==undefined?f.ly:f.below?segs[0].y+BELOW:segs[0].y+ABOVE};}
       else{
-        const rangs=f.below?[BAS,HAUT,BAS+PAS,HAUT-PAS,BAS+2*PAS,HAUT-2*PAS,BAS+3*PAS,HAUT-3*PAS]:[HAUT,BAS,HAUT-PAS,BAS+PAS,HAUT-2*PAS,BAS+2*PAS,HAUT-3*PAS,BAS+3*PAS];
+        const offsets=f.below?[BELOW,ABOVE,BELOW+PITCH,ABOVE-PITCH,BELOW+2*PITCH,ABOVE-2*PITCH,BELOW+3*PITCH,ABOVE-3*PITCH]:[ABOVE,BELOW,ABOVE-PITCH,BELOW+PITCH,ABOVE-2*PITCH,BELOW+2*PITCH,ABOVE-3*PITCH,BELOW+3*PITCH];
         // THE SEARCH SWEEPS THE SEGMENT, it no longer draws from seventeen points chosen by hand. These
         // seventeen sufficed when three flows shared a corridor; at five (evaluating a repo: proofs, Party
         // Packets, Status evidence, one attestation per leg) the placer no longer found a free one and fell
@@ -649,23 +649,23 @@ function placerLibelles(){
           for(const d of [40,80,120,160])p.push([sg.x0+14+d,'start'],[sg.x1-14-d,'end']);
           for(let x=sg.x0+8;x<=sg.x1-8;x+=12)p.push([x,'start'],[x,'end']);
           return p;};
-        boucle:for(const sg of segs)for(const r of rangs)for(const [x,anchor] of positions(sg)){const y=sg.y+r;const b=boite(x,anchor,y);if(b.x0<sg.x0-20||b.x1>sg.x1+20)continue;if(libre(b)){choix={x,anchor,y};break boucle;}}
-        if(!choix)boucle2:for(const sg of segs)for(const r of rangs)for(const [x,anchor] of positions(sg)){const y=sg.y+r;const b=boite(x,anchor,y);if(libre(b)){choix={x,anchor,y};break boucle2;}}
+        search:for(const sg of segs)for(const r of offsets)for(const [x,anchor] of positions(sg)){const y=sg.y+r;const b=boxAt(x,anchor,y);if(b.x0<sg.x0-20||b.x1>sg.x1+20)continue;if(isFree(b)){choice={x,anchor,y};break search;}}
+        if(!choice)search2:for(const sg of segs)for(const r of offsets)for(const [x,anchor] of positions(sg)){const y=sg.y+r;const b=boxAt(x,anchor,y);if(isFree(b)){choice={x,anchor,y};break search2;}}
         // THE LAST RESORT CHOOSES THE LEAST BAD SPOT (17 September), instead of a spot written in advance that
         // fell in the middle of the line. When no spot is free, each candidate is scored by the SURFACE it
         // covers (a line counts for its thickness, a shape and a label for their box) and the smallest wins:
         // a label that grazes beats a label that is covered, and the score reads in the check, which already
         // tells "they overlap" apart from "they graze".
-        if(!choix){
-          const sur=(a,c)=>Math.max(0,Math.min(a.x1,c.x1)-Math.max(a.x0,c.x0))*Math.max(0,Math.min(a.y1,c.y1)-Math.max(a.y0,c.y0));
+        if(!choice){
+          const overlap=(a,c)=>Math.max(0,Math.min(a.x1,c.x1)-Math.max(a.x0,c.x0))*Math.max(0,Math.min(a.y1,c.y1)-Math.max(a.y0,c.y0));
           // THE THREE MISFORTUNES ARE NOT EQUAL, so they do not weigh the same. The worst is a HORIZONTAL line
           // in the box: it runs across the whole width of the text and scratches it. Then comes a label or a
           // shape that is covered. The least is a VERTICAL line, which the white outline of the label cuts as
           // it passes. Without these weights, the score compared bare surfaces and preferred to sit on a line,
           // whose surface is thin, rather than to graze a shape.
-          const note=(b)=>verticaux.reduce((n,v)=>n+sur(b,{x0:v.x-1.5,x1:v.x+1.5,y0:v.y0,y1:v.y1}),0)
-            +30*horizontaux.reduce((n,h)=>n+sur(b,{x0:h.x0,x1:h.x1,y0:h.y-1.5,y1:h.y+1.5}),0)
-            +3*poses.reduce((n,p)=>n+sur(b,p),0);
+          const score=(b)=>verticals.reduce((n,v)=>n+overlap(b,{x0:v.x-1.5,x1:v.x+1.5,y0:v.y0,y1:v.y1}),0)
+            +30*horizontals.reduce((n,h)=>n+overlap(b,{x0:h.x0,x1:h.x1,y0:h.y-1.5,y1:h.y+1.5}),0)
+            +3*occupied.reduce((n,p)=>n+overlap(b,p),0);
           // A HORIZONTAL LINE IN THE BOX IS ELIMINATORY, not just expensive: a score, however heavy it is, ends
           // up preferring a line when everything else is worse. We therefore first look for the least bad spot
           // AMONG THOSE NO HORIZONTAL LINE CROSSES, and only open the others if this list is empty. Without
@@ -673,28 +673,28 @@ function placerLibelles(){
           // THE CONTACT, NOT THE AIR, at the last resort: requiring here the six units of the template left no
           // spot without a line, and the score then folded the label back onto ANOTHER label, which shows far
           // more than a line that stops half a unit from the text and that its white outline covers.
-          const barre=(b)=>horizontaux.some(h=>h.y>b.y0-1.5&&h.y<b.y1+1.5&&h.x1>b.x0&&h.x0<b.x1);
+          const crossed=(b)=>horizontals.some(h=>h.y>b.y0-1.5&&h.y<b.y1+1.5&&h.x1>b.x0&&h.x0<b.x1);
           for(const strict of [true,false]){
             let min=Infinity;
-            for(const sg of segs)for(const r of rangs)for(const [x,anchor] of positions(sg)){
-              const y=sg.y+r,b=boite(x,anchor,y);if(b.x0<212||b.x1>1590)continue;
-              if(strict&&barre(b))continue;
-              const n=note(b);if(n<min){min=n;choix={x,anchor,y};}}
-            if(choix)break;}
-          if(!choix){const sg=segs[0];choix={x:(sg.x0+sg.x1)/2,anchor:'middle',y:sg.y+(f.below?BAS:HAUT)};}
-          choix.secours=true;}
+            for(const sg of segs)for(const r of offsets)for(const [x,anchor] of positions(sg)){
+              const y=sg.y+r,b=boxAt(x,anchor,y);if(b.x0<212||b.x1>1590)continue;
+              if(strict&&crossed(b))continue;
+              const n=score(b);if(n<min){min=n;choice={x,anchor,y};}}
+            if(choice)break;}
+          if(!choice){const sg=segs[0];choice={x:(sg.x0+sg.x1)/2,anchor:'middle',y:sg.y+(f.below?BELOW:ABOVE)};}
+          choice.fallback=true;}
       }
-      return {choix,boite};
+      return {choice,boxAt};
     };
-    const parLargeur=(sens)=>[...flux].sort((u,v)=>sens*(largeurTexte(v.label,700,18)-largeurTexte(u.label,700,18)));
-    let meilleur=null;
-    for(const ordre of [flux,parLargeur(1),parLargeur(-1),[...flux].reverse()]){
-      const p=[...poses],res=new Map();let sec=0;
-      for(const f of ordre){const {choix,boite}=placerUn(f,p);if(choix.secours)sec++;res.set(f,choix);p.push(boite(choix.x,choix.anchor,choix.y));}
-      if(!meilleur||sec<meilleur.sec)meilleur={sec,res};
-      if(sec===0)break;
+    const byWidth=(dir)=>[...flows].sort((u,v)=>dir*(textWidth(v.label,700,18)-textWidth(u.label,700,18)));
+    let best=null;
+    for(const order of [flows,byWidth(1),byWidth(-1),[...flows].reverse()]){
+      const p=[...occupied],res=new Map();let fallbacks=0;
+      for(const f of order){const {choice,boxAt}=placeOne(f,p);if(choice.fallback)fallbacks++;res.set(f,choice);p.push(boxAt(choice.x,choice.anchor,choice.y));}
+      if(!best||fallbacks<best.fallbacks)best={fallbacks,res};
+      if(fallbacks===0)break;
     }
-    for(const f of flux){const c=meilleur.res.get(f);f.lp=[c.x,c.y];f.anchor=c.anchor;f.secours=!!c.secours;}
+    for(const f of flows){const c=best.res.get(f);f.lp=[c.x,c.y];f.anchor=c.anchor;f.fallback=!!c.fallback;}
   }
 }
 // ---------- THE STEPS: those of the storyboard ----------
@@ -702,7 +702,7 @@ function placerLibelles(){
 // badge: what is written on a shape; fl: the flows of the step [from, to, class, label, options].
 const STEPS_ALL=[
  {uc:1,scr:'M1',t:'The setting',c:'node · T2 · SGD Testnet · Shared Ledger',lit:[],badge:{},fl:[]},
- {uc:1,scr:'M2',t:'Construction · Transaction Envelope',c:'French FI → node · Transaction Envelope · 4 Party Packets · 1,000,000.00 EUR → Singapore FI',lit:["frbank", "node", "wdteur"],badge:{},fl:[["frbank","node","cmp","Transaction Envelope",{"cote":"gauche"}]]},
+ {uc:1,scr:'M2',t:'Construction · Transaction Envelope',c:'French FI → node · Transaction Envelope · 4 Party Packets · 1,000,000.00 EUR → Singapore FI',lit:["frbank", "node", "wdteur"],badge:{},fl:[["frbank","node","cmp","Transaction Envelope",{"side":"left"}]]},
  {uc:1,scr:'M3',t:'Enrichment and Evaluation · Compliance Attestation',c:'Identity Manager: CCID, vLEI · Compliance Rules Engine: KYB, sanctions (ZKP), threshold (encrypted) · Policy Manager: attestation PASS',lit:["node", "idm", "pm", "gleif", "ver"],badge:{},fl:[["node","idm","cmp","Party Packets",{}],["gleif","idm","cmp","vLEI (KYB)",{"dx": 20, "dx2": -20}],["idm","pm","cmp","Status evidence",{}],["node","ver","cmp","proofs",{"dx": -40, "dy": 6, "dx2": 0}]]},
  {uc:1,scr:'M4',t:'Enforcement · leg 1, the tokenised deposit',c:'attestation anchored on Hoodi · wDT-EUR: client → French FI · leg 1',lit:["pm", "wdteur"],badge:{"wdteur": "leg 1 · 1,000,000 wDT-EUR"},fl:[["pm","wdteur","cmp","Compliance Attestation",{"dx": -120, "dx2": 0}]]},
  {uc:1,scr:'T1',t:'Wrap · the euro enters through the bridge',c:'wEUR → EUR vault · quorum mints wEUR on Hoodi → wCBDC-EUR · T2: CT 1, MCA French FI → transit',lit:["cbdceur", "breur", "wcbdceur", "t2", "bdf"],badge:{"t2": "CT 1 · 1,000,000.00 EUR"},fl:[["cbdceur","breur","eur","lock wEUR",{"dx": -20, "dx2": -60}],["breur","wcbdceur","eur","mint wEUR → wCBDC-EUR",{"dx": -40, "dx2": 0}],["cbdceur","t2","rd","CT 1 · French FI → transit",{read:true, "dx": 30, "dx2": -60}]]},
@@ -718,7 +718,7 @@ const STEPS_TRANSFER=[
  {...STEPS_ALL[0],g:0,m:0},
  {...STEPS_ALL[1],g:1,m:1},
  {...STEPS_ALL[2],g:2,m:2},
- {uc:1,scr:'M3',m:2,refus:true,t:'Refused · the same envelope, above the threshold',c:'the transaction threshold check fails and the Compliance Attestation is REJECT · nothing is presented to the Policy Wrapper and nothing is submitted on chain · the refusal is recorded like any other action',lit:["node","idm","pm"],badge:{"pm":"REJECT · threshold"},fl:[["node","idm","cmp","Party Packets",{}],["idm","pm","cmp","Status evidence",{}]]},
+ {uc:1,scr:'M3',m:2,refused:true,t:'Refused · the same envelope, above the threshold',c:'the transaction threshold check fails and the Compliance Attestation is REJECT · nothing is presented to the Policy Wrapper and nothing is submitted on chain · the refusal is recorded like any other action',lit:["node","idm","pm"],badge:{"pm":"REJECT · threshold"},fl:[["node","idm","cmp","Party Packets",{}],["idm","pm","cmp","Status evidence",{}]]},
  {...STEPS_ALL[3],g:3,m:3},
  {...STEPS_ALL[4],g:4,m:3},
  {...STEPS_ALL[5],g:5,m:3},
@@ -735,14 +735,14 @@ const MOMENTS={
 };
 // THE SECOND TRANSFER CASE (16 September): French FI, SGD stablecoins directly on Hoodi, an FX dealer as the
 // intermediary (close to the UC2b of settlement); same pattern as the transfer, with no bridge nor Shared Ledger.
-// THE INDEXES OF THIS LIST ARE WRITTEN ELSEWHERE: etapesDe (UC==='stablecoin') and PANNEAUX.stablecoin.etapes and
-// pasRefus carry them in hard code. Inserting a step here means taking them back up there (step 4, "Further
+// THE INDEXES OF THIS LIST ARE WRITTEN ELSEWHERE: stepsOf (UC==='stablecoin') and PANELS.stablecoin.steps and
+// refusalStep carry them in hard code. Inserting a step here means taking them back up there (step 4, "Further
 // handling", shifted them once without anything saying so; seen at the shoot of 21 September).
 const STEPS_STABLECOIN=[
  {uc:5,scr:'S1',m:0,t:'The setting · a stablecoin transfer, directly on Hoodi',c:'French FI, an FX dealer, Singapore FI · one Policy Wrapper per stablecoin, one Compliance Attestation per leg · no bridge, no Shared Ledger',lit:[],badge:{},fl:[]},
  {uc:5,scr:'S2',m:1,t:'Construct · the transaction envelope',c:'French FI to the Compliance Rules Engine · three Party Packets: originator, intermediary, beneficiary · EURX instructed, delivered as SGDX by the FX dealer',lit:["frbank","node","fxp","sgbank"],badge:{},fl:[["frbank","node","cmp","Transaction Envelope",{}]]},
  {uc:5,scr:'S3',m:2,t:'Evaluate · one attestation per leg',c:'customer due diligence, sanctions screening, transaction threshold · the Policy Manager consolidates one Compliance Attestation for each leg',lit:["node","idm","pm","ver","issuers","weurx","wsgdx"],badge:{},fl:[["node","idm","cmp","Party Packets",{}],["issuers","idm","cmp","vLEI, KYC",{}],["idm","pm","cmp","Status evidence",{}],["node","ver","cmp","proofs",{}],["pm","weurx","cmp","attestation, leg 1",{"dx":-90,"dy":-6}],["pm","wsgdx","cmp","attestation, leg 2",{"dx":20,"dy":6}]]},
- {uc:5,scr:'S3',m:2,refus:true,t:'Refused · the same envelope, above the threshold',c:'the transaction threshold check fails and the Compliance Attestation is REJECT on its leg · nothing is presented to either Policy Wrapper and nothing is submitted on chain · the refusal is recorded like any other action',lit:["node","idm","pm"],badge:{"pm":"REJECT · threshold"},fl:[["node","idm","cmp","Party Packets",{}],["idm","pm","cmp","Status evidence",{}]]},
+ {uc:5,scr:'S3',m:2,refused:true,t:'Refused · the same envelope, above the threshold',c:'the transaction threshold check fails and the Compliance Attestation is REJECT on its leg · nothing is presented to either Policy Wrapper and nothing is submitted on chain · the refusal is recorded like any other action',lit:["node","idm","pm"],badge:{"pm":"REJECT · threshold"},fl:[["node","idm","cmp","Party Packets",{}],["idm","pm","cmp","Status evidence",{}]]},
  // THE THIRD OUTCOME, BETWEEN THE YES AND THE NO. A real cap has two bounds: above it, the answer is no;
  // between the review bound and the cap, the rule does not decide alone and hands back control. Nothing is
  // presented to the Policy Wrapper, as for a refusal, but the operation is not closed: it WAITS for a human.
@@ -753,12 +753,12 @@ const STEPS_STABLECOIN=[
  {uc:5,scr:'S4',m:3,t:'Enforce · leg 2, to Singapore FI',c:'wSGDX transferred under policy, the FX dealer to Singapore FI · the attestation of this leg is consumed',lit:["fxp","sgbank","wsgdx"],badge:{"wsgdx":"leg 2"},fl:[["wsgdx","sgbank","sgd","wSGDX → Singapore FI",{}]]},
  {uc:5,scr:'X1',m:4,t:'Evidence · the records',c:'envelope, evaluation, attestation per leg, wrap, transfer under policy per leg · action type, time, identifier, affected object, actor, outcome',lit:["ev","pm"],badge:{},fl:[["pm","ev","cmp","evaluation, attestations",{}]]},
 ];
-const STEPS_PAR_CAS={transfer:STEPS_TRANSFER,stablecoin:STEPS_STABLECOIN};
-const STEPS=STEPS_PAR_CAS[UC]||STEPS_ALL;
+const STEPS_BY_CASE={transfer:STEPS_TRANSFER,stablecoin:STEPS_STABLECOIN};
+const STEPS=STEPS_BY_CASE[UC]||STEPS_ALL;
 // the lit shapes of a step pass through the issuers group on a case page
 STEPS.forEach((s)=>{s.litA=[...new Set(s.lit.map(AL))];});
-STEPS.forEach((s,i)=>{for(const f of s.fl)lien(i,s.uc,f[0],f[1],f[2],f[3],f[4]);});
-placerLibelles();
+STEPS.forEach((s,i)=>{for(const f of s.fl)addFlow(i,s.uc,f[0],f[1],f[2],f[3],f[4]);});
+placeLabels();
 // The ends of a flow that touch the cell of a coin realign onto its circle.
 function snapToCoins(d){
   const pts=[...d.matchAll(/([ML])\s*(-?[\d.]+),(-?[\d.]+)/g)].map(m=>({c:m[1],x:+m[2],y:+m[3]}));
@@ -768,7 +768,7 @@ function snapToCoins(d){
   const fix=(i,j)=>{const p=pts[i],q=pts[j];const c=coins.find(c=>near(p,c));if(!c)return;
     // THE CIRCLE DRAWN, AND NOT THE CELL: the trace centres the block in its band, so the coin is no longer
     // in the middle of its cell. Realigning onto the cell left the arrow beside the coin.
-    const cx=c.x+c.w/2,cy=cyDessine(c),r=c.r;
+    const cx=c.x+c.w/2,cy=cyDrawn(c),r=c.r;
     if(Math.abs(p.x-q.x)<0.5){if(Math.abs(p.x-cx)>r-10){const nx=cx+Math.sign(p.x-cx||1)*(r-10);p.x=nx;q.x=nx;}const dy=Math.sqrt(r*r-(p.x-cx)*(p.x-cx));p.y=q.y<cy?cy-dy:cy+dy;}
     else if(Math.abs(p.y-q.y)<0.5){if(Math.abs(p.y-cy)>r-10){const ny=cy+Math.sign(p.y-cy||1)*(r-10);p.y=ny;q.y=ny;}const dx=Math.sqrt(r*r-(p.y-cy)*(p.y-cy));p.x=q.x<cx?cx-dx:cx+dx;}
   };
@@ -789,7 +789,7 @@ function buildLogical(){
     // THE SUBTITLE OF A BAND SAYS WHERE THE CONSENSUS IS AND ON WHICH SIDE WE STAND: off chain we decide and
     // sign, on chain we apply and settle. It lives in the title column, where no line passes, and cuts into
     // lines on the separator, like the subtitles of the shapes.
-    if(b.s)b.s.split(' · ').forEach((ligne,k)=>svg.appendChild(el('text',{x,y:y+16+k*15,id:`bs-${i}-${k}`,class:'bandsub'},ligne)));});
+    if(b.s)b.s.split(' · ').forEach((line,k)=>svg.appendChild(el('text',{x,y:y+16+k*15,id:`bs-${i}-${k}`,class:'bandsub'},line)));});
   // permanent link Policy Manager <-> Policy Wrapper layer
   svg.appendChild(el('path',{d:`M1160,${256+AIR} L1160,${296+AIR*2}`,class:'perm','marker-end':'url(#ar-key)','marker-start':'url(#ar-key)'}));
   for(const f of F){svg.appendChild(el('path',{d:snapToCoins(f.path),id:'f-'+f.id,class:'flow '+f.cls+(f.read?' read':''),'marker-end':`url(#ar-${f.cls})`}));}
@@ -799,13 +799,13 @@ function buildLogical(){
   // (`paint-order:stroke`) interrupts the line as it passes, which is the drawing convention.
   svg.appendChild(el('text',{x:1172,y:287+AIR*2,class:'permlabel'},'⇅ Compliance Attestation'));
   for(const id in C){const c=C[id];const g=el('g',{id:'c-'+id});
-    if(c.kind==='coin'){const cx=c.x+c.w/2,cy=cyDessine(c),r=c.r;
+    if(c.kind==='coin'){const cx=c.x+c.w/2,cy=cyDrawn(c),r=c.r;
       g.appendChild(el('circle',{cx,cy,r,class:'coin'+(c.cls==='pw'?' pw':'')}));
       if(c.cls==='pw')g.appendChild(el('circle',{cx,cy,r:r-4.5,class:'ring'}));
       if(c.tip){const ti=el('title',{},c.tip);g.appendChild(ti);}
-      g.appendChild(el('text',{x:cx,y:yNom(c),'text-anchor':'middle',class:'t obj'},c.t));
+      g.appendChild(el('text',{x:cx,y:yName(c),'text-anchor':'middle',class:'t obj'},c.t));
       g.appendChild(el('text',{x:cx,y:yBadge(c),'text-anchor':'middle',class:'badge',id:'b-'+id},''));}
-    else if(c.kind==='circ'){g.appendChild(el('circle',{cx:c.x+28,cy:cyDessine(c),r:28,class:'circ'}));g.appendChild(el('text',{x:c.x+28,y:yNom(c),'text-anchor':'middle',class:'t obj'},c.t));if(c.s)g.appendChild(el('title',{},c.s));}
+    else if(c.kind==='circ'){g.appendChild(el('circle',{cx:c.x+28,cy:cyDrawn(c),r:28,class:'circ'}));g.appendChild(el('text',{x:c.x+28,y:yName(c),'text-anchor':'middle',class:'t obj'},c.t));if(c.s)g.appendChild(el('title',{},c.s));}
     else{const key=c.cls==='key'||c.cls==='pw';g.appendChild(el('rect',{x:c.x,y:c.y,width:c.w,height:c.h,rx:6,class:'box'+(key?' key':'')+(c.cls==='proto'?' proto':'')}));g.appendChild(el('rect',{x:c.x+1,y:c.y+1,width:c.w-2,height:Math.round(c.h*.42),rx:5,class:'hi'}));
             g.appendChild(el('text',{x:c.x+10,y:c.y+c.h/2+5,class:'t'+(c.cls==='key'?' key':'')},c.t));
       if(c.s)g.appendChild(el('title',{},c.s.split(' · ').join(', ')));
@@ -859,10 +859,10 @@ const PHY_ALL=[
 // the transfer counts one more step since 16 September, the refusal: the node evaluates with the source of the
 // credentials, and nothing leaves toward the public network.
 const PHY_TRANSFER=[...PHY_ALL.slice(0,3),{m:['frbank','gleif'],l:[7]},...PHY_ALL.slice(3,9),PHY_ALL[9]];
-const PHY_PAR_CAS={transfer:PHY_TRANSFER};
+const PHY_BY_CASE={transfer:PHY_TRANSFER};
 // The stablecoin page has no physical list of its own: it reads the first nine entries of PHY_ALL, one per step of
 // STEPS_STABLECOIN. One entry per step: a step with no entry stops the rendering (PHY_STEPS[step] undefined).
-const PHY_STEPS=PHY_PAR_CAS[UC]||PHY_ALL;
+const PHY_STEPS=PHY_BY_CASE[UC]||PHY_ALL;
 function cloudPath(x,y,w,h){return `M${x+0.2*w},${y+h} Q${x},${y+h} ${x},${y+0.65*h} Q${x},${y+0.32*h} ${x+0.24*w},${y+0.34*h} Q${x+0.3*w},${y} ${x+0.5*w},${y+0.1*h} Q${x+0.7*w},${y-0.04*h} ${x+0.78*w},${y+0.3*h} Q${x+w},${y+0.3*h} ${x+w},${y+0.62*h} Q${x+w},${y+h} ${x+0.8*w},${y+h} Z`;}
 function buildPhysical(){
   const svg=document.getElementById('svgPhy');
@@ -888,8 +888,8 @@ function buildPhysical(){
   // vertical.
   LINKS.forEach((L,i)=>{if(!M[L[0]]||!M[L[1]])return;const pts=L[3],lp=L[4];
     const segs=[];for(let k=0;k+1<pts.length;k++)segs.push([pts[k],pts[k+1]]);
-    const longueur=([p,q])=>Math.abs(q[0]-p[0])+Math.abs(q[1]-p[1]);
-    segs.sort((u,v)=>longueur(v)-longueur(u));
+    const segLength=([p,q])=>Math.abs(q[0]-p[0])+Math.abs(q[1]-p[1]);
+    segs.sort((u,v)=>segLength(v)-segLength(u));
     const [a1,a2]=segs[0];const horiz=Math.abs(a1[1]-a2[1])<0.5;
     // A LABEL LIVES IN THE CORRIDOR BETWEEN THE TWO SHAPES IT CONNECTS. Centred on its segment, it overflowed
     // onto the shape as soon as the text went to 18: "wrapped legs" spans 120 units for a segment of 100. We
@@ -901,8 +901,8 @@ function buildPhysical(){
     const g0=Math.min(A.x+A.w,B.x+B.w)+10, g1=Math.max(A.x,B.x)-10;
     let x=lp?lp[0]:(horiz?(a1[0]+a2[0])/2:a1[0]+10);
     if(!lp&&horiz&&g1-g0>40){
-      const demi=largeurTexte(L[2],700,18)/2;
-      x=Math.max(g0+demi,Math.min(g1-demi,x));
+      const half=textWidth(L[2],700,18)/2;
+      x=Math.max(g0+half,Math.min(g1-half,x));
     }
     svg.appendChild(el('text',{x,y:lp?lp[1]:(horiz?a1[1]-9:(a1[1]+a2[1])/2+4),
       'text-anchor':(lp||!horiz)?'start':'middle',class:'ll'},L[2]));});
@@ -915,93 +915,93 @@ function render(){
   // SPECTATOR MODE (owner, 15 September in the evening): the title of the step alone, its description in a tooltip
   document.getElementById('sN').textContent=`Step ${step} / ${STEPS.length-1}`;
   document.getElementById('sScr').textContent='screen '+s.scr;
-  const sT=document.getElementById('sT');sT.textContent=s.t;sT.title=`${s.scr} · ${s.c}`;sT.classList.toggle('ko',!!s.refus);
+  const sT=document.getElementById('sT');sT.textContent=s.t;sT.title=`${s.scr} · ${s.c}`;sT.classList.toggle('ko',!!s.refused);
   document.getElementById('sC').textContent=s.c;
-  const allumees=s.litA||s.lit;
-  for(const id in C){const shape=document.querySelector('#c-'+id+' .box, #c-'+id+' .circ, #c-'+id+' .coin');shape.classList.toggle('lit',allumees.includes(id));const b=document.getElementById('b-'+id);if(b){const stat=(s.badge&&s.badge[id])||'';const txt=stat?(badgeVivant(id,stat)||stat):'';b.textContent=txt;b.classList.toggle('on',!!txt);
+  const litIds=s.litA||s.lit;
+  for(const id in C){const shape=document.querySelector('#c-'+id+' .box, #c-'+id+' .circ, #c-'+id+' .coin');shape.classList.toggle('lit',litIds.includes(id));const b=document.getElementById('b-'+id);if(b){const stat=(s.badge&&s.badge[id])||'';const txt=stat?(liveBadge(id,stat)||stat):'';b.textContent=txt;b.classList.toggle('on',!!txt);
     // A BADGE WIDER THAN ITS BOX PASSES BELOW (17 September): "PvP · 1.4712 SGD/EUR" spans 180 units for a box
     // of 134 and left on the right, into the corridor. Under the box, centred, it reads like the badge of a
     // coin, which already lives there. The box keeps its badge inside when it fits: nothing moves for the
     // others. The row is decided at each step, because the text changes from one step to the next.
-    if(txt){const g=POSE_BADGE.get(step+'/'+id)||boiteBadge(C[id],txt);b.setAttribute('x',g.x);b.setAttribute('y',g.y);b.setAttribute('text-anchor',g.anchor);}}}
+    if(txt){const g=BADGE_SPOTS.get(step+'/'+id)||badgeBox(C[id],txt);b.setAttribute('x',g.x);b.setAttribute('y',g.y);b.setAttribute('text-anchor',g.anchor);}}}
   // THE BANDS OUT OF PLAY FADE (16 September): the eye goes where the step happens, without being told. A band
   // is in play if it carries a lit shape, or if a flow of the step crosses it. At step zero, nothing is lit and
   // nothing fades: the whole set reads.
-  const enJeu=new Set();
-  for(const id of allumees){const c=C[id];if(c)enJeu.add(bandeDe(c.y+c.h/2));}
-  for(const f of F)if(f.step===step){for(let k=Math.min(f.bi0,f.bi1);k<=Math.max(f.bi0,f.bi1);k++)enJeu.add(k);}
-  const attenuer=enJeu.size>0;
-  for(const id in C){const g=document.getElementById('c-'+id);if(g)g.classList.toggle('dim',attenuer&&!enJeu.has(bandeDe(C[id].y+C[id].h/2)));}
-  BANDS.forEach((b,i)=>{const hors=attenuer&&!enJeu.has(bandeDe(b.r[1]+b.r[3]/2));for(const pre of ['bd-','bl-']){const e=document.getElementById(pre+i);if(e)e.classList.toggle('dim',hors);}});
-  if(MOMENTS[UC]){const r=document.getElementById('moments');r.querySelectorAll('span').forEach((e,i)=>{e.classList.toggle('on',i+1===s.m&&!s.refus);e.classList.toggle('ko',i+1===s.m&&!!s.refus);});}
+  const inPlay=new Set();
+  for(const id of litIds){const c=C[id];if(c)inPlay.add(bandOf(c.y+c.h/2));}
+  for(const f of F)if(f.step===step){for(let k=Math.min(f.bi0,f.bi1);k<=Math.max(f.bi0,f.bi1);k++)inPlay.add(k);}
+  const fade=inPlay.size>0;
+  for(const id in C){const g=document.getElementById('c-'+id);if(g)g.classList.toggle('dim',fade&&!inPlay.has(bandOf(C[id].y+C[id].h/2)));}
+  BANDS.forEach((b,i)=>{const outOfPlay=fade&&!inPlay.has(bandOf(b.r[1]+b.r[3]/2));for(const pre of ['bd-','bl-']){const e=document.getElementById(pre+i);if(e)e.classList.toggle('dim',outOfPlay);}});
+  if(MOMENTS[UC]){const r=document.getElementById('moments');r.querySelectorAll('span').forEach((e,i)=>{e.classList.toggle('on',i+1===s.m&&!s.refused);e.classList.toggle('ko',i+1===s.m&&!!s.refused);});}
   for(const f of F){const p=document.getElementById('f-'+f.id),l=document.getElementById('l-'+f.id);const on=f.step===step;const done=f.uc===s.uc&&f.step<step;p.classList.toggle('on',on);p.classList.toggle('done',done&&!on);l.classList.toggle('on',on);}
   const ps=PHY_STEPS[step];for(const id in M){document.getElementById('mr-'+id).classList.toggle('lit',ps.m.includes(id));}
   LINKS.forEach((L,i)=>{const e=document.getElementById('lk-'+i);if(e)e.classList.toggle('on',ps.l.includes(i));});
   document.querySelectorAll('#list button').forEach((b,i)=>b.classList.toggle('on',i===step));
-  document.querySelectorAll('#etapes .et').forEach((e,i)=>e.classList.toggle('on',i+1===step));
+  document.querySelectorAll('#steps .entry').forEach((e,i)=>e.classList.toggle('on',i+1===step));
 }
 // THE LIVING BADGES: when an operation is followed, the numbers of the storyboard give way to its own
 // (instructed and settled amount, rate), on the badge of the same step and the same state only.
-const nombre=(v,d)=>Number(v).toLocaleString('en-US',{minimumFractionDigits:d===undefined?2:d,maximumFractionDigits:d===undefined?2:d});
-function badgeVivant(id,stat){
+const formatNumber=(v,d)=>Number(v).toLocaleString('en-US',{minimumFractionDigits:d===undefined?2:d,maximumFractionDigits:d===undefined?2:d});
+function liveBadge(id,stat){
   if(typeof ops!=='object')return null;
-  if(UC==='transfer'){const t=ops.transfer;if(!t||!/\d,\d{3}/.test(stat))return null;const eur=t.instructed?nombre(t.instructed.amount):null,sgd=nombre(t.amount);
+  if(UC==='transfer'){const t=ops.transfer;if(!t||!/\d,\d{3}/.test(stat))return null;const eur=t.instructed?formatNumber(t.instructed.amount):null,sgd=formatNumber(t.amount);
     return {wdteur:eur?`leg 1 · ${eur} wDT-EUR`:null,t2:eur?`CT 1 · ${eur} EUR`:null,meps:`CT 1 · ${sgd} SGD`,fx:t.instructed?`PvP · ${t.instructed.rate} SGD/EUR`:null,wdtsgd:`leg 4 · ${sgd} wDT-SGD`}[id]||null;}
   return null;
 }
 function go(n){step=Math.max(0,Math.min(STEPS.length-1,n));render();}
-function setView(v){document.getElementById('figLog').classList.toggle('hidden',v!=='log');document.getElementById('figPhy').classList.toggle('hidden',v!=='phy');document.getElementById('bLog').classList.toggle('on',v==='log');document.getElementById('bPhy').classList.toggle('on',v==='phy');ajusterFigures();}
+function setView(v){document.getElementById('figLog').classList.toggle('hidden',v!=='log');document.getElementById('figPhy').classList.toggle('hidden',v!=='phy');document.getElementById('bLog').classList.toggle('on',v==='log');document.getElementById('bPhy').classList.toggle('on',v==='phy');fitFigures();}
 function full(){const fig=document.getElementById('figLog').classList.contains('hidden')?document.getElementById('figPhy'):document.getElementById('figLog');if(document.fullscreenElement){document.exitFullscreen();}else if(fig.requestFullscreen){fig.requestFullscreen();}}
 // THE FIGURE FITS IN THE SCREEN (owner, 17 September): the last band stayed out of frame on a MacBook at the
 // default resolution, without scrolling, while this page serves as a second screen during a live session. The
 // available height is MEASURED (the LIVE banner, the case band, the moments vary in height from one case to the
 // next), never guessed by a fixed number. If the full width fits in the remaining height, nothing changes (large
 // screens); otherwise the width yields in its turn, by the intrinsic ratio of the viewBox, never stretched.
-function ajusterFigures(){
+function fitFigures(){
   for(const fig of document.querySelectorAll('figure')){
     if(fig.classList.contains('hidden'))continue;
     const svg=fig.querySelector('svg');if(!svg)continue;
     const vb=svg.viewBox.baseVal;if(!vb||!vb.width)continue;
     const cap=fig.querySelector('figcaption');
-    const haut=fig.getBoundingClientRect().top;
+    const top=fig.getBoundingClientRect().top;
     const capH=cap?cap.getBoundingClientRect().height:0;
-    const dispo=Math.max(220,window.innerHeight-haut-capH-30);
-    const largeurDisponible=fig.clientWidth-20;
-    const hautALargeur=largeurDisponible*vb.height/vb.width;
-    if(hautALargeur<=dispo){svg.style.width='100%';svg.style.height='auto';}
-    else{svg.style.width='auto';svg.style.height=dispo+'px';}
+    const available=Math.max(220,window.innerHeight-top-capH-30);
+    const availableWidth=fig.clientWidth-20;
+    const heightAtWidth=availableWidth*vb.height/vb.width;
+    if(heightAtWidth<=available){svg.style.width='100%';svg.style.height='auto';}
+    else{svg.style.width='auto';svg.style.height=available+'px';}
   }
 }
-window.addEventListener('resize',ajusterFigures);
-document.addEventListener('fullscreenchange',ajusterFigures);
-document.getElementById('svgLog').setAttribute('viewBox',`0 0 1600 ${HAUTEUR}`);
+window.addEventListener('resize',fitFigures);
+document.addEventListener('fullscreenchange',fitFigures);
+document.getElementById('svgLog').setAttribute('viewBox',`0 0 1600 ${HEIGHT}`);
 buildLogical();buildPhysical();
 // The stablecoin case was routed without a title since 16 September: the header was serving an EMPTY h1 and the
 // tab fell back onto "PC Concept". An added case page declares itself at TWO places, the route and the title; the
 // route alone renders a page that works and does not name itself.
-// THE CASES, NAMED AS IN THE APPLICATION AND THE STORYBOARD (app/src/cas.ts; owner, 21 September): two fund transfer
+// THE CASES, NAMED AS IN THE APPLICATION AND THE STORYBOARD (the application's case list; owner, 21 September): two fund transfer
 // cases, a tokenised deposit settled in cash tokens and stablecoins; each concept screen announces its case.
 // 1A, 1B: the digit is the use case, the letter the case. The page with no case is the overview of use case 1.
-const CAS_NOMS={transfer:{code:'1A',uc:'Use case 1 · Cross-border fund transfer',t:'tokenised deposit, settled in cash tokens'},
+const CASE_NAMES={transfer:{code:'1A',uc:'Use case 1 · Cross-border fund transfer',t:'tokenised deposit, settled in cash tokens'},
   stablecoin:{code:'1B',uc:'Use case 1 · Cross-border fund transfer',t:'stablecoins, on the public network'}};
-const TITRES={all:'PC · Concept · fund transfer, case 1A',transfer:'PC · Case 1A · Fund transfer, tokenised deposit in cash tokens',stablecoin:'PC · Case 1B · Fund transfer, stablecoins'};
-document.querySelector('header h1').textContent=TITRES[UC];
-// The name of the case and what it shows, placed before the running. `SOUS_TITRES` repeats word for word the
+const TITLES={all:'PC · Concept · fund transfer, case 1A',transfer:'PC · Case 1A · Fund transfer, tokenised deposit in cash tokens',stablecoin:'PC · Case 1B · Fund transfer, stablecoins'};
+document.querySelector('header h1').textContent=TITLES[UC];
+// The name of the case and what it shows, placed before the running. `SUBTITLES` repeats word for word the
 // sentence the storyboard uses for this case, so that the document and the screen say the same thing.
-const SOUS_TITRES={transfer:'French FI to Singapore FI, four legs: a tokenised deposit wrapped, settled in wholesale cash tokens across the two ledgers, delivered as a tokenised deposit',
+const SUBTITLES={transfer:'French FI to Singapore FI, four legs: a tokenised deposit wrapped, settled in wholesale cash tokens across the two ledgers, delivered as a tokenised deposit',
   stablecoin:'French FI to Singapore FI through an FX dealer, EURX in and SGDX out: two legs under policy, directly on the public network, no bridge and no cash-token ledger'};
 // The announced checks, per case, under their whitepaper name.
-const CONTROLES={
+const CHECKS={
   transfer:['customer due diligence (KYB)','sanctions screening','transaction threshold'],
   stablecoin:['customer due diligence (KYB)','sanctions screening','transaction threshold'],
 };
 if(UC!=='all'){
-  const c=document.getElementById('cas');c.innerHTML='';
-  const n=CAS_NOMS[UC];
+  const c=document.getElementById('case');c.innerHTML='';
+  const n=CASE_NAMES[UC];
   const u=document.createElement('i');u.textContent=n.uc;c.appendChild(u);
   const b=document.createElement('b');b.textContent=`Case ${n.code} · ${n.t}`;c.appendChild(b);
-  const t=document.createElement('span');t.textContent=SOUS_TITRES[UC]||'';if(t.textContent)c.appendChild(t);
-  const l=CONTROLES[UC]||[];
+  const t=document.createElement('span');t.textContent=SUBTITLES[UC]||'';if(t.textContent)c.appendChild(t);
+  const l=CHECKS[UC]||[];
   if(l.length){
     const u=document.createElement('ul');
     const p=document.createElement('li');p.innerHTML='<b>checks</b>'+l.length+' per leg, one Compliance Attestation each';u.appendChild(p);
@@ -1010,12 +1010,12 @@ if(UC!=='all'){
   }
   c.hidden=false;
 }
-document.title=(TITRES[UC]||'PC Concept').replace('PC · ','PC ');
+document.title=(TITLES[UC]||'PC Concept').replace('PC · ','PC ');
 if(MOMENTS[UC]){const r=document.getElementById('moments');r.hidden=false;MOMENTS[UC].forEach((t,i)=>{if(i)r.appendChild(h2('i','›'));r.appendChild(h2('span',t));});}
 function h2(tag,txt){const e=document.createElement(tag);e.textContent=txt;return e;}
 const list=document.getElementById('list');let lastUc=0;
-const NOMS={1:'Case 1A · fund transfer, tokenised deposit in cash tokens',4:'epilogue',5:'Case 1B · fund transfer, stablecoins'};
-STEPS.forEach((s,i)=>{if(s.uc!==lastUc){const u=document.createElement('span');u.className='uc';u.textContent=NOMS[s.uc];list.appendChild(u);lastUc=s.uc;}const b=document.createElement('button');b.textContent=`${i} · ${s.scr}`;b.title=s.t;b.addEventListener('click',()=>go(i));list.appendChild(b);});
+const UC_NAMES={1:'Case 1A · fund transfer, tokenised deposit in cash tokens',4:'epilogue',5:'Case 1B · fund transfer, stablecoins'};
+STEPS.forEach((s,i)=>{if(s.uc!==lastUc){const u=document.createElement('span');u.className='uc';u.textContent=UC_NAMES[s.uc];list.appendChild(u);lastUc=s.uc;}const b=document.createElement('button');b.textContent=`${i} · ${s.scr}`;b.title=s.t;b.addEventListener('click',()=>go(i));list.appendChild(b);});
 document.getElementById('bPrev').addEventListener('click',()=>go(step-1));
 document.getElementById('bNext').addEventListener('click',()=>go(step+1));
 document.getElementById('bLog').addEventListener('click',()=>setView('log'));
@@ -1031,14 +1031,14 @@ const LIVE=UC!=='all'||new URLSearchParams(location.search).has('live');
 // faster than the eye, and a settlement replayed in five steps could be cut by the next operation. An event ADDS
 // its steps to the queue, it does not cut it; the page follows the service with a few seconds of lag, never
 // skipping a step. A step already waiting, or already displayed when the queue is empty, does not add itself.
-let fileLive=[],fileTimer=null;
-function enfiler(etapes){
-  for(const e of etapes){if(!fileLive.includes(e)&&!(e===step&&!fileLive.length))fileLive.push(e);}
-  if(fileTimer||!fileLive.length)return;
-  const suivant=()=>{if(!fileLive.length){clearInterval(fileTimer);fileTimer=null;return;}go(fileLive.shift());};
-  suivant();fileTimer=setInterval(suivant,3000);
+let liveQueue=[],queueTimer=null;
+function enqueue(steps){
+  for(const e of steps){if(!liveQueue.includes(e)&&!(e===step&&!liveQueue.length))liveQueue.push(e);}
+  if(queueTimer||!liveQueue.length)return;
+  const advance=()=>{if(!liveQueue.length){clearInterval(queueTimer);queueTimer=null;return;}go(liveQueue.shift());};
+  advance();queueTimer=setInterval(advance,3000);
 }
-function etapesDe(ev){
+function stepsOf(ev){
   const t=ev.type||'';
   if(UC==='transfer'){
     if(t==='envelope')return [1];
@@ -1070,7 +1070,7 @@ function etapesDe(ev){
   if(t==='settled')return [4,5,6,7,8,9];
   return null;
 }
-function etatLive(txt,cls){const b=document.getElementById('live');if(!b)return;b.textContent=txt;b.className='live '+(cls||'');}
+function setLiveState(txt,cls){const b=document.getElementById('live');if(!b)return;b.textContent=txt;b.className='live '+(cls||'');}
 
 // ---------- THE PANELS OF A CASE: launch, follow, witness ----------
 // The button launches the scenario ON THE SERVICE SIDE (POST /api/run/<scenario>, 202); the page follows the
@@ -1078,16 +1078,16 @@ function etatLive(txt,cls){const b=document.getElementById('live');if(!b)return;
 // legs, its attestations, its records) and the positions, and files them under the step they prove. A hash is a
 // link to the explorer of its chain (Hoodi, Shared Ledger); an identifier (UETR, attestation, record) displays as is.
 const APPIA='https://appia.shared-ledger.eu/ecms-ui/';
-const PANNEAUX={
+const PANELS={
   transfer:{
     scenarios:[{id:'transfer',label:'Run case 1A, tokenised deposit',hint:'French FI → Singapore FI · instructed in EUR, settled in SGD by the node · four legs under policy, two bridges'}],
     ops:[{id:'transfer:initiate',label:'Initiate',n:1,hint:'M2 · Transaction Envelope, French FI → Singapore FI'},{id:'transfer:evaluate',label:'Evaluate',n:2,hint:'M3 · pre-validation by the node, Compliance Attestation'},{id:'transfer:settle',label:'Settle',n:3,hint:'M4 · the node settles the four legs, two bridges'},{sep:true},{id:'transfer:refused',label:'Refused · above the threshold',hint:'the same envelope with an amount above the transaction threshold: REJECT at evaluation, nothing submitted on chain'}],
-    tout:[{id:'transfer',label:'Run happy path',hint:'initiate, evaluate, settle: the envelope passes the checks and the four legs settle'},{id:'transfer:refused',label:'Run non happy path',hint:'the same envelope above the transaction threshold: REJECT at evaluation, nothing submitted on chain'}],
+    scenarioRuns:[{id:'transfer',label:'Run happy path',hint:'initiate, evaluate, settle: the envelope passes the checks and the four legs settle'},{id:'transfer:refused',label:'Run non happy path',hint:'the same envelope above the transaction threshold: REJECT at evaluation, nothing submitted on chain'}],
     total:{transfer:4,'transfer:initiate':1,'transfer:evaluate':1,'transfer:settle':2,'transfer:refused':2},
-    pasRefus:3,
+    refusalStep:3,
     wrappers:['wCBDC-SGD','wDT-SGD','wCBDC-EUR'],
-    etapes:{1:{ids:['uetr'],records:['envelope-construction','eligibility-decision']},2:{att:'pass',records:['compliance-evaluation']},3:{att:'reject',records:['compliance-evaluation']},4:{noeud:true,legs:['legs']},5:{legs:['bridge-eur']},6:{legs:['bridge-sgd','legs']},7:{legs:['unwrap-sgd','legs'],records:['transfer-under-policy','transfer-refused']},8:{livres:['rtgs','meps']},9:{records:'*'},10:{livres:['rtgs','meps']}},
-    ecrans:(op)=>[
+    steps:{1:{ids:['uetr'],records:['envelope-construction','eligibility-decision']},2:{att:'pass',records:['compliance-evaluation']},3:{att:'reject',records:['compliance-evaluation']},4:{node:true,legs:['legs']},5:{legs:['bridge-eur']},6:{legs:['bridge-sgd','legs']},7:{legs:['unwrap-sgd','legs'],records:['transfer-under-policy','transfer-refused']},8:{books:['rtgs','meps']},9:{records:'*'},10:{books:['rtgs','meps']}},
+    screens:(op)=>[
       ['Transfer',`${ROOT}transfer${op?`?id=${encodeURIComponent(op.id)}`:''}`],
       ['Records',`${ROOT}records${op?`?id=${encodeURIComponent(op.id)}`:''}`],
       ['T2 RTGS',`${APPIA}rtgs/`],
@@ -1102,239 +1102,239 @@ const PANNEAUX={
   stablecoin:{
     scenarios:[{id:'stablecoin',label:'Run case 1B, stablecoins',hint:'French FI → FX dealer → Singapore FI · EURX in, SGDX out · two legs under policy, directly on Hoodi'}],
     ops:[{id:'stablecoin:initiate',label:'Initiate',n:1,hint:'M2 · Transaction Envelope, French FI → FX dealer → Singapore FI'},{id:'stablecoin:evaluate',label:'Evaluate',n:2,hint:'M3 · Compliance Rules Engine, one Compliance Attestation per leg'},{id:'stablecoin:settle',label:'Settle',n:3,hint:'M4 · wrap what is short, then each leg under policy, directly on Hoodi'},{sep:true},{id:'stablecoin:refused',label:'Refused · above the threshold',hint:'the same envelope with an amount above the transaction threshold: REJECT at evaluation, nothing submitted on chain'}],
-    tout:[{id:'stablecoin',label:'Run happy path',hint:'initiate, evaluate, settle: the envelope passes the checks and both legs settle'},{id:'stablecoin:review',label:'Run manual review',hint:'above the review threshold and under the cap: the automatic chain stops and hands over to a compliance officer, nothing is presented on chain'},{id:'stablecoin:refused',label:'Run non happy path',hint:'the same envelope above the transaction threshold: REJECT at evaluation, nothing submitted on chain'}],
+    scenarioRuns:[{id:'stablecoin',label:'Run happy path',hint:'initiate, evaluate, settle: the envelope passes the checks and both legs settle'},{id:'stablecoin:review',label:'Run manual review',hint:'above the review threshold and under the cap: the automatic chain stops and hands over to a compliance officer, nothing is presented on chain'},{id:'stablecoin:refused',label:'Run non happy path',hint:'the same envelope above the transaction threshold: REJECT at evaluation, nothing submitted on chain'}],
     total:{stablecoin:4,'stablecoin:initiate':1,'stablecoin:evaluate':1,'stablecoin:settle':2,'stablecoin:refused':2,'stablecoin:review':2},
-    pasRefus:3,
+    refusalStep:3,
     wrappers:['wEURX','wSGDX'],
-    etapes:{1:{ids:['uetr'],records:['envelope-construction','eligibility-decision']},2:{atts:['leg1','leg2'],records:['compliance-evaluation']},3:{records:['compliance-evaluation']},4:{records:['compliance-evaluation']},5:{legs:['wrap']},6:{legs:['leg1'],records:['transfer-under-policy','transfer-refused']},7:{legs:['leg2'],records:['transfer-under-policy','transfer-refused']},8:{records:'*'}},
-    ecrans:(op)=>[
+    steps:{1:{ids:['uetr'],records:['envelope-construction','eligibility-decision']},2:{atts:['leg1','leg2'],records:['compliance-evaluation']},3:{records:['compliance-evaluation']},4:{records:['compliance-evaluation']},5:{legs:['wrap']},6:{legs:['leg1'],records:['transfer-under-policy','transfer-refused']},7:{legs:['leg2'],records:['transfer-under-policy','transfer-refused']},8:{records:'*'}},
+    screens:(op)=>[
       ['Stablecoin transfer',`${ROOT}stablecoin${op?`?id=${encodeURIComponent(op.id)}`:''}`],
       ['Records',`${ROOT}records${op?`?id=${encodeURIComponent(op.id)}`:''}`],
       ['Policy Manager',`${ROOT}policy-manager`],
       ['Transaction Flow',op?`${ROOT}flow?ref=${encodeURIComponent(op.id)}&kind=stablecoin`:`${ROOT}flow`],
-      ...AUTRES_CAS(),
+      ...OTHER_CASES(),
     ],
   },
 };
 // The two cases link to each other, and to the overview.
-const CAS_LIENS=[['Case 1A · fund transfer, tokenised deposit','transfer'],['Case 1B · fund transfer, stablecoins','stablecoin']];
-const AUTRES_CAS=()=>[...CAS_LIENS.filter(([,u])=>u!==UC).map(([t,u])=>[t,`${ROOT}concept/${u}?live`]),['Concept, all steps',`${ROOT}concept`]];
+const CASE_LINKS=[['Case 1A · fund transfer, tokenised deposit','transfer'],['Case 1B · fund transfer, stablecoins','stablecoin']];
+const OTHER_CASES=()=>[...CASE_LINKS.filter(([,u])=>u!==UC).map(([t,u])=>[t,`${ROOT}concept/${u}?live`]),['Concept, all steps',`${ROOT}concept`]];
 // THE NAME OF A CHAIN COMES FROM THE LEG (16 September): the service puts it there, because a currency may take
 // its own chain. This table is no more than a fallback for the operations from before this change.
-const CHAINE={560048:'Hoodi',6565:'Shared Ledger'};
-const nomChaine=(x)=>(x&&x.chaine)||CHAINE[x&&x.chainId]||(x&&x.chainId?`chain ${x.chainId}`:'chain');
-const court=(h)=>h&&h.length>14?`${h.slice(0,10)}…${h.slice(-6)}`:(h||'');
+const CHAIN_NAMES={560048:'Hoodi',6565:'Shared Ledger'};
+const chainName=(x)=>(x&&x.chaine)||CHAIN_NAMES[x&&x.chainId]||(x&&x.chainId?`chain ${x.chainId}`:'chain');
+const shortHash=(h)=>h&&h.length>14?`${h.slice(0,10)}…${h.slice(-6)}`:(h||'');
 const ops={};        // the operations followed, by case: transfer, stablecoin
-let avant=null;      // the positions at the start of the scenario
-let derniere=null;   // the last positions read
-let occupe=false;
-function h(tag,attrs,...enfants){const e=document.createElement(tag);for(const k in attrs||{}){if(k==='class')e.className=attrs[k];else if(k==='text')e.textContent=attrs[k];else e.setAttribute(k,attrs[k]);}for(const c of enfants){if(c==null)continue;e.appendChild(typeof c==='string'?document.createTextNode(c):c);}return e;}
-const lienTx=(l)=>h('a',{class:'tx mono',href:l.explorer||'#',target:'_blank',rel:'noopener',title:l.tx},court(l.tx));
-function itemsDe(i){
-  const cfg=PANNEAUX[UC].etapes[i];if(!cfg)return [];
+let before=null;     // the positions at the start of the scenario
+let latest=null;     // the last positions read
+let busy=false;
+function h(tag,attrs,...children){const e=document.createElement(tag);for(const k in attrs||{}){if(k==='class')e.className=attrs[k];else if(k==='text')e.textContent=attrs[k];else e.setAttribute(k,attrs[k]);}for(const c of children){if(c==null)continue;e.appendChild(typeof c==='string'?document.createTextNode(c):c);}return e;}
+const txLink=(l)=>h('a',{class:'tx mono',href:l.explorer||'#',target:'_blank',rel:'noopener',title:l.tx},shortHash(l.tx));
+function itemsOf(i){
+  const cfg=PANELS[UC].steps[i];if(!cfg)return [];
   const op=ops[UC];
   const out=[];
-  if(cfg.noeud&&op&&op.noeud)out.push(h('li',{},h('span',{class:'k',text:'node pre-validation'}),' ',h('span',{class:'mono',text:op.noeud.preValidationId}),op.noeud.route?` · ${op.noeud.route}`:''));
+  if(cfg.node&&op&&op.noeud)out.push(h('li',{},h('span',{class:'k',text:'node pre-validation'}),' ',h('span',{class:'mono',text:op.noeud.preValidationId}),op.noeud.route?` · ${op.noeud.route}`:''));
   if(cfg.ids&&op)for(const k of cfg.ids){if(op[k])out.push(h('li',{},h('span',{class:'k',text:k.toUpperCase()}),' ',h('span',{class:'mono',text:op[k]})));}
   // `att:'pass'` or `att:'reject'`: the attestation only files under the step of its verdict, otherwise the two
   // steps of the evaluation (the pass and the refusal) would show the same line.
   if(cfg.att&&op&&op.attestation&&!(cfg.att==='pass'&&op.attestation.outcome!=='PASS')&&!(cfg.att==='reject'&&op.attestation.outcome==='PASS')){const a=op.attestation;out.push(h('li',{},h('span',{class:'k',text:'Compliance Attestation'}),' ',h('span',{class:'mono',text:a.id}),' ',h('span',{class:'chip '+(a.outcome==='PASS'?'ok':'ko'),text:a.outcome}),` · ${a.results.map((r)=>`${(a.labels&&a.labels[r.check])||r.check} ${r.outcome}`).join(' · ')}`));}
   if(cfg.atts&&op)for(const a of (op.attestations||[]).filter((a)=>cfg.atts.includes(a.leg)))out.push(h('li',{},h('span',{class:'k',text:`${a.leg} leg`}),' ',h('span',{class:'mono',text:a.attestation.id}),' ',h('span',{class:'chip '+(a.attestation.outcome==='PASS'?'ok':'ko'),text:a.attestation.outcome}),` · ${a.amount} ${a.symbol}`));
-  if(cfg.legs&&op)for(const l of (op.legs||[]).filter((l)=>cfg.legs.includes(l.phase||'')))out.push(h('li',{},h('span',{class:'k',text:nomChaine(l)}),' ',lienTx(l),l.block?h('span',{class:'muted',text:` block ${l.block.toLocaleString('en-US')}`}):null,h('span',{class:'muted',text:` · ${l.name}`})));
+  if(cfg.legs&&op)for(const l of (op.legs||[]).filter((l)=>cfg.legs.includes(l.phase||'')))out.push(h('li',{},h('span',{class:'k',text:chainName(l)}),' ',txLink(l),l.block?h('span',{class:'muted',text:` block ${l.block.toLocaleString('en-US')}`}):null,h('span',{class:'muted',text:` · ${l.name}`})));
   if(cfg.records){
     if(cfg.records==='*'){const all=Object.values(ops).flatMap((o)=>o.records||[]);if(all.length)out.push(h('li',{},h('span',{class:'k',text:'records'}),` ${all.length} for this session · `,h('a',{href:`${ROOT}records`,target:'_blank',rel:'noopener',text:'open X1'})));}
-    else if(op)for(const r of (op.records||[]).filter((r)=>cfg.records.includes(r.actionType))){const l=(op.legs||[]).find((x)=>x.tx===r.tx);out.push(h('li',{},h('span',{class:'k',text:r.actionType}),' ',h('span',{class:'mono',text:r.id}),r.tx?' ':null,r.tx?lienTx({tx:r.tx,explorer:l?l.explorer:''}):null,h('span',{class:'muted',text:` · ${r.outcome.split(',')[0].slice(0,48)}`})));}
+    else if(op)for(const r of (op.records||[]).filter((r)=>cfg.records.includes(r.actionType))){const l=(op.legs||[]).find((x)=>x.tx===r.tx);out.push(h('li',{},h('span',{class:'k',text:r.actionType}),' ',h('span',{class:'mono',text:r.id}),r.tx?' ':null,r.tx?txLink({tx:r.tx,explorer:l?l.explorer:''}):null,h('span',{class:'muted',text:` · ${r.outcome.split(',')[0].slice(0,48)}`})));}
   }
-  if(cfg.livres)for(const b of cfg.livres)out.push(h('li',{},h('span',{class:'k',text:'book'}),' ',h('a',{href:`${APPIA}${b}/`,target:'_blank',rel:'noopener',text:b==='rtgs'?'T2 RTGS':'SGD Testnet'}),h('span',{class:'muted',text:' · End-to-End ID = UETR'})));
+  if(cfg.books)for(const b of cfg.books)out.push(h('li',{},h('span',{class:'k',text:'book'}),' ',h('a',{href:`${APPIA}${b}/`,target:'_blank',rel:'noopener',text:b==='rtgs'?'T2 RTGS':'SGD Testnet'}),h('span',{class:'muted',text:' · End-to-End ID = UETR'})));
   return out;
 }
-function rendreEtapes(){
-  const ul=document.getElementById('etapes');if(!ul)return;ul.textContent='';
-  STEPS.forEach((s,i)=>{if(i===0)return;const items=itemsDe(i);const li=h('li',{class:'et'+(i===step?' on':'')},h('div',{class:'eth'},h('span',{class:'n mono',text:String(i)}),h('b',{text:s.t})),items.length?h('ul',{class:'items'},...items):null);li.addEventListener('click',()=>go(i));ul.appendChild(li);});
+function renderSteps(){
+  const ul=document.getElementById('steps');if(!ul)return;ul.textContent='';
+  STEPS.forEach((s,i)=>{if(i===0)return;const items=itemsOf(i);const li=h('li',{class:'entry'+(i===step?' on':'')},h('div',{class:'entry-head'},h('span',{class:'n mono',text:String(i)}),h('b',{text:s.t})),items.length?h('ul',{class:'items'},...items):null);li.addEventListener('click',()=>go(i));ul.appendChild(li);});
 }
-function rendrePositions(){
-  const el=document.getElementById('positions');if(!el||!derniere)return;el.textContent='';
-  const voulus=PANNEAUX[UC].wrappers;const symboles=[...new Set(derniere.positions.map((p)=>p.symbol))].filter((x)=>!voulus||voulus.includes(x)).sort((a,b)=>voulus?voulus.indexOf(a)-voulus.indexOf(b):0);const parties=[...new Map(derniere.positions.map((p)=>[p.party,p.name])).entries()];
-  const table=h('table',{class:'pos'});const tr=h('tr',{},h('th',{text:''}));for(const s of symboles){const w=derniere.positions.find((p)=>p.symbol===s);tr.appendChild(h('th',{},h('b',{text:s}),h('span',{class:'muted',text:` · ${w.underlyingSymbol}`})));}table.appendChild(tr);
+function renderPositions(){
+  const el=document.getElementById('positions');if(!el||!latest)return;el.textContent='';
+  const wanted=PANELS[UC].wrappers;const symbols=[...new Set(latest.positions.map((p)=>p.symbol))].filter((x)=>!wanted||wanted.includes(x)).sort((a,b)=>wanted?wanted.indexOf(a)-wanted.indexOf(b):0);const parties=[...new Map(latest.positions.map((p)=>[p.party,p.name])).entries()];
+  const table=h('table',{class:'pos'});const tr=h('tr',{},h('th',{text:''}));for(const s of symbols){const w=latest.positions.find((p)=>p.symbol===s);tr.appendChild(h('th',{},h('b',{text:s}),h('span',{class:'muted',text:` · ${w.underlyingSymbol}`})));}table.appendChild(tr);
   const fmt=(v,d)=>Number(v).toLocaleString('en-US',{minimumFractionDigits:Math.min(2,d),maximumFractionDigits:Math.min(2,d)});
-  for(const [code,nom] of parties){const r=h('tr',{},h('th',{text:nom}));
-    for(const s of symboles){const p=derniere.positions.find((x)=>x.party===code&&x.symbol===s);const a=avant&&avant.positions.find((x)=>x.party===code&&x.symbol===s);
-      const cell=h('td',{});const ligne=(v,v0,lab)=>{const d=a?Number(v)-Number(v0):0;const sp=h('div',{},h('span',{class:'mono',text:fmt(v,p.decimals)}),h('span',{class:'muted',text:` ${lab}`}));if(a&&Math.abs(d)>1e-9)sp.appendChild(h('span',{class:'delta '+(d>0?'up':'down'),text:`${d>0?'▲ +':'▼ '}${fmt(d,p.decimals)}`}));return sp;};
-      cell.appendChild(ligne(p.wrapped,a?a.wrapped:p.wrapped,'wrapped'));cell.appendChild(ligne(p.underlying,a?a.underlying:p.underlying,'underlying'));r.appendChild(cell);}
+  for(const [code,name] of parties){const r=h('tr',{},h('th',{text:name}));
+    for(const s of symbols){const p=latest.positions.find((x)=>x.party===code&&x.symbol===s);const a=before&&before.positions.find((x)=>x.party===code&&x.symbol===s);
+      const cell=h('td',{});const line=(v,v0,lab)=>{const d=a?Number(v)-Number(v0):0;const sp=h('div',{},h('span',{class:'mono',text:fmt(v,p.decimals)}),h('span',{class:'muted',text:` ${lab}`}));if(a&&Math.abs(d)>1e-9)sp.appendChild(h('span',{class:'delta '+(d>0?'up':'down'),text:`${d>0?'▲ +':'▼ '}${fmt(d,p.decimals)}`}));return sp;};
+      cell.appendChild(line(p.wrapped,a?a.wrapped:p.wrapped,'wrapped'));cell.appendChild(line(p.underlying,a?a.underlying:p.underlying,'underlying'));r.appendChild(cell);}
     table.appendChild(r);}
   el.appendChild(table);
-  el.appendChild(h('p',{class:'muted',text:`read on ${(derniere.chainIds||[derniere.chainId]).map((c)=>CHAINE[c]||c).join(' and ')} at ${derniere.at.slice(11,19)} UTC${avant?` · changes since the start of the scenario at ${avant.at.slice(11,19)} UTC`:''}`}));
+  el.appendChild(h('p',{class:'muted',text:`read on ${(latest.chainIds||[latest.chainId]).map((c)=>CHAIN_NAMES[c]||c).join(' and ')} at ${latest.at.slice(11,19)} UTC${before?` · changes since the start of the scenario at ${before.at.slice(11,19)} UTC`:''}`}));
 }
-function rendreEcrans(){
-  const ul=document.getElementById('ecrans');if(!ul)return;ul.textContent='';
+function renderScreens(){
+  const ul=document.getElementById('screens');if(!ul)return;ul.textContent='';
   const op=ops[UC];
-  for(const [t,href] of PANNEAUX[UC].ecrans(op))ul.appendChild(h('li',{},h('a',{href,target:'_blank',rel:'noopener',text:t})));
+  for(const [t,href] of PANELS[UC].screens(op))ul.appendChild(h('li',{},h('a',{href,target:'_blank',rel:'noopener',text:t})));
   const legs=Object.values(ops).flatMap((o)=>o.legs||[]);
-  for(const l of legs)ul.appendChild(h('li',{},h('span',{class:'k',text:nomChaine(l)}),' explorer · ',lienTx(l),h('span',{class:'muted',text:` · ${l.name}`})));
+  for(const l of legs)ul.appendChild(h('li',{},h('span',{class:'k',text:chainName(l)}),' explorer · ',txLink(l),h('span',{class:'muted',text:` · ${l.name}`})));
 }
-async function lirePositions(){try{const r=await fetch(`${ROOT}api/positions`,{cache:'no-store'});if(!r.ok)return;derniere=await r.json();if(!avant)avant=derniere;rendrePositions();}catch{}}
-let relectureTimer=null;
-function relire(key,id){
+async function readPositions(){try{const r=await fetch(`${ROOT}api/positions`,{cache:'no-store'});if(!r.ok)return;latest=await r.json();if(!before)before=latest;renderPositions();}catch{}}
+let rereadTimer=null;
+function reread(key,id){
   // one reread per event, grouped on half a second: the operation then the positions
-  if(relectureTimer)clearTimeout(relectureTimer);
-  relectureTimer=setTimeout(async()=>{relectureTimer=null;try{
-    const r=await fetch(`${ROOT}api/${UC}/${encodeURIComponent(id)}`,{cache:'no-store'});if(r.ok){ops[key]=await r.json();rendreEtapes();rendreEcrans();render();}
-    await lirePositions();
+  if(rereadTimer)clearTimeout(rereadTimer);
+  rereadTimer=setTimeout(async()=>{rereadTimer=null;try{
+    const r=await fetch(`${ROOT}api/${UC}/${encodeURIComponent(id)}`,{cache:'no-store'});if(r.ok){ops[key]=await r.json();renderSteps();renderScreens();render();}
+    await readPositions();
   }catch{}},500);
 }
-let enCours=null; // {scenario,total,faites,bouton,ref}
+let currentRun=null; // {scenario,total,completed,button,ref}
 // WHERE TO LOOK, under each journal step (Appia method): the screens that move with this step, per storyboard
 // screen named at the head of the line, and the journey of the transaction.
-const OU={M2:['transfer','records'],M3:['transfer','records'],M4:['transfer','records','rtgs','meps','flow'],S2:['stablecoin','records'],S3:['stablecoin','records'],S4:['stablecoin','records','flow']};
-function ecransDe(key,ref){const id=ref?`?id=${encodeURIComponent(ref)}`:'';
+const WHERE={M2:['transfer','records'],M3:['transfer','records'],M4:['transfer','records','rtgs','meps','flow'],S2:['stablecoin','records'],S3:['stablecoin','records'],S4:['stablecoin','records','flow']};
+function screenLink(key,ref){const id=ref?`?id=${encodeURIComponent(ref)}`:'';
   return {transfer:['Transfer',`${ROOT}transfer${id}`],stablecoin:['Stablecoin transfer',`${ROOT}stablecoin${id}`],records:['Records',`${ROOT}records${id}`],rtgs:['T2',`${APPIA}rtgs/`],meps:['SGD Testnet',`${APPIA}meps/`],flow:['Transaction Flow',`${ROOT}flow?ref=${encodeURIComponent(ref||'')}&kind=${UC}`]}[key];}
-function pastilles(keys,ref){const d=h('div',{class:'chips'});for(const k of keys){const e=ecransDe(k,ref);if(!e)continue;d.appendChild(h('a',{href:e[1],target:'_blank',rel:'noopener',text:e[0]+' ↗'}));}return d;}
-function journal(txt,ok,quand,ref){const j=document.getElementById('journal');if(!j)return;if(ok!==null)j.querySelectorAll('.lj.run:not(.passe)').forEach((e)=>e.classList.add('passe'));const l=h('div',{class:'lj '+(ok===true?'ok':ok===false?'ko':'run')},h('span',{class:'mono muted',text:quand||new Date().toISOString().slice(11,19)}),h('span',{class:'lt',text:txt}));const m=/^(M\d)\b/.exec(txt);if(ok===true&&m&&OU[m[1]])l.appendChild(pastilles(OU[m[1]],ref));j.appendChild(l);j.scrollTop=j.scrollHeight;}
+function chips(keys,ref){const d=h('div',{class:'chips'});for(const k of keys){const e=screenLink(k,ref);if(!e)continue;d.appendChild(h('a',{href:e[1],target:'_blank',rel:'noopener',text:e[0]+' ↗'}));}return d;}
+function journal(txt,ok,when,ref){const j=document.getElementById('journal');if(!j)return;if(ok!==null)j.querySelectorAll('.lj.run:not(.passed)').forEach((e)=>e.classList.add('passed'));const l=h('div',{class:'lj '+(ok===true?'ok':ok===false?'ko':'run')},h('span',{class:'mono muted',text:when||new Date().toISOString().slice(11,19)}),h('span',{class:'lt',text:txt}));const m=/^(M\d)\b/.exec(txt);if(ok===true&&m&&WHERE[m[1]])l.appendChild(chips(WHERE[m[1]],ref));j.appendChild(l);j.scrollTop=j.scrollHeight;}
 // THE RESULT of an operation: what changed, reread on the service (the followed operation and the positions).
-async function resultat(ok){
+async function showResult(ok){
   const j=document.getElementById('journal');if(!j)return;
   // THE FINAL STATE REREADS HERE, it does not wait: the reread of the stream is grouped on half a second and
   // its round trip may exceed the block delay; the closed repo then displayed "EVALUATED, 0 legs" (measured on
   // 16 September in production). We ask for the operation again, then the positions, before writing.
-  if(enCours&&enCours.ref){const ref0=enCours.ref;
-    try{const r=await fetch(`${ROOT}api/${UC}/${encodeURIComponent(ref0)}`,{cache:'no-store'});if(r.ok){ops[UC]=await r.json();rendreEtapes();rendreEcrans();render();}}catch{}
-    await lirePositions();}
+  if(currentRun&&currentRun.ref){const ref0=currentRun.ref;
+    try{const r=await fetch(`${ROOT}api/${UC}/${encodeURIComponent(ref0)}`,{cache:'no-store'});if(r.ok){ops[UC]=await r.json();renderSteps();renderScreens();render();}}catch{}
+    await readPositions();}
   const op=ops[UC];
-  const lignes=[];
-  if(op&&UC==='transfer')lignes.push(`${op.status.toUpperCase()} · ${nombre(op.amount)} ${op.symbol}${op.instructed?` for ${nombre(op.instructed.amount)} ${op.instructed.currency}`:''} · ${(op.legs||[]).length} legs`);
-  if(op&&UC==='stablecoin')lignes.push(`${op.status.toUpperCase()} · ${nombre(op.amount)} ${op.symbol} · ${(op.attestations||[]).length} attestation(s) · ${(op.legs||[]).length} legs`);
-  if(avant&&derniere){const d=[];for(const p of derniere.positions){const a=avant.positions.find((x)=>x.party===p.party&&x.symbol===p.symbol);if(!a)continue;const dw=Number(p.wrapped)-Number(a.wrapped),du=Number(p.underlying)-Number(a.underlying);if(Math.abs(dw)>1e-9)d.push(`${p.name} ${dw>0?'+':''}${nombre(dw)} ${p.symbol}`);if(Math.abs(du)>1e-9)d.push(`${p.name} ${du>0?'+':''}${nombre(du)} ${p.underlyingSymbol}`);}
-    lignes.push(d.length?`positions: ${d.join(' · ')}`:'positions: unchanged on the pack wrappers');}
-  const bloc=h('div',{class:'resultat '+(ok&&!refusVu?'ok':'ko')},h('b',{text:refusVu?'Refused':ok?'Result':'Stopped'}),...lignes.map((t)=>h('div',{text:t})));
+  const lines=[];
+  if(op&&UC==='transfer')lines.push(`${op.status.toUpperCase()} · ${formatNumber(op.amount)} ${op.symbol}${op.instructed?` for ${formatNumber(op.instructed.amount)} ${op.instructed.currency}`:''} · ${(op.legs||[]).length} legs`);
+  if(op&&UC==='stablecoin')lines.push(`${op.status.toUpperCase()} · ${formatNumber(op.amount)} ${op.symbol} · ${(op.attestations||[]).length} attestation(s) · ${(op.legs||[]).length} legs`);
+  if(before&&latest){const d=[];for(const p of latest.positions){const a=before.positions.find((x)=>x.party===p.party&&x.symbol===p.symbol);if(!a)continue;const dw=Number(p.wrapped)-Number(a.wrapped),du=Number(p.underlying)-Number(a.underlying);if(Math.abs(dw)>1e-9)d.push(`${p.name} ${dw>0?'+':''}${formatNumber(dw)} ${p.symbol}`);if(Math.abs(du)>1e-9)d.push(`${p.name} ${du>0?'+':''}${formatNumber(du)} ${p.underlyingSymbol}`);}
+    lines.push(d.length?`positions: ${d.join(' · ')}`:'positions: unchanged on the pack wrappers');}
+  const card=h('div',{class:'result '+(ok&&!refusalSeen?'ok':'ko')},h('b',{text:refusalSeen?'Refused':ok?'Result':'Stopped'}),...lines.map((t)=>h('div',{text:t})));
   const id=op?op.id:'';
-  bloc.appendChild(pastilles(UC==='transfer'?['transfer','records','rtgs','meps','flow']:UC==='stablecoin'?['stablecoin','records','flow']:['records','flow'],id));
-  j.appendChild(bloc);j.scrollTop=j.scrollHeight;
+  card.appendChild(chips(UC==='transfer'?['transfer','records','rtgs','meps','flow']:UC==='stablecoin'?['stablecoin','records','flow']:['records','flow'],id));
+  j.appendChild(card);j.scrollTop=j.scrollHeight;
 }
 // THE REFUSAL IS A STRONG MOMENT (16 September), not a one-second line: what was attempted, the check that
 // failed, the attestation REJECT, and the sentence that counts, nothing was presented to the Policy Wrapper. The
 // page goes to the refusal step of its case.
-function blocRefus(txt,ref){
-  const j=document.getElementById('journal');if(!j)return;refusVu=true;
+function showRefusal(txt,ref){
+  const j=document.getElementById('journal');if(!j)return;refusalSeen=true;
   const op=ops[UC];
-  const lignes=[];
+  const lines=[];
   const a=op&&op.attestation;
-  if(a&&a.outcome&&a.outcome!=='PASS')lignes.push(`${a.id} ${a.outcome} · ${(a.results||[]).filter((r)=>r.outcome!=='PASS').map((r)=>`${r.check} ${r.outcome}`).join(', ')}`);
-  const rejets=op?(op.attestations||[]).filter((x)=>x.attestation.outcome!=='PASS'):[];
-  if(rejets.length)lignes.push(`${rejets[rejets.length-1].leg} leg · ${rejets[rejets.length-1].attestation.id} REJECT`);
-  const bloc=h('div',{class:'refus'},h('b',{text:'Refused at evaluation'}),h('div',{text:txt||''}),...lignes.map((x)=>h('div',{class:'mono',text:x})),
-    h('div',{class:'dit',text:'Nothing was presented to the Policy Wrapper and nothing was submitted on chain. The refusal is recorded like any other action.'}));
-  bloc.appendChild(pastilles(UC==='transfer'?['transfer','records']:UC==='stablecoin'?['stablecoin','records']:['records','flow'],ref||''));
-  j.appendChild(bloc);j.scrollTop=j.scrollHeight;
-  const pr=(PANNEAUX[UC]||{}).pasRefus;if(pr!==undefined)enfiler([pr]);
+  if(a&&a.outcome&&a.outcome!=='PASS')lines.push(`${a.id} ${a.outcome} · ${(a.results||[]).filter((r)=>r.outcome!=='PASS').map((r)=>`${r.check} ${r.outcome}`).join(', ')}`);
+  const rejects=op?(op.attestations||[]).filter((x)=>x.attestation.outcome!=='PASS'):[];
+  if(rejects.length)lines.push(`${rejects[rejects.length-1].leg} leg · ${rejects[rejects.length-1].attestation.id} REJECT`);
+  const card=h('div',{class:'refusal'},h('b',{text:'Refused at evaluation'}),h('div',{text:txt||''}),...lines.map((x)=>h('div',{class:'mono',text:x})),
+    h('div',{class:'statement',text:'Nothing was presented to the Policy Wrapper and nothing was submitted on chain. The refusal is recorded like any other action.'}));
+  card.appendChild(chips(UC==='transfer'?['transfer','records']:UC==='stablecoin'?['stablecoin','records']:['records','flow'],ref||''));
+  j.appendChild(card);j.scrollTop=j.scrollHeight;
+  const pr=(PANELS[UC]||{}).refusalStep;if(pr!==undefined)enqueue([pr]);
 }
 // WHILE A SETTLEMENT WAITS (16 September): the dead time becomes the policy the transaction is in the middle of
 // testing, read on the chain by the service, with the link to the Policy Manager.
-let refusVu=false;
-let politiques=null;
-async function chargerPolitiques(){if(politiques)return politiques;try{const r=await fetch(`${ROOT}api/policy-manager`,{cache:'no-store'});if(r.ok)politiques=await r.json();}catch{}return politiques;}
-async function carteAttente(txt){
-  const zone=document.getElementById('attente');if(!zone)return;
-  const voulus=(PANNEAUX[UC]||{}).wrappers||[];const d=await chargerPolitiques();
-  const ws=((d&&d.policies)||[]).filter((w)=>voulus.includes(w.symbol));if(!ws.length)return;
+let refusalSeen=false;
+let policiesCache=null;
+async function loadPolicies(){if(policiesCache)return policiesCache;try{const r=await fetch(`${ROOT}api/policy-manager`,{cache:'no-store'});if(r.ok)policiesCache=await r.json();}catch{}return policiesCache;}
+async function showWaitingCard(txt){
+  const zone=document.getElementById('waiting');if(!zone)return;
+  const wanted=(PANELS[UC]||{}).wrappers||[];const d=await loadPolicies();
+  const ws=((d&&d.policies)||[]).filter((w)=>wanted.includes(w.symbol));if(!ws.length)return;
   zone.textContent='';zone.hidden=false;
   zone.appendChild(h('b',{text:'While this settles · the policy being enforced'}));
   if(txt)zone.appendChild(h('div',{class:'muted',text:txt}));
   for(const w of ws){
-    const bloc=h('div',{class:'pol'},h('span',{class:'k',text:w.symbol}),h('span',{class:'muted',text:` · version ${w.policyVersionLabel}${w.active?'':' · inactive'}${w.paused?' · paused':''}`}));
+    const card=h('div',{class:'policy'},h('span',{class:'k',text:w.symbol}),h('span',{class:'muted',text:` · version ${w.policyVersionLabel}${w.active?'':' · inactive'}${w.paused?' · paused':''}`}));
     const ol=h('ol',{});for(const q of (w.policies||[]))ol.appendChild(h('li',{text:q.name}));
-    bloc.appendChild(ol);zone.appendChild(bloc);
+    card.appendChild(ol);zone.appendChild(card);
   }
   zone.appendChild(h('a',{href:`${ROOT}policy-manager`,target:'_blank',rel:'noopener',text:'Policy Manager ↗'}));
 }
-function cacherAttente(){const zone=document.getElementById('attente');if(zone)zone.hidden=true;}
-function progresser(fin){const p=document.getElementById('progression');if(!p||!enCours)return;p.hidden=false;const part=fin?1:Math.min(1,enCours.faites/Math.max(1,enCours.total));p.querySelector('.barre i').style.width=`${Math.round(part*100)}%`;p.querySelector('.etat').textContent=fin?`${enCours.scenario} · done`:`${enCours.scenario} · ${enCours.faites} / ${enCours.total}`;}
-const boutons=()=>document.querySelectorAll('#ops button');
-async function lancer(scenario,bouton){
-  if(occupe)return;occupe=true;boutons().forEach((b)=>{b.disabled=true;b.classList.remove('done','failed');});
-  const corps={amount:(scenario==='transfer:refused'||scenario==='stablecoin:refused')?'9000000':(document.getElementById('amount').value||'50')};
-  const j0=document.getElementById('journal');if(j0)j0.textContent='';cacherAttente();refusVu=false;
-  enCours={scenario,total:(PANNEAUX[UC].total||{})[scenario]||1,faites:0,bouton};if(bouton)bouton.classList.add('running');progresser(false);
-  avant=null;await lirePositions();
-  try{const r=await fetch(`${ROOT}api/run/${scenario}`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(corps)});const j=await r.json().catch(()=>({}));
-    if(!r.ok){journal(`not started: ${j.error||r.status}`,false);finDeRun(false,true);return;}
-  }catch(e){journal(`not started: ${e.message}`,false);finDeRun(false,true);}
+function hideWaitingCard(){const zone=document.getElementById('waiting');if(zone)zone.hidden=true;}
+function progress(done){const p=document.getElementById('progression');if(!p||!currentRun)return;p.hidden=false;const part=done?1:Math.min(1,currentRun.completed/Math.max(1,currentRun.total));p.querySelector('.bar i').style.width=`${Math.round(part*100)}%`;p.querySelector('.state').textContent=done?`${currentRun.scenario} · done`:`${currentRun.scenario} · ${currentRun.completed} / ${currentRun.total}`;}
+const buttons=()=>document.querySelectorAll('#ops button');
+async function launch(scenario,button){
+  if(busy)return;busy=true;buttons().forEach((b)=>{b.disabled=true;b.classList.remove('done','failed');});
+  const body={amount:(scenario==='transfer:refused'||scenario==='stablecoin:refused')?'9000000':(document.getElementById('amount').value||'50')};
+  const j0=document.getElementById('journal');if(j0)j0.textContent='';hideWaitingCard();refusalSeen=false;
+  currentRun={scenario,total:(PANELS[UC].total||{})[scenario]||1,completed:0,button};if(button)button.classList.add('running');progress(false);
+  before=null;await readPositions();
+  try{const r=await fetch(`${ROOT}api/run/${scenario}`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});const j=await r.json().catch(()=>({}));
+    if(!r.ok){journal(`not started: ${j.error||r.status}`,false);endRun(false,true);return;}
+  }catch(e){journal(`not started: ${e.message}`,false);endRun(false,true);}
 }
-function finDeRun(ok,silencieux){occupe=false;boutons().forEach((b)=>{b.disabled=false;b.classList.remove('running');});if(enCours&&enCours.bouton)enCours.bouton.classList.add(ok?'done':'failed');progresser(true);if(!silencieux)setTimeout(()=>resultat(ok),900);}
-function poserPanneaux(){
-  const P=PANNEAUX[UC];if(!P)return;
-  document.getElementById('panneaux').hidden=false;
+function endRun(ok,silent){busy=false;buttons().forEach((b)=>{b.disabled=false;b.classList.remove('running');});if(currentRun&&currentRun.button)currentRun.button.classList.add(ok?'done':'failed');progress(true);if(!silent)setTimeout(()=>showResult(ok),900);}
+function setUpPanels(){
+  const P=PANELS[UC];if(!P)return;
+  document.getElementById('panels').hidden=false;
   // THE OPERATIONS BAR, at the top of the page (owner, 15 September in the evening): what the operator can do,
   // one operation per button, then the full scenario; the running button spins, finished it ticks itself.
-  // `barre`, not `ops`: `ops` is the map of the followed operations, and a local name that eclipsed it was
+  // `bar`, not `ops`: `ops` is the map of the followed operations, and a local name that eclipsed it was
   // sending the read operation onto the bar element instead of the map (measured on the 15th in the evening,
   // empty panels).
-  const barre=document.getElementById('ops');barre.hidden=false;
-  const grp=(lib)=>{const g=h('div',{class:'grp'});if(lib)g.appendChild(h('span',{class:'lib',text:lib}));barre.appendChild(g);return g;};
-  const bouton=(o,cls,g)=>{const b=h('button',{class:cls,title:o.hint||''});if(o.n)b.appendChild(h('span',{class:'n',text:String(o.n)}));b.appendChild(document.createTextNode(o.label));b.addEventListener('click',()=>lancer(o.id,b));g.appendChild(b);};
+  const bar=document.getElementById('ops');bar.hidden=false;
+  const grp=(caption)=>{const g=h('div',{class:'grp'});if(caption)g.appendChild(h('span',{class:'caption',text:caption}));bar.appendChild(g);return g;};
+  const addButton=(o,cls,g)=>{const b=h('button',{class:cls,title:o.hint||''});if(o.n)b.appendChild(h('span',{class:'n',text:String(o.n)}));b.appendChild(document.createTextNode(o.label));b.addEventListener('click',()=>launch(o.id,b));g.appendChild(b);};
   const g1=grp('Operations');
-  g1.appendChild(h('label',{class:'champ'},'Amount (EUR) ',h('input',{id:'amount',value:'50',inputmode:'decimal'})));
-  for(const o of P.ops){if(o.sep){g1.appendChild(h('span',{class:'sep'}));continue;}bouton(o,'op',g1);}
-  barre.appendChild(h('span',{class:'sep'}));
-  const g2=grp('Scenario');for(const o of P.tout)bouton(o,'tout'+(/non happy/i.test(o.label)?' nonheureux':''),g2);
-  rendreEtapes();rendreEcrans();lirePositions();
+  g1.appendChild(h('label',{class:'field'},'Amount (EUR) ',h('input',{id:'amount',value:'50',inputmode:'decimal'})));
+  for(const o of P.ops){if(o.sep){g1.appendChild(h('span',{class:'sep'}));continue;}addButton(o,'op',g1);}
+  bar.appendChild(h('span',{class:'sep'}));
+  const g2=grp('Scenario');for(const o of P.scenarioRuns)addButton(o,'scenario'+(/non happy/i.test(o.label)?' unhappy':''),g2);
+  renderSteps();renderScreens();readPositions();
   // the most recent operation of the service, to witness without relaunching
-  fetch(`${ROOT}api/${UC}`,{cache:'no-store'}).then((r)=>r.ok?r.json():[]).then((l)=>{if(!Array.isArray(l)||!l.length)return;ops[UC]=l[0];rendreEtapes();rendreEcrans();render();}).catch(()=>{});
+  fetch(`${ROOT}api/${UC}`,{cache:'no-store'}).then((r)=>r.ok?r.json():[]).then((l)=>{if(!Array.isArray(l)||!l.length)return;ops[UC]=l[0];renderSteps();renderScreens();render();}).catch(()=>{});
 }
 if(LIVE){
   document.getElementById('live').hidden=false;
   try{
     const es=new EventSource(`${ROOT}api/events`);
-    etatLive('LIVE · connecting to the service…','wait');
-    es.onopen=()=>etatLive('LIVE · connected to the service · waiting for a transaction','ok');
+    setLiveState('LIVE · connecting to the service…','wait');
+    es.onopen=()=>setLiveState('LIVE · connected to the service · waiting for a transaction','ok');
     // A RUN OF ANOTHER CASE DOES NOT SPEAK HERE (21 September). The stream replays its ten last events at
     // connection, and a case page opened just after the repo liquidation received the "refused at evaluation"
-    // lines of THAT run: blocRefus sent it onto its own refusal step, red rail, REJECT badge, before the
+    // lines of THAT run: showRefusal sent it onto its own refusal step, red rail, REJECT badge, before the
     // operator had even clicked. Seen at the shoot: the stablecoins page opened on "Refused" for a transfer
     // that was going to pass. A run line is therefore read only when its scenario belongs to the case of the
-    // page (UC); the chain events have their own filter (etapesDe).
-    const familleDe=(sc)=>String(sc||'').split(':')[0];
-    const runEtranger=(ev,d)=>/^run(-start|-done)?$/.test(ev.type||'')&&d.scenario&&familleDe(d.scenario)!==UC;
+    // page (UC); the chain events have their own filter (stepsOf).
+    const familyOf=(sc)=>String(sc||'').split(':')[0];
+    const foreignRun=(ev,d)=>/^run(-start|-done)?$/.test(ev.type||'')&&d.scenario&&familyOf(d.scenario)!==UC;
     es.onmessage=e=>{try{
-      const ev=JSON.parse(e.data);const d=ev.detail||{};const quand=new Date(ev.at||Date.now()).toISOString().slice(11,19);
-      if(runEtranger(ev,d))return;
-      if(ev.type==='run-start'){if(!enCours)enCours={scenario:d.scenario,total:(PANNEAUX[UC].total||{})[d.scenario]||1,faites:0,bouton:null};journal(`${d.runId} · ${d.scenario}`,null,quand);return;}
-      if(ev.type==='run'){const ref=d.id||d.uetr||'';if(enCours&&ref)enCours.ref=ref;journal(d.text,d.ok,quand,ref);if(enCours){enCours.faites++;progresser(false);}if(ref)relire(UC,ref);
-        if(d.ok===null)carteAttente(d.text);else cacherAttente();
-        if(/REJECT|refused at evaluation|not submitted|REFUSED/i.test(String(d.text||'')))setTimeout(()=>blocRefus(d.text,ref),700);
+      const ev=JSON.parse(e.data);const d=ev.detail||{};const when=new Date(ev.at||Date.now()).toISOString().slice(11,19);
+      if(foreignRun(ev,d))return;
+      if(ev.type==='run-start'){if(!currentRun)currentRun={scenario:d.scenario,total:(PANELS[UC].total||{})[d.scenario]||1,completed:0,button:null};journal(`${d.runId} · ${d.scenario}`,null,when);return;}
+      if(ev.type==='run'){const ref=d.id||d.uetr||'';if(currentRun&&ref)currentRun.ref=ref;journal(d.text,d.ok,when,ref);if(currentRun){currentRun.completed++;progress(false);}if(ref)reread(UC,ref);
+        if(d.ok===null)showWaitingCard(d.text);else hideWaitingCard();
+        if(/REJECT|refused at evaluation|not submitted|REFUSED/i.test(String(d.text||'')))setTimeout(()=>showRefusal(d.text,ref),700);
         return;}
-      if(ev.type==='run-done'){cacherAttente();finDeRun(!!d.ok);return;}
-      const et=etapesDe(ev);if(!et)return;
+      if(ev.type==='run-done'){hideWaitingCard();endRun(!!d.ok);return;}
+      const evSteps=stepsOf(ev);if(!evSteps)return;
       const id=d.id||(ev.uetr?String(ev.uetr).slice(2,10):'');
-      etatLive(`LIVE · ${quand} UTC · ${ev.type}${id?' · '+id:''}`,'ok');
-      enfiler(et);
-      if((UC==='transfer'||UC==='stablecoin')&&ev.uetr)relire(UC,ev.uetr);
+      setLiveState(`LIVE · ${when} UTC · ${ev.type}${id?' · '+id:''}`,'ok');
+      enqueue(evSteps);
+      if((UC==='transfer'||UC==='stablecoin')&&ev.uetr)reread(UC,ev.uetr);
     }catch{}};
-    es.onerror=()=>etatLive('LIVE · service unreachable, retrying…','ko');
+    es.onerror=()=>setLiveState('LIVE · service unreachable, retrying…','ko');
   }catch{}
 }
-if(UC!=='all')poserPanneaux();
+if(UC!=='all')setUpPanels();
 document.addEventListener('keydown',e=>{if(e.target.tagName==='BUTTON'&&e.key===' ')return;if(e.target.tagName==='INPUT')return;if(e.key==='ArrowRight'||e.key===' '||e.key==='PageDown'){e.preventDefault();go(step+1);}else if(e.key==='ArrowLeft'||e.key==='PageUp'){e.preventDefault();go(step-1);}else if(e.key==='l'||e.key==='L')setView('log');else if(e.key==='p'||e.key==='P')setView('phy');else if(e.key==='f'||e.key==='F')full();else if(e.key==='Home')go(0);});
 render();
-ajusterFigures();
+fitFigures();
 // THE FONT ARRIVES AFTER THE FIRST LAYOUT. The document calls the ledger view Plex Sans at Google: at the moment
 // this script runs, the browser still measures the fallback font, and all the widths are wrong by a few percent.
 // We therefore redo the layout once the font is ready, and ONLY if the measurement changed: the layout is
 // idempotent (each row spreads again from the edge of its frame, never from the current positions), so redoing
 // it does not drift.
 if(document.fonts&&document.fonts.ready)document.fonts.ready.then(()=>{
-  const avant=largeurTexte('wCBDC-EUR',700,24);
-  CACHE_TEXTE=new Map();
-  if(Math.abs(largeurTexte('wCBDC-EUR',700,24)-avant)<0.5)return;
-  rebatir();
+  const before=textWidth('wCBDC-EUR',700,24);
+  TEXT_CACHE=new Map();
+  if(Math.abs(textWidth('wCBDC-EUR',700,24)-before)<0.5)return;
+  rebuild();
 }).catch(()=>{});
-function rebatir(){
-  etalerLesBandes();
+function rebuild(){
+  spreadBands();
   F.length=0;
-  STEPS.forEach((s,i)=>{for(const f of s.fl)lien(i,s.uc,f[0],f[1],f[2],f[3],f[4]);});
-  placerLibelles();
+  STEPS.forEach((s,i)=>{for(const f of s.fl)addFlow(i,s.uc,f[0],f[1],f[2],f[3],f[4]);});
+  placeLabels();
   const svg=document.getElementById('svgLog');while(svg.firstChild)svg.removeChild(svg.firstChild);
   buildLogical();
   render();
-  ajusterFigures();
+  fitFigures();
 }
 </script>

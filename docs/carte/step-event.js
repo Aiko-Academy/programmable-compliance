@@ -466,7 +466,7 @@ const ECMS_SIGNERS = { counterparty: 'Counterparty', 'ecms operator': 'NCB opera
 
 /**
  * The Appia collateral adapter: the moments of the ECMS simulator's stream (appia ecms/server progression.mjs, GET
- * /concept/api/events: { id, at, reference, etape, detail }), one run per gesture reference. A transaction is pending
+ * /concept/api/events: id, time, reference, step, detail), one run per gesture reference. A transaction is pending
  * when sent and ok when mined (the same hash twice: the latest says where it stands); a refusal by the contract is read
  * at simulation and nothing is sent; the gesture ends once, on its answer or its failure, whose text is never shown.
  * Options: useCase, sessionId, runId (a reference). Returns { event }.
