@@ -35,13 +35,14 @@ function fsCall<T>(k: KeyFile, call: () => T): T {
 }
 
 /**
- * Makes the data folder and looks at the key path (an lstat): a missing key file is born here with `make()` as its text,
- * with flag 'wx' (O_CREAT|O_EXCL, so a link at the path is never followed) and mode 0600; true when it was. A link that
- * resolves to no file is refused and left as it is. When another writer creates the path in the window, a regular file
- * is left for readKeyFile, as if it had been found, and anything else is refused.
+ * Makes the data folder, mode 0700 when it is missing (an existing folder keeps its mode), and looks at the key path (an
+ * lstat): a missing key file is born here with `make()` as its text, with flag 'wx' (O_CREAT|O_EXCL, so a link at the path
+ * is never followed) and mode 0600; true when it was. A link that resolves to no file is refused and left as it is. When
+ * another writer creates the path in the window, a regular file is left for readKeyFile, as if it had been found, and
+ * anything else is refused.
  */
 export function prepareKeyFile(k: KeyFile, make: () => string): boolean {
-  fsCall(k, () => mkdirSync(k.dir, { recursive: true }));
+  fsCall(k, () => mkdirSync(k.dir, { recursive: true, mode: 0o700 }));
   const f = join(k.dir, k.name);
   const st = fsCall(k, () => lstatSync(f, { throwIfNoEntry: false }));
   if (st?.isSymbolicLink() && !existsSync(f)) throw notAFile(k);

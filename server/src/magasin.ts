@@ -9,7 +9,9 @@ export class Collection<T extends { id: string }> {
   private readonly lignes = new Map<string, T>();
   private readonly fichier: string;
   constructor(readonly nom: string) {
-    mkdirSync(DONNEES, { recursive: true });
+    // the data folder also holds the service's key files: created 0700, so no other user can place a file in it before
+    // the first load whatever the umask (an existing folder keeps its mode)
+    mkdirSync(DONNEES, { recursive: true, mode: 0o700 });
     this.fichier = join(DONNEES, `${nom}.jsonl`);
     if (existsSync(this.fichier)) {
       for (const l of readFileSync(this.fichier, 'utf8').split('\n')) {
