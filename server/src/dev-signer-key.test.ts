@@ -11,11 +11,16 @@
 // is node:crypto's (OpenSSL), not the SDK's. A leak is any run of 12 hex digits of a canary in an error, a body, a log
 // line or an event. PC_RPC points at a stub JSON-RPC server on 127.0.0.1 that answers the chain id and the wrapper reads
 // of lireWrapper (chaine.ts) and refuses every other call: nothing leaves the machine.
+// Unit N (fix/p256-range), written before the code: a content of the right shape that is not a P-256 private key (0, the
+// order n, above it, 2^256 - 1) is refused by the loader itself with the message of a malformed file, before the SDK reads
+// it (the SDK's curve library refuses it today without quoting it, a later 1.x could), the file left as it is; the
+// boundaries 1 and n - 1 stay accepted. The order n is read at run time from OpenSSL's explicit curve parameters, never
+// written as a literal (key-range-pins.test.ts checks that reading against the curve).
 // Run: cd server && node --import tsx --test src/dev-signer-key.test.ts
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
-import { createECDH } from 'node:crypto';
+import { createECDH, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -80,6 +85,47 @@ const WELL_FORMED: [string, (k: string) => string][] = [
   ['surrounded by spaces, a tab and a CRLF', (k) => `  \t${k} \r\n`],
   ['upper-case hex digits', (k) => `0x${k.slice(2).toUpperCase()}\n`],
 ];
+
+/** One DER element at offset `o`: its tag and the bounds of its content (definite lengths, as OpenSSL writes them). */
+const der = (b: Buffer, o: number) => {
+  let len = b[o + 1], head = 2;
+  if (len & 0x80) { const k = len & 0x7f; len = 0; for (let i = 0; i < k; i++) len = len * 256 + b[o + 2 + i]; head = 2 + k; }
+  return { tag: b[o], start: o + head, end: o + head + len };
+};
+const children = (b: Buffer, node: { start: number; end: number }) => {
+  const out: ReturnType<typeof der>[] = [];
+  for (let o = node.start; o < node.end; o = out[out.length - 1].end) out.push(der(b, o));
+  return out;
+};
+/** The order n of P-256 as OpenSSL states it: the fifth field of the ECParameters of an SPKI exported with explicit
+ *  parameters (SEC 1, C.2: version, fieldID, curve, base, order, cofactor). The key pair is thrown away. */
+const p256Order = (): bigint => {
+  const { publicKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1', paramEncoding: 'explicit' });
+  const b = publicKey.export({ type: 'spki', format: 'der' });
+  const [algorithm] = children(b, der(b, 0));
+  const [, parameters] = children(b, algorithm);
+  const order = children(b, parameters)[4];
+  return BigInt(`0x${b.subarray(order.start, order.end).toString('hex')}`);
+};
+const N = p256Order();
+/** A 256-bit integer as a key file holds it: 0x and 64 hex digits. */
+const hex64 = (v: bigint) => `0x${v.toString(16).padStart(64, '0')}`;
+/** A value drawn at run time between n and 2^256 - 1: a canary of the right shape that is not a P-256 private key. */
+const aboveOrder = () => N + (BigInt(`0x${randomBytes(32).toString('hex')}`) % ((1n << 256n) - N));
+/** Contents of the right shape once trimmed (0x and 64 hex digits) that are not P-256 private keys: outside [1, n - 1]. */
+const OUT_OF_RANGE: [string, () => string][] = [
+  ['0', () => `${hex64(0n)}\n`],
+  ['n, the order of the curve', () => `${hex64(N)}\n`],
+  ['n + 1', () => `${hex64(N + 1n)}\n`],
+  ['2^256 - 1', () => `${hex64((1n << 256n) - 1n)}\n`],
+  ['the all-zero key, surrounded by spaces, a tab and a CRLF', () => `  \t0x${'0'.repeat(64)} \r\n`],
+  ['n in upper-case hex digits', () => `0x${N.toString(16).padStart(64, '0').toUpperCase()}\n`],
+  ['a random value between n and 2^256 - 1', () => `${hex64(aboveOrder())}\n`],
+];
+/** The boundaries of the range, both P-256 private keys. */
+const BOUNDARIES: [string, string][] = [['1', hex64(1n)], ['n - 1', hex64(N - 1n)]];
+/** A content malformed for the existing check (63 hex digits): the refusal every out-of-range content must give. */
+const malformedContent = () => `${fresh().slice(0, -1)}\n`;
 
 /** Puts exactly `content` in the key file, created 0600 as the service creates it. */
 const writeKeyFile = (content: string) => { mkdirSync(DATA, { recursive: true }); rmSync(FILE, { force: true }); writeFileSync(FILE, content, { mode: 0o600 }); };
@@ -264,4 +310,73 @@ test('dev keys: a missing dev-signer.key is created, 0600, holding 0x and 64 hex
   assert.deepEqual({ qx: p2.qx, qy: p2.qy }, { qx: p1.qx, qy: p1.qy }, 'the next call returns the same point');
   assert.equal(leakedRuns([bornByRoute], r1.text, r2.text), 0, 'the key never reaches a body');
   assert.equal(existsSync(OTHER_FILE), false, 'dev keys never read or create signer.key');
+});
+
+/** The own properties of an error beyond its message and stack (a cause, a code, a value...). */
+const extrasOf = (e: unknown) => (e instanceof Error ? Object.getOwnPropertyNames(e).filter((p) => p !== 'stack' && p !== 'message') : undefined);
+
+test('chargerSignataire, dev keys: a dev-signer.key of the right shape that is not a P-256 private key is refused with the error of a malformed file, the file left as it was', async (t) => {
+  writeKeyFile(malformedContent());
+  const reference = await watched(() => mods.chargerSignataire());
+  assert.ok(reference.error instanceof Error, 'a malformed dev-signer.key is refused (the reference refusal)');
+  const refusal = { message: mask(messageOf(reference.error)), extras: extrasOf(reference.error) };
+  const seen = [];
+  for (const [shape, f] of OUT_OF_RANGE) {
+    const content = f();
+    writeKeyFile(content);
+    const w = await watched(() => mods.chargerSignataire());
+    t.diagnostic(`${shape}: ${w.error ? `refused: ${mask(messageOf(w.error)).slice(0, 240)}` : 'accepted'}`);
+    seen.push({ shape, refused: w.error instanceof Error, message: w.error === undefined ? undefined : mask(messageOf(w.error)), extras: extrasOf(w.error), leakedRuns: leakedRuns([content.trim()], w.error ? shown(w.error) : '', w.logs, w.events), fileUnchanged: readFileSync(FILE, 'utf8') === content });
+  }
+  assert.deepEqual(seen, OUT_OF_RANGE.map(([shape]) => ({ shape, refused: true, ...refusal, leakedRuns: 0, fileUnchanged: true })));
+});
+
+test('GET /api/signer, dev keys: a dev-signer.key out of the P-256 range is a 500 with the body of a malformed file', async (t) => {
+  writeKeyFile(malformedContent());
+  const reference = await get('/api/signer');
+  assert.equal(reference.status, 500, 'a malformed dev-signer.key is a 500 (the reference refusal)');
+  const seen = [];
+  for (const [shape, f] of OUT_OF_RANGE) {
+    const content = f();
+    writeKeyFile(content);
+    const w = await watched(() => get('/api/signer'));
+    const body = w.value?.text ?? shown(w.error);
+    t.diagnostic(mask(`${shape}: ${w.value?.status} ${body.slice(0, 240)}`));
+    seen.push({ shape, status: w.value?.status, body: mask(body), fileUnchanged: readFileSync(FILE, 'utf8') === content });
+  }
+  assert.deepEqual(seen, OUT_OF_RANGE.map(([shape]) => ({ shape, status: 500, body: mask(reference.text), fileUnchanged: true })));
+});
+
+test('POST /api/repo/:id/evaluate, dev keys: a dev-signer.key out of the P-256 range is a 500 with the body of a malformed file', async (t) => {
+  // the reference: the route answers a malformed dev-signer.key with the loader's own refusal, so it reaches the loader
+  writeKeyFile(malformedContent());
+  const loaderRefusal = messageOf((await watched(() => mods.chargerSignataire())).error);
+  putRepo();
+  const reference = await post(EVALUATE);
+  assert.deepEqual({ status: reference.status, error: (JSON.parse(reference.text) as { error?: string }).error }, { status: 500, error: loaderRefusal }, 'the route answers a malformed dev-signer.key with the loader\'s refusal (the reference)');
+  const seen = [];
+  for (const [shape, f] of OUT_OF_RANGE) {
+    const content = f();
+    writeKeyFile(content);
+    putRepo();
+    const w = await watched(() => post(EVALUATE));
+    const body = w.value?.text ?? shown(w.error);
+    t.diagnostic(mask(`${shape}: ${w.value?.status} ${body.slice(0, 240)}`));
+    seen.push({ shape, status: w.value?.status, body: mask(body), fileUnchanged: readFileSync(FILE, 'utf8') === content });
+  }
+  assert.deepEqual(seen, OUT_OF_RANGE.map(([shape]) => ({ shape, status: 500, body: mask(reference.text), fileUnchanged: true })));
+});
+
+test('dev keys: the P-256 boundaries 1 and n - 1 in dev-signer.key are accepted: the signer and GET /api/signer give the point node:crypto derives', async () => {
+  const seen = [], expected = [];
+  for (const [shape, k] of BOUNDARIES) {
+    const content = `${k}\n`;
+    writeKeyFile(content);
+    const w = await watched(() => mods.chargerSignataire());
+    const r = await get('/api/signer');
+    const body = JSON.parse(r.text) as { qx?: string; qy?: string };
+    seen.push({ shape, signer: w.value ? { qx: w.value.qx, qy: w.value.qy } : `threw: ${mask(messageOf(w.error))}`, status: r.status, route: { qx: body.qx, qy: body.qy }, fileUnchanged: readFileSync(FILE, 'utf8') === content });
+    expected.push({ shape, signer: pointOf(k), status: 200, route: pointOf(k), fileUnchanged: true });
+  }
+  assert.deepEqual(seen, expected);
 });

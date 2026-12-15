@@ -9,6 +9,7 @@
 //     (scripts/TrustSigners.s.sol) a cote de celles du noeud.
 //
 // Un moteur rend un resultat par controle demande ; il ne decide rien d'autre.
+import { createECDH } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { keccak256, toUtf8Bytes, formatUnits } from 'ethers';
@@ -111,6 +112,15 @@ export const orgService = (): Hex => {
   return org;
 };
 
+/** True when `cle` (0x and 64 hex digits) is a P-256 private key, in [1, n - 1]: node:crypto (OpenSSL) decides, by its
+ *  error code, so no curve library's message is relied on. */
+const isP256PrivateKey = (cle: string): boolean => {
+  try { createECDH('prime256v1').setPrivateKey(Buffer.from(cle.slice(2), 'hex')); return true; } catch (e) {
+    if ((e as { code?: unknown }).code === 'ERR_CRYPTO_INVALID_KEYTYPE') return false;
+    throw e;
+  }
+};
+
 /**
  * La cle P-256 du service, nee sur cette machine et gardee hors depot (server/data/, gitignore) : jamais
  * copiee d'une machine a l'autre, seul son point public sort (GET /api/signer) pour etre enregistre dans le
@@ -123,8 +133,9 @@ export function chargerSignataire(): InstitutionSigner {
   const org = orgService();
   if (existsSync(f)) {
     const cle = readFileSync(f, 'utf8').trim();
-    // refused before the SDK reads it (ethers' getBytes echoes the value); the file is left as it is, for its owner to look at
-    if (!isPrivateKey(cle)) throw new Error(`the service signer key file (${nom} under PC_DATA_DIR) is not a private key (0x and 64 hex digits expected; its content is not shown)`);
+    // refused before the SDK reads it (ethers' getBytes echoes the value), out of the P-256 range too (the SDK's curve
+    // library is not asked); the file is left as it is, for its owner to look at
+    if (!isPrivateKey(cle) || !isP256PrivateKey(cle)) throw new Error(`the service signer key file (${nom} under PC_DATA_DIR) is not a private key (0x and 64 hex digits expected; its content is not shown)`);
     return new InstitutionSigner(cle as Hex, org);
   }
   const s = InstitutionSigner.random(org);
