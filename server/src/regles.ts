@@ -10,7 +10,7 @@
 //
 // Un moteur rend un resultat par controle demande ; il ne decide rien d'autre.
 import { createECDH } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { keccak256, toUtf8Bytes, formatUnits } from 'ethers';
 import { InstitutionSigner, type CheckProvider, type CheckResult, type TransactionEnvelope, type Hex } from 'programmable-compliance-toolkit';
@@ -131,18 +131,26 @@ export function chargerSignataire(): InstitutionSigner {
   const nom = CLES_DEV ? 'dev-signer.key' : 'signer.key';
   const f = join(DONNEES, nom);
   const org = orgService();
-  if (existsSync(f)) {
-    const cle = readFileSync(f, 'utf8').trim();
-    // refused before the SDK reads it (ethers' getBytes echoes the value), out of the P-256 range too (the SDK's curve
-    // library is not asked); the file is left as it is, for its owner to look at
-    if (!isPrivateKey(cle) || !isP256PrivateKey(cle)) throw new Error(`the service signer key file (${nom} under PC_DATA_DIR) is not a private key (0x and 64 hex digits expected; its content is not shown)`);
-    return new InstitutionSigner(cle as Hex, org);
+  // as oracle() in repo.ts: a missing key is created with flag 'wx' (O_CREAT|O_EXCL), so a symbolic link at the path is
+  // never followed: a link that resolves to no file is refused and left as it is, its path not named; when another writer
+  // creates the path in the window, a regular file is read as if it had been found, anything else is refused
+  const notAFile = `the service signer key file (${nom} under PC_DATA_DIR) is not a regular file (a symbolic link to no file, or another entry): no key is created through it, and it is left as it is`;
+  const st = lstatSync(f, { throwIfNoEntry: false });
+  if (st?.isSymbolicLink() && !existsSync(f)) throw new Error(notAFile);
+  if (!st) {
+    const s = InstitutionSigner.random(org);
+    // la cle privee n'est jamais affichee ; seul le point public sort du fichier
+    const priv = (s as unknown as { key: Uint8Array }).key;
+    try { writeFileSync(f, '0x' + Buffer.from(priv).toString('hex') + '\n', { mode: 0o600, flag: 'wx' }); return s; } catch (e) {
+      if ((e as { code?: unknown }).code !== 'EEXIST') throw e;
+      if (!lstatSync(f, { throwIfNoEntry: false })?.isFile()) throw new Error(notAFile);
+    }
   }
-  const s = InstitutionSigner.random(org);
-  // la cle privee n'est jamais affichee ; seul le point public sort du fichier
-  const priv = (s as unknown as { key: Uint8Array }).key;
-  writeFileSync(f, '0x' + Buffer.from(priv).toString('hex') + '\n', { mode: 0o600, flag: 'wx' });
-  return s;
+  const cle = readFileSync(f, 'utf8').trim();
+  // refused before the SDK reads it (ethers' getBytes echoes the value), out of the P-256 range too (the SDK's curve
+  // library is not asked); the file is left as it is, for its owner to look at
+  if (!isPrivateKey(cle) || !isP256PrivateKey(cle)) throw new Error(`the service signer key file (${nom} under PC_DATA_DIR) is not a private key (0x and 64 hex digits expected; its content is not shown)`);
+  return new InstitutionSigner(cle as Hex, org);
 }
 
 /** Le noeud settlement comme moteur : branche au lot 4 (corridor SG). Dit ce qu'il ne fait pas encore. */

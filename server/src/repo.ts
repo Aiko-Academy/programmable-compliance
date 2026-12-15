@@ -134,7 +134,7 @@ export function oracle(): Wallet {
   if (!st) {
     try { writeFileSync(f, Wallet.createRandom().privateKey + '\n', { mode: 0o600, flag: 'wx' }); } catch (e) {
       if ((e as { code?: unknown }).code !== 'EEXIST') throw e;
-      if (!lstatSync(f).isFile()) throw new Error(notAFile);
+      if (!lstatSync(f, { throwIfNoEntry: false })?.isFile()) throw new Error(notAFile);
     }
   }
   const cle = readFileSync(f, 'utf8').trim();

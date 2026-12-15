@@ -18,14 +18,30 @@
 // it (the SDK's curve library refuses it today without quoting it, a later 1.x could), the file left as it is; the
 // boundaries 1 and n - 1 stay accepted. The order n is read at run time from OpenSSL's explicit curve parameters, never
 // written as a literal (key-range-pins.test.ts checks that reading against the curve).
+// Unit L2 (fix/signer-key-link), written before the code: chargerSignataire creates a missing signer.key after an
+// existsSync check, which follows symbolic links, so a dangling link at signer.key reads as absent and the 'wx' creation
+// then fails with Node's EEXIST error, whose message and properties carry the absolute path, and GET /api/signer returns
+// it in its 500 body; a regular file another writer creates between the check and the creation makes the loader throw
+// EEXIST instead of reading it. Pinned through chargerSignataire and GET /api/signer: a dangling link at signer.key (its
+// target missing in a separate temporary folder, or that folder missing too) is refused by an Error naming signer.key
+// under PC_DATA_DIR, with no absolute path, no name of the target, no run of 12 hex digits, no own property beyond its
+// message and stack and no cause; the target is never created, the link is left as it was, and once the link is removed
+// the file is born 0600 as today. A file that appears between the check and the creation is driven by a hook on node:fs
+// (racing, below, the hook of key-reads.test.ts): a regular well-formed key file is read back and its signer returned; a
+// malformed, out-of-range or still empty one is refused with the error of a malformed file found there; a dangling link
+// is refused as a link found there. Beyond the brief's items for the loader, by analogy with the oracle (key-reads.test.ts,
+// unit L2): an entry that appears in the window and is gone before the loader looks again is refused as a link found
+// there, never with Node's ENOENT. Not pinned, the brief being silent: a link at signer.key whose target exists.
 // Run: cd server && node --import tsx --test src/signer-key.test.ts
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import { createECDH, generateKeyPairSync, randomBytes } from 'node:crypto';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, statSync } from 'node:fs';
+import fs, { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, statSync, lstatSync, readdirSync, readlinkSync, realpathSync, symlinkSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { inspect } from 'node:util';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
@@ -385,4 +401,263 @@ test('the P-256 boundaries 1 and n - 1 in signer.key are accepted: the signer an
     expected.push({ shape, signer: { orgId: ORG, ...pointOf(k) }, status: 200, route: { orgId: ORG, ...pointOf(k) }, fileUnchanged: true });
   }
   assert.deepEqual(seen, expected);
+});
+
+// ---- unit L2: a missing signer.key is created without following a link at its path ----
+/** The base name of the key file this mode reads: the only name its refusals give. */
+const NAME = basename(FILE);
+const LINK_TARGET_NAME = 'link-target.key';
+/** Where the dangling link at the key file points, in a separate temporary folder `dir`: the target only is missing, or
+ *  the folder that would hold it is missing too. */
+const LINK_CASES: [string, (dir: string) => string][] = [
+  ['the target missing in an existing separate folder', (dir) => join(dir, LINK_TARGET_NAME)],
+  ['the target and its folder missing', (dir) => join(dir, 'not-yet', LINK_TARGET_NAME)],
+];
+/** A path as the file system resolves it, for a path that may not exist: its nearest existing parent resolved. */
+const resolved = (p: string): string => { try { return realpathSync(p); } catch { return p === dirname(p) ? p : join(resolved(dirname(p)), basename(p)); } };
+/** The absolute paths a refusal must not name: each as given and as resolved (on macOS /var is /private/var). */
+const pathsOf = (...ps: string[]) => [...new Set(ps.flatMap((p) => [p, resolved(p)]))];
+/** A token that starts an absolute path, or a file URL, after the start, a space, a quote, a bracket or a separator. */
+const ABSOLUTE_PATH = /(?:^|[\s'"`([{=:,])\/+[^\s'"`/]/;
+/** A run of 12 hex digits: a part of a key, whichever key it is. */
+const HEX_RUN = /[0-9a-fA-F]{12}/;
+/** True when `text` holds a run of 12 hex digits outside the paths it names: a temporary folder's name can hold 12 digits
+ *  (a TMPDIR under a numbered session folder), and a path is the business of the absolute path check, not of this one. */
+const hexRunOutside = (text: string, paths: string[]) => HEX_RUN.test([...paths].sort((a, b) => b.length - a.length).reduce((s, p) => s.split(p).join('<path>'), text));
+/** What a thrown value tells besides its stack: the message, then each other own property (a path, a code, a cause). */
+const toldBy = (e: unknown) => (e instanceof Error
+  ? [e.message, ...Object.getOwnPropertyNames(e).filter((p) => p !== 'stack' && p !== 'message').map((p) => inspect((e as unknown as Record<string, unknown>)[p], { depth: 8 }))].join('\n')
+  : inspect(e, { depth: 8 }));
+const escaped = (s: string) => s.replace(/[.*+?^$()|[\]{}\\]/g, '\\$&');
+/** True when `text` names `name` as a whole word: dev-signer.key does not name signer.key. */
+const names = (text: string, name: string) => new RegExp(`(?:^|[^\\w-])${escaped(name)}(?![\\w-])`).test(text);
+/** The facts of a refusal of a link at the key file, as booleans and names: no message, path or key is shown by an assertion. */
+const refusalFacts = (error: unknown, paths: string[], target: string) => {
+  const message = error instanceof Error ? error.message : '';
+  return {
+    refused: error !== undefined,
+    class: error instanceof Error ? error.constructor.name : `not an Error: ${typeof error}`,
+    namesTheFileUnderDataDir: names(message, `${NAME} under PC_DATA_DIR`),
+    namesNotTheOtherFile: !names(message, basename(OTHER_FILE)),
+    namesNoAbsolutePath: error !== undefined && !ABSOLUTE_PATH.test(message) && !paths.some((p) => toldBy(error).includes(p)),
+    namesNotTheTarget: error !== undefined && !toldBy(error).includes(basename(target)),
+    noHexRun: error !== undefined && !hexRunOutside(toldBy(error), paths),
+    extras: extrasOf(error),
+    hasCause: error instanceof Error && 'cause' in error,
+  };
+};
+/** The refusal the spec asks for: an Error naming the key file under PC_DATA_DIR, nothing else, no Node error property. */
+const REFUSED = () => ({ refused: true, class: 'Error', namesTheFileUnderDataDir: true, namesNotTheOtherFile: true, namesNoAbsolutePath: true, namesNotTheTarget: true, noHexRun: true, extras: [], hasCause: false });
+/** The link and its target after a call: the target not created, its folder as it was, the link kept. */
+const linkFacts = (target: string, dir: string) => ({
+  targetAbsent: !existsSync(target),
+  targetFolderEmpty: readdirSync(dir).length === 0,
+  linkUnchanged: lstatSync(FILE, { throwIfNoEntry: false })?.isSymbolicLink() === true && readlinkSync(FILE) === target,
+});
+const LINK_KEPT = { targetAbsent: true, targetFolderEmpty: true, linkUnchanged: true };
+/** Runs `f` with a dangling symbolic link at the key file whose target `at` names in a separate temporary folder; the link
+ *  and the folder are removed afterwards, whatever happens. */
+async function withLink<T>(at: (dir: string) => string, f: (target: string, dir: string) => Promise<T> | T): Promise<T> {
+  const dir = mkdtempSync(join(tmpdir(), 'pc-signer-link-target-'));
+  try {
+    mkdirSync(DATA, { recursive: true });
+    rmSync(FILE, { force: true });
+    const target = at(dir);
+    symlinkSync(target, FILE);
+    return await f(target, dir);
+  } finally {
+    rmSync(FILE, { force: true });
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+/** Runs `f` beside a concurrent writer: just before the first call of node:fs that would create the key file
+ *  (writeFileSync, or openSync with a creating flag), `plant` puts the writer's own entry at that path, then the call goes
+ *  on as it was asked; `gone`, when given, removes the writer's entry right after that call, whatever the call did. The
+ *  hook stands for another process on the same folder, not for a part of the loader: it fires on any creating call to the
+ *  path whatever its flag, the ESM exports of node:fs are synchronised so the modules' named imports see it, and node:fs
+ *  is restored whatever happens. `planted` says the window was reached. While `plant` and `gone` run, the hook passes
+ *  every call through. */
+function racing<T>(plant: () => void, f: () => T, gone?: () => void): { value?: T; error?: unknown; planted: boolean } {
+  const fsObject = fs as unknown as Record<'writeFileSync' | 'openSync', (...a: unknown[]) => unknown>;
+  const real = { writeFileSync: fsObject.writeFileSync, openSync: fsObject.openSync };
+  const at = resolve(FILE);
+  let planted = false;
+  /** True when this call is the one the writer races: the first call that would create the key file. */
+  const raced = (path: unknown, flag: unknown, otherwise: string) => {
+    if (planted) return false;
+    const p = typeof path === 'string' ? path : path instanceof URL ? fileURLToPath(path) : undefined;
+    const v = flag ?? otherwise;
+    const creates = typeof v === 'number' ? (v & fs.constants.O_CREAT) !== 0 : /[wa]/.test(String(v));
+    if (p === undefined || resolve(p) !== at || !creates) return false;
+    planted = true;
+    plant();
+    return true;
+  };
+  const around = (isRaced: boolean, call: () => unknown) => { try { return call(); } finally { if (isRaced) gone?.(); } };
+  fsObject.writeFileSync = function (this: unknown, ...a: unknown[]) {
+    const o = a[2];
+    const isRaced = raced(a[0], typeof o === 'object' && o !== null ? (o as { flag?: unknown }).flag : undefined, 'w');
+    return around(isRaced, () => real.writeFileSync.apply(this, a));
+  };
+  fsObject.openSync = function (this: unknown, ...a: unknown[]) { const isRaced = raced(a[0], a[1], 'r'); return around(isRaced, () => real.openSync.apply(this, a)); };
+  syncBuiltinESMExports();
+  try {
+    const value = f();
+    return { value, planted };
+  } catch (error) {
+    return { error, planted };
+  } finally {
+    Object.assign(fsObject, real);
+    syncBuiltinESMExports();
+  }
+}
+const saidBy = (error: unknown) => (error !== undefined ? `threw: ${mask(messageOf(error)).slice(0, 240)}` : 'returned a signer');
+const errorOf = (text: string): string => { try { return String((JSON.parse(text) as { error?: unknown }).error ?? ''); } catch { return ''; } };
+/** True when `s` carries the public point node:crypto derives from `key`: compared, never shown. */
+const isSignerOf = (s: { qx?: unknown; qy?: unknown } | undefined, key: string) => { const p = pointOf(key); return s?.qx === p.qx && s?.qy === p.qy; };
+
+test('chargerSignataire: a dangling symbolic link at signer.key is refused by an Error naming signer.key under PC_DATA_DIR and no path, no extra property, its target never created, the link left as it was', async (t) => {
+  const seen = [];
+  for (const [label, at] of LINK_CASES) {
+    seen.push(await withLink(at, async (target, dir) => {
+      const paths = pathsOf(root, DATA, FILE, dir, target, tmpdir());
+      const w = await watched(() => mods.chargerSignataire());
+      t.diagnostic(`${label}: chargerSignataire() ${saidBy(w.error)}`);
+      const refusal = { ...refusalFacts(w.error, paths, target), ...linkFacts(target, dir) };
+      // once the link is removed, the file is born where it was: regular, 0600, its key read back on the next call
+      rmSync(FILE, { force: true });
+      const first = mods.chargerSignataire();
+      const st = lstatSync(FILE);
+      const born = readFileSync(FILE, 'utf8').trim();
+      const keyShape = /^0x[0-9a-f]{64}$/.test(born);
+      const bornOnceRemoved = { regular: st.isFile(), mode: (st.mode & 0o777).toString(8), keyShape, signerOfItsKey: keyShape && isSignerOf(first, born), sameOnNextCall: keyShape && isSignerOf(mods.chargerSignataire(), born), targetAbsent: !existsSync(target) };
+      return { label, refusal, bornOnceRemoved };
+    }));
+  }
+  assert.deepEqual(seen, LINK_CASES.map(([label]) => ({
+    label,
+    refusal: { ...REFUSED(), ...LINK_KEPT },
+    bornOnceRemoved: { regular: true, mode: '600', keyShape: true, signerOfItsKey: true, sameOnNextCall: true, targetAbsent: true },
+  })));
+});
+
+test('GET /api/signer: a dangling symbolic link at signer.key is a 500 whose error is the message of chargerSignataire, its body naming no path, the target never created', async (t) => {
+  const seen = [];
+  for (const [label, at] of LINK_CASES) {
+    seen.push(await withLink(at, async (target, dir) => {
+      const paths = pathsOf(root, DATA, FILE, dir, target, tmpdir());
+      const r = await get('/api/signer');
+      const said = errorOf(r.text);
+      t.diagnostic(mask(`${label}: GET /api/signer ${r.status} ${said.slice(0, 240)}`));
+      const after = linkFacts(target, dir);
+      // the reference: what the loader itself says for the same link, read after the route (a refusal changes nothing)
+      const w = await watched(() => mods.chargerSignataire());
+      const message = w.error instanceof Error ? w.error.message : undefined;
+      return {
+        label, status: r.status,
+        errorIsTheMessageOfTheLoader: message !== undefined && said === message,
+        bodyNamesNoAbsolutePath: !ABSOLUTE_PATH.test(said) && !paths.some((p) => r.text.includes(p)),
+        bodyNamesNotTheTarget: !r.text.includes(basename(target)),
+        noHexRunInBody: !hexRunOutside(r.text, paths),
+        ...after,
+      };
+    }));
+  }
+  assert.deepEqual(seen, LINK_CASES.map(([label]) => ({
+    label, status: 500, errorIsTheMessageOfTheLoader: true, bodyNamesNoAbsolutePath: true, bodyNamesNotTheTarget: true, noHexRunInBody: true, ...LINK_KEPT,
+  })));
+});
+
+test('chargerSignataire: a regular key file created by another writer between the existence check and the creation is read back, its signer returned, the file kept', (t) => {
+  mkdirSync(DATA, { recursive: true });
+  rmSync(FILE, { force: true });
+  const writers = fresh();
+  const content = `${writers}\n`;
+  try {
+    const r = racing(() => writeFileSync(FILE, content, { mode: 0o600, flag: 'wx' }), () => mods.chargerSignataire());
+    t.diagnostic(`chargerSignataire() ${saidBy(r.error)}`);
+    const st = lstatSync(FILE);
+    assert.deepEqual({
+      creationReached: r.planted,
+      threw: r.error !== undefined,
+      returnsTheWritersSigner: isSignerOf(r.value, writers),
+      fileKeepsTheWritersContent: readFileSync(FILE, 'utf8') === content,
+      regular: st.isFile(),
+      nextCallSame: isSignerOf(mods.chargerSignataire(), writers),
+    }, { creationReached: true, threw: false, returnsTheWritersSigner: true, fileKeepsTheWritersContent: true, regular: true, nextCallSame: true });
+  } finally { rmSync(FILE, { force: true }); }
+});
+
+/** Contents another writer can leave at the key file in the creation window that the existing checks refuse: malformed,
+ *  out of the P-256 range, or still empty (created, not yet written). */
+const RACING_REFUSED: [string, () => string][] = [
+  ['63 hex digits', malformedContent],
+  ['n, the order of the curve', () => `${hex64(N)}\n`],
+  ['an empty file (created, not yet written)', () => ''],
+];
+
+test('chargerSignataire: a key file another writer leaves in the creation window goes through the existing checks: malformed, out of range or empty, it is refused with the error of a malformed file found there, no part of it shown, the file left as it was', async (t) => {
+  writeKeyFile(malformedContent());
+  const reference = await watched(() => mods.chargerSignataire());
+  assert.ok(reference.error instanceof Error, 'a malformed signer.key found there is refused (the reference refusal)');
+  const refusal = { message: mask(messageOf(reference.error)), extras: extrasOf(reference.error) };
+  const seen = [];
+  for (const [shape, f] of RACING_REFUSED) {
+    const content = f();
+    rmSync(FILE, { force: true });
+    try {
+      const r = racing(() => writeFileSync(FILE, content, { mode: 0o600, flag: 'wx' }), () => mods.chargerSignataire());
+      t.diagnostic(`${shape}: chargerSignataire() ${saidBy(r.error)}`);
+      seen.push({ shape, creationReached: r.planted, refused: r.error instanceof Error, message: r.error === undefined ? undefined : mask(messageOf(r.error)), extras: extrasOf(r.error), leakedRuns: leakedRuns([content.trim()], r.error !== undefined ? shown(r.error) : ''), fileUnchanged: readFileSync(FILE, 'utf8') === content });
+    } finally { rmSync(FILE, { force: true }); }
+  }
+  assert.deepEqual(seen, RACING_REFUSED.map(([shape]) => ({ shape, creationReached: true, refused: true, ...refusal, leakedRuns: 0, fileUnchanged: true })));
+});
+
+test('chargerSignataire: a dangling link put at signer.key between the existence check and the creation is refused like a link found there, its target never created', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'pc-signer-link-target-'));
+  const target = join(dir, LINK_TARGET_NAME);
+  try {
+    mkdirSync(DATA, { recursive: true });
+    rmSync(FILE, { force: true });
+    const paths = pathsOf(root, DATA, FILE, dir, target, tmpdir());
+    const r = racing(() => symlinkSync(target, FILE), () => mods.chargerSignataire());
+    t.diagnostic(`chargerSignataire() ${saidBy(r.error)}`);
+    const facts = { creationReached: r.planted, ...refusalFacts(r.error, paths, target), ...linkFacts(target, dir) };
+    // the reference: the refusal of the same link found at the path (it is still there)
+    const found = await watched(() => mods.chargerSignataire());
+    const sameAsALinkFoundThere = r.error instanceof Error && found.error instanceof Error && r.error.message === found.error.message;
+    assert.deepEqual({ ...facts, sameAsALinkFoundThere }, { creationReached: true, ...REFUSED(), ...LINK_KEPT, sameAsALinkFoundThere: true });
+  } finally {
+    rmSync(FILE, { force: true });
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('chargerSignataire: an entry put at signer.key in the creation window and gone before the loader looks again is refused like a link found there, never with Node\'s error, nothing created', async (t) => {
+  const reference = await withLink(LINK_CASES[0][1], () => watched(() => mods.chargerSignataire()));
+  assert.ok(reference.error instanceof Error, 'a dangling link at signer.key is refused (the reference refusal)');
+  mkdirSync(DATA, { recursive: true });
+  rmSync(FILE, { force: true });
+  const writers = fresh();
+  const paths = pathsOf(root, DATA, FILE, tmpdir());
+  try {
+    const r = racing(() => writeFileSync(FILE, `${writers}\n`, { mode: 0o600, flag: 'wx' }), () => mods.chargerSignataire(), () => rmSync(FILE, { force: true }));
+    t.diagnostic(`chargerSignataire() ${saidBy(r.error)}`);
+    const message = r.error instanceof Error ? r.error.message : '';
+    assert.deepEqual({
+      creationReached: r.planted,
+      refused: r.error !== undefined,
+      class: r.error instanceof Error ? r.error.constructor.name : `not an Error: ${typeof r.error}`,
+      sameAsALinkFoundThere: r.error instanceof Error && message === (reference.error as Error).message,
+      namesNoAbsolutePath: r.error !== undefined && !ABSOLUTE_PATH.test(message) && !paths.some((p) => toldBy(r.error).includes(p)),
+      noHexRun: r.error !== undefined && !hexRunOutside(toldBy(r.error), paths),
+      extras: extrasOf(r.error),
+      hasCause: r.error instanceof Error && 'cause' in r.error,
+      leakedRuns: leakedRuns([writers], r.error !== undefined ? shown(r.error) : ''),
+      nothingAtThePath: lstatSync(FILE, { throwIfNoEntry: false }) === undefined,
+    }, {
+      creationReached: true, refused: true, class: 'Error', sameAsALinkFoundThere: true, namesNoAbsolutePath: true, noHexRun: true, extras: [], hasCause: false, leakedRuns: 0, nothingAtThePath: true,
+    });
+  } finally { rmSync(FILE, { force: true }); }
 });

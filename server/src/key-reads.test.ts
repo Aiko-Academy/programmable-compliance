@@ -37,6 +37,12 @@
 // and the creation is driven by a hook on node:fs (racing, below): a regular well-formed key file is read back and its
 // address returned, a dangling link is refused as above. Not pinned, the brief being silent: a link at oracle.key whose
 // target exists.
+// Unit L2 (fix/signer-key-link), written before the code: when another writer's entry appears at oracle.key in the
+// creation window and is gone before oracle() looks at it again, the re-check (an lstat that throws on a missing entry)
+// lets Node's ENOENT out, its message and properties carrying the absolute path. Pinned through oracle(), with the racing
+// hook and its `gone` step: the refusal is the one of a link found at oracle.key (the same class and message, no own
+// property beyond its message and stack, no cause), naming no path and no run of 12 hex digits, and nothing is left at the
+// path. The service signer's key file is pinned the same way in signer-key.test.ts and dev-signer-key.test.ts.
 // Run: cd server && node --import tsx --test src/key-reads.test.ts
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -550,28 +556,34 @@ async function withLink<T>(at: (dir: string) => string, f: (target: string, dir:
 }
 /** Runs `f` beside a concurrent writer: just before the first call of node:fs that would create oracle.key (writeFileSync,
  *  or openSync with a creating flag), `plant` puts the writer's own entry at that path, then the call goes on as it was
- *  asked. The hook stands for another process on the same folder, not for a part of oracle(): it fires on any creating
- *  call to the path whatever its flag, the ESM exports of node:fs are synchronised so the modules' named imports see it,
- *  and node:fs is restored whatever happens. `planted` says the window was reached. While `plant` runs, the hook passes
- *  every call through. */
-function racing<T>(plant: () => void, f: () => T): { value?: T; error?: unknown; planted: boolean } {
+ *  asked; `gone`, when given (unit L2), removes the writer's entry right after that call, whatever the call did. The hook
+ *  stands for another process on the same folder, not for a part of oracle(): it fires on any creating call to the path
+ *  whatever its flag, the ESM exports of node:fs are synchronised so the modules' named imports see it, and node:fs is
+ *  restored whatever happens. `planted` says the window was reached. While `plant` and `gone` run, the hook passes every
+ *  call through. */
+function racing<T>(plant: () => void, f: () => T, gone?: () => void): { value?: T; error?: unknown; planted: boolean } {
   const fsObject = fs as unknown as Record<'writeFileSync' | 'openSync', (...a: unknown[]) => unknown>;
   const real = { writeFileSync: fsObject.writeFileSync, openSync: fsObject.openSync };
   const at = resolve(ORACLE_FILE);
   let planted = false;
+  /** True when this call is the one the writer races: the first call that would create oracle.key. */
   const beforeCall = (path: unknown, flag: unknown, otherwise: string) => {
-    if (planted) return;
+    if (planted) return false;
     const p = typeof path === 'string' ? path : path instanceof URL ? fileURLToPath(path) : undefined;
     const v = flag ?? otherwise;
     const creates = typeof v === 'number' ? (v & fs.constants.O_CREAT) !== 0 : /[wa]/.test(String(v));
-    if (p !== undefined && resolve(p) === at && creates) { planted = true; plant(); }
+    if (p === undefined || resolve(p) !== at || !creates) return false;
+    planted = true;
+    plant();
+    return true;
   };
+  const around = (raced: boolean, call: () => unknown) => { try { return call(); } finally { if (raced) gone?.(); } };
   fsObject.writeFileSync = function (this: unknown, ...a: unknown[]) {
     const o = a[2];
-    beforeCall(a[0], typeof o === 'object' && o !== null ? (o as { flag?: unknown }).flag : undefined, 'w');
-    return real.writeFileSync.apply(this, a);
+    const raced = beforeCall(a[0], typeof o === 'object' && o !== null ? (o as { flag?: unknown }).flag : undefined, 'w');
+    return around(raced, () => real.writeFileSync.apply(this, a));
   };
-  fsObject.openSync = function (this: unknown, ...a: unknown[]) { beforeCall(a[0], a[1], 'r'); return real.openSync.apply(this, a); };
+  fsObject.openSync = function (this: unknown, ...a: unknown[]) { const raced = beforeCall(a[0], a[1], 'r'); return around(raced, () => real.openSync.apply(this, a)); };
   syncBuiltinESMExports();
   try {
     const value = f();
@@ -675,4 +687,31 @@ test('oracle(): a dangling link put at oracle.key between the existence check an
     rmSync(ORACLE_FILE, { force: true });
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// ---- unit L2: an entry at oracle.key that is gone before oracle() looks at it again ----
+test('oracle(): an entry put at oracle.key in the creation window and gone before the re-check is refused like a link found there, never with Node\'s ENOENT, no path, nothing created', async (t) => {
+  // the reference: the refusal of a dangling link found at oracle.key (unit W)
+  const reference = await withLink(LINK_CASES[0][1], () => watched(() => mods.oracle().address));
+  assert.ok(reference.error instanceof Error, 'a dangling link at oracle.key is refused (the reference refusal)');
+  mkdirSync(DATA, { recursive: true });
+  rmSync(ORACLE_FILE, { force: true });
+  const writers = fresh();
+  const paths = pathsOf(root, DATA, ORACLE_FILE, tmpdir());
+  try {
+    const r = racing(() => writeFileSync(ORACLE_FILE, `${writers}\n`, { mode: 0o600, flag: 'wx' }), () => mods.oracle().address, () => rmSync(ORACLE_FILE, { force: true }));
+    t.diagnostic(`oracle() ${saidBy(r.error)}`);
+    const message = r.error instanceof Error ? r.error.message : '';
+    assert.deepEqual({
+      creationReached: r.planted,
+      ...errorShape(r.error),
+      namesNoAbsolutePath: r.error !== undefined && !ABSOLUTE_PATH.test(message) && !paths.some((p) => toldBy(r.error).includes(p)),
+      noHexRun: r.error !== undefined && !hexRunOutside(toldBy(r.error), paths),
+      leakedRuns: leakedRuns([writers], r.error !== undefined ? shown(r.error) : ''),
+      nothingAtThePath: lstatSync(ORACLE_FILE, { throwIfNoEntry: false }) === undefined,
+    }, {
+      creationReached: true, class: 'Error', message: mask((reference.error as Error).message), extras: [], hasCause: false,
+      namesNoAbsolutePath: true, noHexRun: true, leakedRuns: 0, nothingAtThePath: true,
+    });
+  } finally { rmSync(ORACLE_FILE, { force: true }); }
 });
