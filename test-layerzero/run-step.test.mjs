@@ -766,8 +766,8 @@ test('an unknown step is refused, and no PoseDurcie function is a step', async (
       assert.match(id, /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/, `fixture: the drawn id ${id} is not of the step id form`);
       if (!known.has(id) && !drawn.includes(id)) drawn.push(id);
     }
-    const ids = ['no-such-step', 'source', 'dest', ...drawn, 'sourceReprise',
-      'destReprise', 'toString', '__proto__', 'constructor', 'hasOwnProperty', 'src-wrap/../x', ''];
+    const ids = ['no-such-step', 'source', 'dest', ...drawn, 'sourceResume',
+      'destResume', 'toString', '__proto__', 'constructor', 'hasOwnProperty', 'src-wrap/../x', ''];
     for (const id of ids) await refused(fx, SIM(id), `step ${JSON.stringify(id)}`);
     await refused(fx, ['--key', KEY_NAME], 'no step at all');
   });

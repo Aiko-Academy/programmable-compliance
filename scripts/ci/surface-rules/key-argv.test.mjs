@@ -59,6 +59,7 @@ test('the gate refuses a tracked key flag through the rule folder', async () => 
     spawnSync('git', ['-C', d, 'init', '-q']); spawnSync('git', ['-C', d, 'add', '-A']);
     const r = spawnSync(process.execPath, [GATE], { cwd: d, encoding: 'utf8', env: { ...process.env, SURFACE_GITLEAKS: '0', SURFACE_BASELINE_REF: 'none' } });
     assert.equal(r.status, 1, `${r.stdout}${r.stderr}`);
-    assert.match(`${r.stdout}${r.stderr}`, /REFUS: scripts\/x\.sh:1 key-argv/);
+    assert.match(`${r.stdout}${r.stderr}`, /^  REFUSED: scripts\/x\.sh:1 key-argv/m);
+    assert.doesNotMatch(`${r.stdout}${r.stderr}`, new RegExp(f('REF', 'US:')), 'the former token is still printed');
   } finally { rmSync(d, { recursive: true, force: true }); }
 });

@@ -24,7 +24,7 @@ Applied prompt decision: stop at the policy and the root, no fake pass.
 | `sanctions-roots.mjs` | publishes the same root on both chains then re-reads; the guard fails if the roots, the versions or the timestamps diverge |
 
 Tests: `ZkSanctionsPolicy.t.sol` (14 witnesses, five mutations seen red) and `sanctions-roots.test.mjs`. The
-verifier of the tests is a double named `MockZkVerifierNeProuveRien`: it proves nothing of the circuit, it models the
+verifier of the tests is a double named `MockZkVerifierProvesNothing`: it proves nothing of the circuit, it models the
 single property of a real verifier, a proof made for public inputs does not verify for others.
 
 ## Public inputs the circuit must expose

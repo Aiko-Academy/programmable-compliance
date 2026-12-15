@@ -16,7 +16,7 @@ import { join } from 'node:path';
 
 const ROOT = process.cwd();
 let refusals = 0;
-const say = (m) => { console.error('  REFUS: ' + m); refusals++; };
+const say = (m) => { console.error('  REFUSED: ' + m); refusals++; };
 
 // Needles built from fragments so THIS file carries none of the literals it tracks.
 const TRACES = [['Co-', 'Authored-', 'By'].join(''), ['Clau', 'de'].join(''),

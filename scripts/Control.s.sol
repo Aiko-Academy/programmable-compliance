@@ -12,7 +12,7 @@ import {PolicyWrapper} from "../contracts/PolicyWrapper.sol";
  *         object, actor, outcome, transaction). The reason is written into the event: that is what an auditor will read.
  *
  *         node scripts/with-key.mjs --key-file <key file> --key <NAME> -- forge script scripts/Control.s.sol \
- *           --sig "restrict(address,address,bool,string)" <wrapper> <compte> true "regulatory order ..." --rpc-url $RPC --broadcast
+ *           --sig "restrict(address,address,bool,string)" <wrapper> <account> true "regulatory order ..." --rpc-url $RPC --broadcast
  *         --sig "freeze(address,address,uint256,string)", "forcedTransfer(address,address,address,uint256,string)",
  *         "pause(address)", "unpause(address)"
  */

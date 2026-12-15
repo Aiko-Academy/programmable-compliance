@@ -20,29 +20,29 @@ let refusals = 0;
 for (const r of ROUTES) {
   try {
     const rep = await fetch(base + r, { method: 'GET', redirect: 'manual' });
-    if (rep.status !== 200) { console.error(`  REFUS: ${r} -> ${rep.status}`); refusals++; }
+    if (rep.status !== 200) { console.error(`  REFUSED: ${r} -> ${rep.status}`); refusals++; }
   } catch (e) {
-    console.error(`  REFUS: ${r} -> ${e instanceof Error ? e.message : String(e)}`);
+    console.error(`  REFUSED: ${r} -> ${e instanceof Error ? e.message : String(e)}`);
     refusals++;
   }
 }
-// The corridor ledger (server/src/livre.ts): on 2026-12-14 every route answered 200 while it answered 500 (the service
-// read a stale tracer). Twelve rows from the tracer, the payer's and the payee's among them; the balances are not
-// judged, since a gateway that does not answer leaves them null and the row stays.
+// The corridor ledger (the route GET /api/demo/book?map=corridor): on 2026-12-14 every route answered 200 while it
+// answered 500 (the service read a stale tracer). Twelve rows from the tracer, the payer's and the payee's among them;
+// the balances are not judged, since a gateway that does not answer leaves them null and the row stays.
 const BOOK = '/api/demo/book?map=corridor';
 let bookRows = 0;
 try {
   const rep = await fetch(base + BOOK, { method: 'GET', redirect: 'manual' });
-  if (rep.status !== 200) { console.error(`  REFUS: ${BOOK} -> ${rep.status}`); refusals++; } else {
+  if (rep.status !== 200) { console.error(`  REFUSED: ${BOOK} -> ${rep.status}`); refusals++; } else {
     const rows = (await rep.json())?.rows;
     const list = Array.isArray(rows) ? rows : [];
     const holders = new Set(list.map((x) => x && x.holder));
     bookRows = list.length;
-    if (bookRows !== 12) { console.error(`  REFUS: corridor book: ${bookRows} rows, 12 expected`); refusals++; }
-    for (const h of ['payer', 'payee']) if (!holders.has(h)) { console.error(`  REFUS: corridor book: no ${h} row`); refusals++; }
+    if (bookRows !== 12) { console.error(`  REFUSED: corridor book: ${bookRows} rows, 12 expected`); refusals++; }
+    for (const h of ['payer', 'payee']) if (!holders.has(h)) { console.error(`  REFUSED: corridor book: no ${h} row`); refusals++; }
   }
 } catch (e) {
-  console.error(`  REFUS: ${BOOK} -> ${e instanceof Error ? e.message : String(e)}`);
+  console.error(`  REFUSED: ${BOOK} -> ${e instanceof Error ? e.message : String(e)}`);
   refusals++;
 }
 if (refusals) process.exit(1);

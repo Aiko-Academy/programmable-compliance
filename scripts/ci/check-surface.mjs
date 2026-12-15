@@ -8,7 +8,7 @@
 //   path rules (env, key and credential files, vLEI state, local environments), tracked symlinks, binaries outside
 //   scripts/ci/surface-binaries.json (sha256 and licence), names in file and folder paths, and line rules (em dash,
 //   tool traces, identity, partner, brand, fleet, secret), plus gitleaks, required unless SURFACE_GITLEAKS=0.
-// Output: "REFUS: <path or #index or commit>:<line> <rule>", never the matched text; a path that carries a refused
+// Output: "REFUSED: <path or #index or commit>:<line> <rule>", never the matched text; a path that carries a refused
 // name is shown by its index in the listing. Exit 1 on any refusal, 2 on a usage error.
 //
 // Baseline: scripts/ci/surface-baseline.json ([{ path, rule, count }]) tolerates measured old violations of the tip,
@@ -225,7 +225,7 @@ regexes = ['''^[A-Z][A-Z0-9_]*_KEY$''']
   }
 }
 
-for (const r of refusals) console.error(`  REFUS: ${r}`);
+for (const r of refusals) console.error(`  REFUSED: ${r}`);
 const kept = [...tipHits].reduce((s, [k, l]) => s + Math.min(l.length, tolerated.get(k) ?? 0), 0);
 console.log(`check-surface: ${tipRef ? `tree ${tipRef.slice(0, 10)}` : 'index'}, ${tip.length} entries, ${range ? `${commitsRead} commit(s) of the range read, ` : ''}` +
   `${refusals.length} refusal(s), ${kept} baseline occurrence(s) tolerated; gitleaks ${gitleaksState}${notes.length ? `; ${notes.join('; ')}` : ''}`);

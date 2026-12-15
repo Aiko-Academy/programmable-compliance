@@ -20,7 +20,7 @@ chain that receives it. It circulates from one chain to another without a cross 
 
 ## State before this lot, measured
 
-`live-result-refus.json` (first write): `lock` legs (Sepolia) then `refuse` (Arbitrum). The payer was checked at the
+`live-result-refusal.json` (first write): `lock` legs (Sepolia) then `refuse` (Arbitrum). The payer was checked at the
 source; the beneficiary was only checked at arrival, after the lock, and a refusal required the return path.
 
 ## The owner's decision, reviewed on 2026-10-18
@@ -93,4 +93,4 @@ alone, without pre-check, and requires that every pre-check agreement be an arri
 
 A pass refused for a beneficiary without a credential moves no funds, read two ways: (1) the beneficiary's node
 refuses to sign, no transaction is emitted; (2) a third party that presents another beneficiary's attestation is refused by
-the guard, transaction reverted, balances identical before and after (`live-result-refus.json`).
+the guard, transaction reverted, balances identical before and after (`live-result-refusal.json`).

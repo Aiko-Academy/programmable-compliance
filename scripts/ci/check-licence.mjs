@@ -55,7 +55,7 @@ function main() {
       refusals.push(`${rel} ${have} (need ${need})`);
     }
   }
-  for (const r of refusals) console.error(`  REFUS: ${r}`);
+  for (const r of refusals) console.error(`  REFUSED: ${r}`);
   console.log(`check-licence: ${files.length} files, ${refusals.length} refusal(s)`);
   process.exit(refusals.length ? 1 : 0);
 }

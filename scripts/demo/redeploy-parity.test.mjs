@@ -904,13 +904,13 @@ function privateTracker() {
       date: '2026-10-17',
     },
     generations: [
-      { date: '2026-10-18T02:14:48.313Z', etape: 'dest', remplace: { wSGDX_delivery_PolicyWrapper: '0x50ac4aa1a067dfb22f56f61e04ac048d6ea1f2de' } },
-      { nom: 'vlei-v2', date: '2026-10-23', sepolia: [{ quoi: 'creation VleiAttestationPolicy v2', tx: '0xde40872fe207b617ec83e118db102e9dfa73c72dcad57af5197a6412fd47897c', nonce: 297, bloc: 11975961, statut: 1 }] },
+      { date: '2026-10-18T02:14:48.313Z', step: 'dest', replaces: { wSGDX_delivery_PolicyWrapper: '0x50ac4aa1a067dfb22f56f61e04ac048d6ea1f2de' } },
+      { name: 'vlei-v2', date: '2026-10-23', sepolia: [{ what: 'creation VleiAttestationPolicy v2', tx: '0xde40872fe207b617ec83e118db102e9dfa73c72dcad57af5197a6412fd47897c', nonce: 297, block: 11975961, status: 1 }] },
     ],
     zk_sanctions: {
       source: { chainId: SEP, SanctionsRootRegistry: R.ROOTS_S, GnarkSanctionsAdapter: R.SANV_S },
       destination: { chainId: ARB, SanctionsRootRegistry: R.ROOTS_D, GnarkSanctionsAdapter: R.SANV_D },
-      politique_wrapper: { source: R.SAN_S, destination: R.SAN_D },
+      policy_wrapper: { source: R.SAN_S, destination: R.SAN_D },
     },
   };
 }

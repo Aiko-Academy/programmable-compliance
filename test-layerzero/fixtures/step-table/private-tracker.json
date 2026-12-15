@@ -56,8 +56,8 @@
   "generations": [
     {
       "date": "2026-10-18T02:14:48.313Z",
-      "etape": "dest",
-      "remplace": {
+      "step": "dest",
+      "replaces": {
         "TestSeal": "0xfab1730f5569fdaeaecef4b231a5a50f80944a63",
         "AtelierIdentityGatedPolicy": "0x9da5cc7bcc0c0236d46004bf4e0952c09252bf20",
         "wSGDX_delivery_PolicyWrapper": "0x50ac4aa1a067dfb22f56f61e04ac048d6ea1f2de",
@@ -67,8 +67,8 @@
     },
     {
       "date": "2026-10-18T02:15:37.896Z",
-      "etape": "composeur",
-      "remplace": {
+      "step": "composeur",
+      "replaces": {
         "COMPOSER_ARBITRUM_FX": "0x6fC68FcA0f9FcAe4fCd3D2C36b5D05323EeF85f4"
       }
     },

@@ -36,7 +36,7 @@ Each beacon was read after the last contribution of its phase. It re-reads on `h
 | Proof key `pk.bin` (3 610 953 bytes, SHA-256 bb196b32d1d9d06e965840d37ffdb8ddf9cbe7d4a42142e78083a79c2a9530d2) | the MacBook, mode 0600 | `~/.aiko-ceremonies/sanctions-v1/pk/`, OUTSIDE the repository |
 | Contribution files of phases 1 and 2 (6.3 MB and 1.6 MB), journal | the MacBook | `~/.aiko-ceremonies/sanctions-v1/d/`, outside the repository. They hold no secret and can be published so others replay the verification. |
 | Working folders of the mini and the Spark | erased at the end of the pass | re-read: `~/.aiko-ceremonie-sanctions` absent from both machines |
-| Verification key, `verifier.sol`, manifest | the repository | `zk/sanctions/ceremonie-sortie/` |
+| Verification key, `verifier.sol`, manifest | the repository | `zk/sanctions/ceremony-output/` |
 
 Never a proof key nor randomness in git.
 

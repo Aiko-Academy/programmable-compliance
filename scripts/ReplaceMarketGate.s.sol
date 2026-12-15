@@ -21,7 +21,8 @@ import {IMorphoBlue, MarketParams} from "../contracts/market/IMorphoBlue.sol";
  *
  *         Refuses while the market holds anything: a party's position stays in its name, but a liquidation or a
  *         withdrawal half done through the old gate would have to end through a gate its party never authorised.
- *         Each party authorises the new gate on its first call (the service's `preparerPartie`).
+ *         Each party authorises the new gate on its first call: the service has the party approve the gate on its
+ *         wrapper and grant it the market's authorisation, once per party.
  *
  *         Reads and rewrites `deployments/<chainId>-morpho-market.json`, or `MARKET_TRACKER` for a rehearsal on a fork:
  *         the new gate under `MarketGate`, the old one under `previousGate`, the block of the change under `gateBlock`.

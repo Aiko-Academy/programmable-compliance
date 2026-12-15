@@ -187,7 +187,7 @@ function main() {
   const rule8 = nothingLost(root);
   refusals.push(...rule8.refusals);
   console.log(`rule 8, nothing lost: ${rule8.compared} of ${FILES_KEPT.length} files compared with HEAD (a file absent at HEAD has nothing to lose)`);
-  for (const m of refusals) console.error('  REFUS: ' + m);
+  for (const m of refusals) console.error('  REFUSED: ' + m);
   const n = Object.values(tracker.demonstration_passes || {}).filter((p) => p && p.legs).length;
   const withoutTx = (tracker.demonstration_passes || {})[REFUSAL_WITHOUT_TX];
   const m = Array.isArray(withoutTx) ? withoutTx.length : 0;

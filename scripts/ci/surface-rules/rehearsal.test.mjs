@@ -20,7 +20,7 @@ const lineHit = (line, rel) => rule.line.some((r) => r.test(line, rel));
 test('rehearsal material is refused by path', () => {
   for (const rel of ['examples/transfer/run.sh', 'examples/repo/run.mjs', 'examples/corridor-fx/run.sh', 'examples/corridor-fx/run.mjs',
     'zk/sanctions/fixtures-wrapper-live.sh', 'zk/sanctions/fixtures/live-wrapper-source-from.json', `contracts/mocks/${EX}.sol`,
-    `abi/${EX}.json`, `scripts/Deploy${EX}.s.sol`, `test-layerzero/${MV}Dex.sol`, f('zk/vlei-', 'recherche/a.go'),
+    `abi/${EX}.json`, `scripts/Deploy${EX}.s.sol`, `test-layerzero/${MV}Dex.sol`, f('zk/vlei-', 'rec', 'her', 'che/a.go'),
     f('scripts/simulate-repo-c-', 'on-forks.sh')]) assert.ok(pathHit(rel), rel);
   for (const rel of ['examples/corridor-fx/live-pass.mjs', 'zk/sanctions/fixtures.sh', 'zk/sanctions/fixtures/root.json',
     'contracts/mocks/RepresentedStablecoin.sol', 'scripts/DeployRepoAssets.s.sol']) assert.ok(!pathHit(rel), rel);
@@ -53,6 +53,7 @@ test('the gate refuses a tracked anvil example through the rule folder', () => {
     spawnSync('git', ['-C', d, 'init', '-q']); spawnSync('git', ['-C', d, 'add', '-A']);
     const r = spawnSync(process.execPath, [GATE], { cwd: d, encoding: 'utf8', env: { ...process.env, SURFACE_GITLEAKS: '0', SURFACE_BASELINE_REF: 'none' } });
     assert.equal(r.status, 1, `${r.stdout}${r.stderr}`);
-    assert.match(`${r.stdout}${r.stderr}`, /REFUS: examples\/transfer\/run\.sh path \(rehearsal\)/);
+    assert.match(`${r.stdout}${r.stderr}`, /^  REFUSED: examples\/transfer\/run\.sh path \(rehearsal\)/m);
+    assert.doesNotMatch(`${r.stdout}${r.stderr}`, new RegExp(f('REF', 'US:')), 'the former token is still printed');
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
