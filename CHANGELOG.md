@@ -1,5 +1,13 @@
 # Changelog of the pack
 
+## French words inside names (2026-12-15)
+
+- The surface gate's `french` rule judges names as well as words: each name of a tracked line (camelCase, snake_case,
+  kebab-case, UPPER_SNAKE) is split into its words, and a French word glued into a name is refused like one in prose.
+  Encoded data (KERI and CESR digests, base64 runs, EIP-55 addresses) is skipped whole by its shape. The exact names
+  that the internal service and the deployed contracts still carry pass until their rename lands, and the same words
+  stay refused anywhere else. A refusal still names the path, the line and the rule, never the word.
+
 ## The cross-chain corridor sources (2026-12-11)
 
 - `test-layerzero/`: the corridor's contracts, deploy and wiring scripts and tests, built with `FOUNDRY_PROFILE=lz`

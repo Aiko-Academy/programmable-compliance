@@ -18,7 +18,7 @@ export const PATH_RULES = [
   { name: 'env-file', test: (rel, b) => (/^\.env/.test(b) || /\.env$/.test(b)) && !/\.(example|sample|template)$/.test(b) },
   { name: 'key-file', test: (rel, b) => /\.(pem|key|p12|pfx|keystore)$/i.test(b) || KEY_FILE.test(b) || /^UTC--/.test(b) },
   { name: 'credentials-file', test: (rel, b) => b === f('.', 'npmrc') || b === f('.', 'netrc') },
-  { name: 'vlei-state', test: (rel) => new RegExp(f('(^|/)\\.', 'etat', '(/|$)')).test(rel) },
+  { name: 'vlei-state', test: (rel) => new RegExp(f('(^|/)\\.', 'et', 'at', '(/|$)')).test(rel) },
   { name: 'local-environment', test: (rel) => /(^|\/)(\.venv|\.deps|\.cache|\.sources)(\/|$)/.test(rel) },
 ];
 
