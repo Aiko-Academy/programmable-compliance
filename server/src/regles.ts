@@ -10,12 +10,11 @@
 //
 // Un moteur rend un resultat par controle demande ; il ne decide rien d'autre.
 import { createECDH } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { keccak256, toUtf8Bytes, formatUnits } from 'ethers';
 import { InstitutionSigner, type CheckProvider, type CheckResult, type TransactionEnvelope, type Hex } from 'programmable-compliance-toolkit';
 import { CHAIN_ID, CLES_DEV, DONNEES, NOEUD, socle } from './config.js';
 import { isPrivateKey } from './private-key.js';
+import { prepareKeyFile, readKeyFile, type KeyFile } from './key-file.js';
 
 /** Les noms du whitepaper pour les controles, quel que soit le code que le moteur porte. */
 export const LIBELLES: Record<string, string> = {
@@ -127,26 +126,21 @@ const isP256PrivateKey = (cle: string): boolean => {
  * registre du pack par le proprietaire (Admit.registerSigner ou TrustSigners).
  */
 export function chargerSignataire(): InstitutionSigner {
-  mkdirSync(DONNEES, { recursive: true });
   const nom = CLES_DEV ? 'dev-signer.key' : 'signer.key';
-  const f = join(DONNEES, nom);
   const org = orgService();
-  // as oracle() in repo.ts: a missing key is created with flag 'wx' (O_CREAT|O_EXCL), so a symbolic link at the path is
-  // never followed: a link that resolves to no file is refused and left as it is, its path not named; when another writer
-  // creates the path in the window, a regular file is read as if it had been found, anything else is refused
-  const notAFile = `the service signer key file (${nom} under PC_DATA_DIR) is not a regular file (a symbolic link to no file, or another entry): no key is created through it, and it is left as it is`;
-  const st = lstatSync(f, { throwIfNoEntry: false });
-  if (st?.isSymbolicLink() && !existsSync(f)) throw new Error(notAFile);
-  if (!st) {
+  // as oracle() in repo.ts, through key-file.ts: a missing key is created with flag 'wx' (O_CREAT|O_EXCL), so a symbolic
+  // link at the path is never followed; a link that resolves to no file, a directory or a FIFO is refused and left as it
+  // is; a failure of node:fs is refused naming the file under PC_DATA_DIR and Node's error code only
+  const k: KeyFile = { dir: DONNEES, name: nom, what: 'the service signer key file' };
+  const born: { signer?: InstitutionSigner } = {};
+  const created = prepareKeyFile(k, () => {
     const s = InstitutionSigner.random(org);
+    born.signer = s;
     // la cle privee n'est jamais affichee ; seul le point public sort du fichier
-    const priv = (s as unknown as { key: Uint8Array }).key;
-    try { writeFileSync(f, '0x' + Buffer.from(priv).toString('hex') + '\n', { mode: 0o600, flag: 'wx' }); return s; } catch (e) {
-      if ((e as { code?: unknown }).code !== 'EEXIST') throw e;
-      if (!lstatSync(f, { throwIfNoEntry: false })?.isFile()) throw new Error(notAFile);
-    }
-  }
-  const cle = readFileSync(f, 'utf8').trim();
+    return '0x' + Buffer.from((s as unknown as { key: Uint8Array }).key).toString('hex') + '\n';
+  });
+  if (created && born.signer) return born.signer;
+  const cle = readKeyFile(k).trim();
   // refused before the SDK reads it (ethers' getBytes echoes the value), out of the P-256 range too (the SDK's curve
   // library is not asked); the file is left as it is, for its owner to look at
   if (!isPrivateKey(cle) || !isP256PrivateKey(cle)) throw new Error(`the service signer key file (${nom} under PC_DATA_DIR) is not a private key (0x and 64 hex digits expected; its content is not shown)`);
