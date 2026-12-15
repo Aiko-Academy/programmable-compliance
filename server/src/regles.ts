@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { keccak256, toUtf8Bytes, formatUnits } from 'ethers';
 import { InstitutionSigner, type CheckProvider, type CheckResult, type TransactionEnvelope, type Hex } from 'programmable-compliance-toolkit';
 import { CHAIN_ID, CLES_DEV, DONNEES, NOEUD, socle } from './config.js';
+import { isPrivateKey } from './private-key.js';
 
 /** Les noms du whitepaper pour les controles, quel que soit le code que le moteur porte. */
 export const LIBELLES: Record<string, string> = {
@@ -117,9 +118,15 @@ export const orgService = (): Hex => {
  */
 export function chargerSignataire(): InstitutionSigner {
   mkdirSync(DONNEES, { recursive: true });
-  const f = join(DONNEES, CLES_DEV ? 'dev-signer.key' : 'signer.key');
+  const nom = CLES_DEV ? 'dev-signer.key' : 'signer.key';
+  const f = join(DONNEES, nom);
   const org = orgService();
-  if (existsSync(f)) return new InstitutionSigner(readFileSync(f, 'utf8').trim() as Hex, org);
+  if (existsSync(f)) {
+    const cle = readFileSync(f, 'utf8').trim();
+    // refused before the SDK reads it (ethers' getBytes echoes the value); the file is left as it is, for its owner to look at
+    if (!isPrivateKey(cle)) throw new Error(`the service signer key file (${nom} under PC_DATA_DIR) is not a private key (0x and 64 hex digits expected; its content is not shown)`);
+    return new InstitutionSigner(cle as Hex, org);
+  }
   const s = InstitutionSigner.random(org);
   // la cle privee n'est jamais affichee ; seul le point public sort du fichier
   const priv = (s as unknown as { key: Uint8Array }).key;
