@@ -72,7 +72,7 @@ export async function lire(id: string): Promise<DemandeDuNoeud> {
   const r = await fetch(`${NOEUD}/api/pre-validation/prevalidation-requests/${id}`, { headers: await auth() });
   if (!r.ok) throw new Error(`node read failed: HTTP ${r.status}`);
   const d = (await r.json()) as Record<string, unknown> & { participants?: { bic?: string; checkOutcomes: { checkCode: string; verifiedResult?: boolean; status: string; proof?: unknown }[] }[] };
-  const checks: ControleDuNoeud[] = (d.participants ?? []).flatMap((p) => p.checkOutcomes.map((c) => ({ code: c.checkCode, ok: !!c.verifiedResult, status: c.status, participant: p.bic, proof: c.proof })));
+  const checks: ControleDuNoeud[] = (d.participants ?? []).flatMap((p) => p.checkOutcomes.map((c) => ({ code: c.checkCode, ok: !!c.verifiedResult, status: c.status, participant: p.bic, proof: typeof c.proof === 'string' ? publicText(c.proof) : c.proof })));
   return { id, status: String(d.status ?? ''), complianceOutcome: d.complianceOutcome as string | undefined, uetr: d.uetr as string | undefined, attestationHash: d.attestationHash as string | undefined, settlementStatus: d.settlementStatus as string | undefined, checks, raw: d };
 }
 
@@ -122,7 +122,7 @@ export async function regler(id: string, uetr?: string, attenteMs = 8 * 60_000):
   if (!['SETTLED', 'SETTLEMENT_FAILED', 'FAILED', 'REFUSED'].includes(etat(d0))) {
     const r = await fetch(`${NOEUD}/api/settlement/initiate/${id}`, { method: 'POST', headers: { ...(await auth()), 'content-type': 'application/json' }, body: '{}' });
     const j = (await r.json().catch(() => ({}))) as ReglementDuNoeud & { error?: string };
-    if (!r.ok) return { ok: false, source: 'node', error: j.error !== undefined ? publicText(j.error) : `HTTP ${r.status}` };
+    if (!r.ok) return { ok: false, source: 'node', error: j.error !== undefined ? publicText(j.error) : publicText(`HTTP ${r.status}`) };
   }
   const fin = Date.now() + attenteMs;
   const vus = new Set<string>();
@@ -137,7 +137,7 @@ export async function regler(id: string, uetr?: string, attenteMs = 8 * 60_000):
   // (SETTLEMENT_FAILED, FAILED, l'attente epuisee) est un reglement qui n'a pas abouti : aucune regle ne
   // s'est prononcee, et l'annoncer comme un refus de politique serait un faux verdict de conformite.
   const source: 'policy' | 'node' = refus || etat(d) === 'REFUSED' ? 'policy' : 'node';
-  return { ok: false, source, error: refus ?? (raw.failureReason !== undefined ? publicText(raw.failureReason) : undefined) ?? (etat(d) ? `node settlement ${etat(d)}` : 'the node is still settling: try again'), legs: raw.settlementLegs, onchain };
+  return { ok: false, source, error: refus ?? (raw.failureReason !== undefined ? publicText(raw.failureReason) : undefined) ?? (etat(d) ? publicText(`node settlement ${etat(d)}`) : publicText('the node is still settling: try again')), legs: raw.settlementLegs, onchain };
 }
 
 // ── UC2c : le corridor VASP a rampes FR->SG (complement du rail UC2a de 1A) ──────────────────────────────
@@ -265,5 +265,5 @@ export async function reglerUc2c(id: string, attenteMs = 6 * 60_000): Promise<Re
   if (txHash && !echec.includes(etat(d))) return { ok: true, txHash, chainId, route: raw.settlementVia, legs: raw.settlementLegs, onchain };
   const refus = typeof raw.refusal === 'string' ? publicText(raw.refusal) : raw.refusal ? publicText(JSON.stringify(raw.refusal).slice(0, 300)) : undefined;
   const source: 'policy' | 'node' = refus || etat(d) === 'REFUSED' ? 'policy' : 'node';
-  return { ok: false, source, chainId, error: refus ?? (raw.failureReason !== undefined ? publicText(raw.failureReason) : undefined) ?? (etat(d) ? `node settlement ${etat(d)}` : 'the node is still settling: try again'), legs: raw.settlementLegs, onchain };
+  return { ok: false, source, chainId, error: refus ?? (raw.failureReason !== undefined ? publicText(raw.failureReason) : undefined) ?? (etat(d) ? publicText(`node settlement ${etat(d)}`) : publicText('the node is still settling: try again')), legs: raw.settlementLegs, onchain };
 }
