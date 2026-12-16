@@ -15,8 +15,8 @@
 // 2026-11-06: one command plays the pass). The result files the runner writes into the tree are archived
 // outside it, then put back to their state before the pass (--keep leaves them in the tree).
 // Last stdout line, the seam with the chat and the map page: PC_LIVE_PASS={json}.
-// Exit: the runner's code; 64 usage or a mode the runner does not list; 69 runner, vLEI ecosystem, archive folder or
-// pass lock unusable here; 75 another pass is running.
+// Exit: the runner's code; 64 usage or a mode the runner does not list; 69 runner, vLEI ecosystem, archive folder,
+// pass lock or the tree's result files unusable here; 75 another pass is running.
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync, mkdirSync, copyFileSync, rmSync, writeFileSync, openSync, fstatSync, closeSync, unlinkSync, linkSync, lstatSync, accessSync, constants } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -306,9 +306,16 @@ if (bindEnds.length) {
   say(`wallet bindings valid until ${new Date(end).toISOString()}${end - Date.now() < SOON_MS ? ', less than 48 h left: renew with attester.mjs bind' : ''}`);
 }
 
-// State of the result files before the pass, to archive what the pass wrote and put the tree back.
-const before = new Map(results().map((f) => [f, statSync(join(CFX, f)).mtimeMs]));
-const copies = IN_GIT ? null : new Map(results().map((f) => [f, readFileSync(join(CFX, f))]));
+// State of the result files before the pass, to archive what the pass wrote and put the tree back. One that cannot be
+// read ends the launcher before anything is sent, its report naming the file system error and no path.
+let before;
+let copies;
+try {
+  before = new Map(results().map((f) => [f, statSync(join(CFX, f)).mtimeMs]));
+  copies = IN_GIT ? null : new Map(results().map((f) => [f, readFileSync(join(CFX, f))]));
+} catch (e) {
+  finish({ mode, refused: `the result files in the tree cannot be read: file system error ${e?.code || 'unknown'}` }, 69);
+}
 const dirtyBefore = new Set(git('status', '--porcelain', '--', 'examples/corridor-fx').stdout
   .split('\n').filter(Boolean).map((l) => l.slice(3).trim()));
 
@@ -389,13 +396,24 @@ if (run.status !== 0 && witness) {
 }
 const code = run.status ?? 1;
 
-const written = results().filter((f) => !before.has(f) || statSync(join(CFX, f)).mtimeMs !== before.get(f));
-const dir = join(ARCHIVE, `${new Date().toISOString().replace(/[:.]/g, '-')}-${mode}`);
-const archived = [];
-const leftInTree = [];
 // A file system failure while archiving never ends the launcher: a file not archived stays in the tree as the pass
 // wrote it (neither put back nor removed) and is listed in left_in_tree; the report names the first code, no path.
 let archiveError = null;
+// Result files that cannot be listed leave nothing to archive or put back; a file whose mtime cannot be read counts as
+// written.
+let written = [];
+try {
+  written = results().filter((f) => {
+    if (!before.has(f)) return true;
+    try { return statSync(join(CFX, f)).mtimeMs !== before.get(f); } catch { return true; }
+  });
+} catch (e) {
+  archiveError = `file system error ${e?.code || 'unknown'}`;
+  say(`the result files cannot be listed after the pass (${archiveError}): nothing archived or put back`);
+}
+const dir = join(ARCHIVE, `${new Date().toISOString().replace(/[:.]/g, '-')}-${mode}`);
+const archived = [];
+const leftInTree = [];
 const notArchived = [];
 let folderMade = false;
 if (written.length) {
@@ -408,13 +426,26 @@ const copied = (f) => {
     return false;
   }
 };
+// A file system failure while putting a file back never ends the launcher either: that file stays in the tree as it is
+// (its archive copy kept) and is listed in left_in_tree; the report names the first code, no path.
+let putBackError = null;
+const notPutBack = [];
+const putBack = (f) => {
+  try {
+    if (!IN_GIT) { if (copies.has(f)) writeFileSync(join(CFX, f), copies.get(f)); else rmSync(join(CFX, f)); return true; }
+    if (git('ls-files', '--error-unmatch', '--', rel(f)).status === 0) git('checkout', '--', rel(f));
+    else rmSync(join(CFX, f));
+    return true;
+  } catch (e) {
+    putBackError ??= `file system error ${e?.code || 'unknown'}`;
+    return false;
+  }
+};
 for (const f of written) {
   if (!copied(f)) { notArchived.push(f); leftInTree.push(rel(f)); continue; }
   archived.push(join(dir, f));
   if (flag('--keep') || dirtyBefore.has(rel(f))) { leftInTree.push(rel(f)); continue; }
-  if (!IN_GIT) { if (copies.has(f)) writeFileSync(join(CFX, f), copies.get(f)); else rmSync(join(CFX, f)); continue; }
-  if (git('ls-files', '--error-unmatch', '--', rel(f)).status === 0) git('checkout', '--', rel(f));
-  else rmSync(join(CFX, f));
+  if (!putBack(f)) { notPutBack.push(f); leftInTree.push(rel(f)); }
 }
 
 // Every transaction the result files name, keyed `tx` with a corridor chain.
@@ -433,9 +464,11 @@ const walk = (o) => {
 archived.forEach((f) => walk(readJson(f)));
 // a file not archived is read where the pass wrote it, through the checked read
 notArchived.forEach((f) => walk(readRegularJson(join(CFX, f))));
-if (archiveError) say(`the archive failed (${archiveError}): ${notArchived.map(rel).join(', ')} left in the tree as the pass wrote it`);
+if (notArchived.length) say(`the archive failed (${archiveError}): ${notArchived.map(rel).join(', ')} left in the tree as the pass wrote it`);
+if (putBackError) say(`the put-back failed (${putBackError}): ${notPutBack.map(rel).join(', ')} left in the tree, archive copy kept`);
 if (txs.length && existsSync(ORES)) {
   say('transactions (explorer)');
   spawnSync('node', [ORES, 'tx', ...txs.map((t) => `${t.chainId}:${t.tx}`)], { stdio: 'inherit', env: { ...process.env, ONCHAIN_CHAINS } });
 }
-finish({ mode, executed: true, exit: code, retried, archived, left_in_tree: leftInTree, txs, ...(archiveError ? { archive_error: archiveError } : {}) }, code);
+finish({ mode, executed: true, exit: code, retried, archived, left_in_tree: leftInTree, txs, ...(archiveError ? { archive_error: archiveError } : {}),
+  ...(putBackError ? { put_back_error: putBackError } : {}) }, code);
