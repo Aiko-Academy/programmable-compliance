@@ -122,32 +122,58 @@ function readRegular(path, keep = false) {
 // One pass at a time: the chat and the image-map page may call this at once, and two passes share the payer's nonce.
 // The lock is only ever created complete and never written into: the pid goes to a private file made with wx, which is
 // then hard-linked to the lock path (a link fails with EEXIST on any entry there, a link included, and follows none). A
-// regular lock holding a live positive pid refuses with 75; any other regular lock, or a dangling link, is stale. Only
-// the one launcher that claims a stale lock removes it, once the lock path still names the entry read; nothing at the
-// lock path is ever moved or put back. A lock that is not a regular file refuses with 69, nothing read from it and
-// nothing removed.
+// regular lock holding a live positive pid refuses with 75; any other regular lock, or a dangling link, is stale. A lock
+// that is not a regular file refuses with 69, nothing read from it and nothing removed.
+// One rule for every stale entry the launcher takes, the lock or a claim: only the one launcher that holds the claim
+// `.lock-stale-<dev>-<ino>` named after that entry removes it, once the path still names the entry read, and then
+// creates its own entry there, complete. A dead claim is so taken over by claiming the claim itself. Nothing at the
+// lock path or at a claim path is ever moved or put back.
 const LOCK_NOT_REGULAR = 'the pass lock (.lock in the archive folder) is not a regular file (a FIFO, a directory or another entry): nothing is read from it; remove it by hand';
 const LOCK_TAKEN_FIRST = 'another pass took the lock first';
+/** A claim older than this is dead whatever its pid: a live claimant holds one for a handful of system calls, and the
+ *  pid of a claimant that died is given to another process once the host restarts. */
+const CLAIM_MAX_AGE_MS = 60000;
+/** How many dead claims in a chain one pass takes over; a longer chain is left in place for an operator (exit 75). */
+const CLAIM_DEPTH = 4;
 /** A name in the archive folder that only this launcher uses. */
 const privateName = () => join(ARCHIVE, `.lock-${process.pid}-${randomUUID()}`);
-/** Creates the file at `path` complete, holding this launcher's pid: true once the link to `path` is made, false when an
- *  entry already exists there. The private name is removed in every path. */
+/** Creates the file at `path` complete, holding this launcher's pid: { fd, dev, ino } once the link to `path` is made,
+ *  null when an entry already exists there. The descriptor stays open for the caller to close, so the file's inode
+ *  number cannot be given to another file while the launcher may still remove it. The private name is removed in every
+ *  path. */
 const createComplete = (path) => {
   const own = privateName();
+  let fd = null;
+  let made = false;
   try {
-    writeFileSync(own, String(process.pid), { flag: 'wx' });
+    fd = openSync(own, 'wx');
+    writeFileSync(fd, String(process.pid));
+    const at = fstatSync(fd, { bigint: true });
     try { linkSync(own, path); } catch (e) {
-      if (e?.code === 'EEXIST') return false;
+      if (e?.code === 'EEXIST') return null;
       throw e;
     }
-    return true;
+    made = true;
+    return { fd, dev: at.dev, ino: at.ino };
   } finally {
+    if (!made && fd !== null) closeSync(fd);
     try { unlinkSync(own); } catch { /* never made */ }
   }
 };
+/** Removes this launcher's own entry `mine` at `path` only while the path still names the file it created, then closes
+ *  its descriptor. */
+const dropOwn = (path, mine) => {
+  try {
+    const st = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+    if (st && st.dev === mine.dev && st.ino === mine.ino) unlinkSync(path);
+  } catch { /* already gone */ }
+  try { closeSync(mine.fd); } catch { /* already closed */ }
+};
 const createLock = () => {
-  if (!createComplete(LOCK)) return false;
+  const mine = createComplete(LOCK);
+  if (!mine) return false;
   lockHeld = true;
+  closeSync(mine.fd); // the lock is released by finish
   return true;
 };
 /** A positive integer pid whose process answers signal 0, as the service reads a lock. */
@@ -155,43 +181,54 @@ const isLive = (pid) => {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try { process.kill(pid, 0); return true; } catch { return false; }
 };
-/** A claim already made for the same stale lock: a regular claim whose pid is not live was left by a claimant that died,
- *  and is removed if the claim path still names the file read, so the next pass proceeds. A live claimant's claim, an
- *  entry that is not a regular file, or nothing left at the path is left as it is. */
-const dropDeadClaim = (claim) => {
-  const read = readRegular(claim, true);
-  if (!read?.regular) return;
-  try {
-    if (isLive(Number(read.text.trim()))) return;
-    const at = fstatSync(read.fd, { bigint: true });
-    const st = statSync(claim, { bigint: true, throwIfNoEntry: false });
-    if (st && st.dev === at.dev && st.ino === at.ino) { try { unlinkSync(claim); } catch { /* another pass removed it */ } }
-  } finally {
-    closeSync(read.fd);
-  }
+/** A claim is live when it holds a positive integer pid whose process exists (signal 0 answers, or EPERM: another user's
+ *  process) and its held descriptor's mtime is less than CLAIM_MAX_AGE_MS old. */
+const claimLive = (text, at) => {
+  const pid = Number(text.trim());
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  if (Date.now() - Number(at.mtimeMs) >= CLAIM_MAX_AGE_MS) return false;
+  try { process.kill(pid, 0); return true; } catch (e) { return e?.code === 'EPERM'; }
 };
-/** The lock path still names the stale entry `id`: the same file by stat (a link followed, as the read followed it) for
- *  a regular lock read through the descriptor still open; the same symbolic link by lstat, still dangling, for a link. */
-const namesStale = (id) => {
+/** The path still names the stale entry `id`: the same file by stat (a link followed, as the read followed it) for a
+ *  regular entry read through the descriptor still open; the same symbolic link by lstat, still dangling, for a link. */
+const namesStale = (path, id) => {
   if (!id.link) {
-    const st = statSync(LOCK, { bigint: true, throwIfNoEntry: false });
+    const st = statSync(path, { bigint: true, throwIfNoEntry: false });
     return !!st && st.dev === id.dev && st.ino === id.ino;
   }
-  const l = lstatSync(LOCK, { bigint: true, throwIfNoEntry: false });
-  return !!l && l.isSymbolicLink() && l.dev === id.dev && l.ino === id.ino && !statSync(LOCK, { throwIfNoEntry: false });
+  const l = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  return !!l && l.isSymbolicLink() && l.dev === id.dev && l.ino === id.ino && !statSync(path, { throwIfNoEntry: false });
 };
-/** Takes the stale lock `id`: true once this launcher holds the lock, false when another pass took it first. The claim
- *  `.lock-stale-<dev>-<ino>` is created complete as the lock is; under it the lock path is checked, then unlinked (a link
- *  is removed, never its target) and the lock created. The claim is removed in every path once it is made. */
-const takeStale = (id) => {
+/** Takes the stale entry `id` at `path` (the lock, or a claim `depth` claims deep): `create`'s result once this launcher
+ *  holds its own entry there, a falsy value when another pass got there first. The claim `.lock-stale-<dev>-<ino>` is
+ *  created complete, or taken over when it is dead; under it the path is checked, then unlinked (a link is removed,
+ *  never its target) and the entry created. The claim is removed in every path once it is held. */
+const takeStale = (path, id, depth, create) => {
   const claim = join(ARCHIVE, `.lock-stale-${id.dev}-${id.ino}`);
-  if (!createComplete(claim)) { dropDeadClaim(claim); return false; }
+  const mine = createComplete(claim) || takeDeadClaim(claim, depth + 1);
+  if (!mine) return null;
   try {
-    if (!namesStale(id)) return false;
-    unlinkSync(LOCK);
-    return createLock();
+    if (!namesStale(path, id)) return null;
+    unlinkSync(path);
+    return create();
   } finally {
-    try { unlinkSync(claim); } catch { /* already gone */ }
+    dropOwn(claim, mine);
+  }
+};
+/** A claim found at `claim`, `depth` claims deep: when it is a dead regular claim, it is taken over by the same rule and
+ *  this launcher's own claim made there ({ fd, dev, ino }). A live claim, an entry that is not a regular file, nothing
+ *  left at the path, or a chain deeper than CLAIM_DEPTH gives null, nothing removed. The claim's read descriptor stays
+ *  open until the takeover is done, so its inode number cannot be reused meanwhile. */
+const takeDeadClaim = (claim, depth) => {
+  if (depth > CLAIM_DEPTH) return null;
+  const read = readRegular(claim, true);
+  if (!read?.regular) return null;
+  try {
+    const at = fstatSync(read.fd, { bigint: true });
+    if (claimLive(read.text, at)) return null;
+    return takeStale(claim, { dev: at.dev, ino: at.ino, link: false }, depth, () => createComplete(claim));
+  } finally {
+    closeSync(read.fd);
   }
 };
 mkdirSync(ARCHIVE, { recursive: true });
@@ -213,7 +250,7 @@ try {
       const l = lstatSync(LOCK, { bigint: true, throwIfNoEntry: false });
       if (l?.isSymbolicLink() && !statSync(LOCK, { throwIfNoEntry: false })) id = { dev: l.dev, ino: l.ino, link: true };
     }
-    const taken = id ? takeStale(id) : createLock();
+    const taken = id ? takeStale(LOCK, id, 0, createLock) : createLock();
     closeLockRead();
     if (!taken) finish({ mode, refused: LOCK_TAKEN_FIRST }, 75);
   }
