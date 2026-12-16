@@ -2,8 +2,10 @@
 // Witness of the launcher's takeover claims (live-pass-launcher.mjs). A stale pass lock is taken only under a claim
 // `.lock-stale-<dev>-<ino>` in the archive folder, named after the stale entry's identity; a claim whose claimant died
 // is taken over by the same rule, applied to the claim.
-// - A dead claim (no live pid, or older than 60 s whatever its pid: a pid reused after its claimant died) is taken over
-//   in the same pass: the pass plays, and the archive folder keeps no claim and no private file.
+// - A dead claim (no live pid, or 60 s old or more whatever its pid: a pid reused after its claimant died; or dated 60 s
+//   or more in the future: a clock stepped back that far since it was made) is taken over in the same pass: the pass
+//   plays, and the archive folder keeps no claim and no private file. A claim dated less than 60 s ahead may be a live
+//   claimant's under a clock stepped back during its claim: with a live pid it stays live.
 // - A young claim whose pid answers signal 0, or EPERM (another user's process), is live: exit 75, the claim left in place.
 // - Nothing at a claim path or at the lock path is removed except by the launcher that holds the claim on it: a dead
 //   claim and four launchers, two of them paused before a removal, never run two passes at once.
@@ -172,6 +174,26 @@ test('a claim older than 60 s whose pid is live (a pid reused after its claimant
   const out = launch(tree, ['compliant', '--dry']);
   assertDryPass(tree, out, 'old claim, reused pid'); // Spec 3: older than 60 s is dead whatever its pid; Spec 2
   assert.deepEqual(lockEntries(tree), [], 'no claim and no private file left in the archive folder'); // Spec 6
+});
+
+test('a claim dated ten minutes in the future whose pid is live (a clock stepped backward since): taken over, the pass plays', (t) => {
+  const tree = fakeTree(t);
+  writeFileSync(tree.lock, String(deadPid()));
+  writeClaim(claimOn(tree, tree.lock), process.pid, -OLD_S); // this test's own pid: live; the mtime ten minutes ahead
+  const out = launch(tree, ['compliant', '--dry']);
+  assertDryPass(tree, out, 'claim dated in the future, live pid'); // CS/NEED.md Spec 1: 60 s ahead or more is dead
+  assert.deepEqual(lockEntries(tree), [], 'no claim and no private file left in the archive folder'); // DC Spec 6
+});
+
+test('a claim dated 30 s in the future holding a live pid: still live, exit 75, the claim left unchanged', (t) => {
+  const tree = fakeTree(t);
+  writeFileSync(tree.lock, String(deadPid()));
+  const claim = claimOn(tree, tree.lock);
+  writeClaim(claim, process.pid, -30); // a clock stepped back 30 s while its claimant holds it: the claimant may be alive
+  const before = identity(claim);
+  const out = launch(tree, ['compliant', '--dry']);
+  assertTakenFirst(out, 'claim 30 s ahead'); // CS/NEED.md Spec 2 (round 1)
+  assert.equal(identity(claim), before, 'the claim is the same file'); // CS Spec 2: left unchanged
 });
 
 test('a chain: the claim on the stale lock is dead, and so is the claim on that claim: both taken over, the pass plays', (t) => {

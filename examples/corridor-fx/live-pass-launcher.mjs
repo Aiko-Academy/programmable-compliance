@@ -130,8 +130,10 @@ function readRegular(path, keep = false) {
 // lock path or at a claim path is ever moved or put back.
 const LOCK_NOT_REGULAR = 'the pass lock (.lock in the archive folder) is not a regular file (a FIFO, a directory or another entry): nothing is read from it; remove it by hand';
 const LOCK_TAKEN_FIRST = 'another pass took the lock first';
-/** A claim older than this is dead whatever its pid: a live claimant holds one for a handful of system calls, and the
- *  pid of a claimant that died is given to another process once the host restarts. */
+/** A claim this old or more, either way, is dead whatever its pid: a live claimant holds one for a handful of system
+ *  calls, and the pid of a claimant that died is given to another process once the host restarts. A claim dated ahead
+ *  of the clock proves the clock was stepped back, not that its claimant died, so the same bound applies ahead as
+ *  behind. Ages are read against this host's clock: the archive folder is expected on a local file system. */
 const CLAIM_MAX_AGE_MS = 60000;
 /** How many dead claims in a chain one pass takes over; a longer chain is left in place for an operator (exit 75). */
 const CLAIM_DEPTH = 4;
@@ -182,11 +184,11 @@ const isLive = (pid) => {
   try { process.kill(pid, 0); return true; } catch { return false; }
 };
 /** A claim is live when it holds a positive integer pid whose process exists (signal 0 answers, or EPERM: another user's
- *  process) and its held descriptor's mtime is less than CLAIM_MAX_AGE_MS old. */
+ *  process) and its held descriptor's mtime is less than CLAIM_MAX_AGE_MS away from the clock, behind or ahead. */
 const claimLive = (text, at) => {
   const pid = Number(text.trim());
   if (!Number.isInteger(pid) || pid <= 0) return false;
-  if (Date.now() - Number(at.mtimeMs) >= CLAIM_MAX_AGE_MS) return false;
+  if (Math.abs(Date.now() - Number(at.mtimeMs)) >= CLAIM_MAX_AGE_MS) return false;
   try { process.kill(pid, 0); return true; } catch (e) { return e?.code === 'EPERM'; }
 };
 /** The path still names the stale entry `id`: the same file by stat (a link followed, as the read followed it) for a
