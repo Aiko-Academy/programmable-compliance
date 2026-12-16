@@ -393,9 +393,23 @@ const written = results().filter((f) => !before.has(f) || statSync(join(CFX, f))
 const dir = join(ARCHIVE, `${new Date().toISOString().replace(/[:.]/g, '-')}-${mode}`);
 const archived = [];
 const leftInTree = [];
-if (written.length) mkdirSync(dir, { recursive: true });
+// A file system failure while archiving never ends the launcher: a file not archived stays in the tree as the pass
+// wrote it (neither put back nor removed) and is listed in left_in_tree; the report names the first code, no path.
+let archiveError = null;
+const notArchived = [];
+let folderMade = false;
+if (written.length) {
+  try { mkdirSync(dir, { recursive: true }); folderMade = true; } catch (e) { archiveError = `file system error ${e?.code || 'unknown'}`; }
+}
+const copied = (f) => {
+  if (!folderMade) return false;
+  try { copyFileSync(join(CFX, f), join(dir, f)); return true; } catch (e) {
+    archiveError ??= `file system error ${e?.code || 'unknown'}`;
+    return false;
+  }
+};
 for (const f of written) {
-  copyFileSync(join(CFX, f), join(dir, f));
+  if (!copied(f)) { notArchived.push(f); leftInTree.push(rel(f)); continue; }
   archived.push(join(dir, f));
   if (flag('--keep') || dirtyBefore.has(rel(f))) { leftInTree.push(rel(f)); continue; }
   if (!IN_GIT) { if (copies.has(f)) writeFileSync(join(CFX, f), copies.get(f)); else rmSync(join(CFX, f)); continue; }
@@ -417,8 +431,11 @@ const walk = (o) => {
   Object.values(o).forEach(walk);
 };
 archived.forEach((f) => walk(readJson(f)));
+// a file not archived is read where the pass wrote it, through the checked read
+notArchived.forEach((f) => walk(readRegularJson(join(CFX, f))));
+if (archiveError) say(`the archive failed (${archiveError}): ${notArchived.map(rel).join(', ')} left in the tree as the pass wrote it`);
 if (txs.length && existsSync(ORES)) {
   say('transactions (explorer)');
   spawnSync('node', [ORES, 'tx', ...txs.map((t) => `${t.chainId}:${t.tx}`)], { stdio: 'inherit', env: { ...process.env, ONCHAIN_CHAINS } });
 }
-finish({ mode, executed: true, exit: code, retried, archived, left_in_tree: leftInTree, txs }, code);
+finish({ mode, executed: true, exit: code, retried, archived, left_in_tree: leftInTree, txs, ...(archiveError ? { archive_error: archiveError } : {}) }, code);
