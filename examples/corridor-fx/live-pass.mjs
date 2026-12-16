@@ -35,6 +35,8 @@
 // at the repository root (or PC_ENV_DIR from a worktree), never printed. Sends go through txutil.mjs.
 // Output: live-result.json (compliant), live-result-refusal.json (refusal at the source), live-result-return.json (return),
 // and for the other modes the live-result-<name>.json each one prints as "written".
+// PC_LIVE_RESULTS_DIR names the folder where result files are written and where replay reads live-result.json; unset
+// or empty, the corridor folder (this file's folder), as before.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -52,6 +54,9 @@ import { attester as attestVlei, PROOF_ABI, POLICY_ABI as VLEI_ABI, party as par
 
 const here = dirname(fileURLToPath(import.meta.url));
 const toolkit = join(here, '..', '..');
+// Where live-result*.json files are written, and where replay reads live-result.json: the folder named by
+// PC_LIVE_RESULTS_DIR when set and non-empty, the corridor folder otherwise.
+const RESULTS_DIR = process.env.PC_LIVE_RESULTS_DIR || here;
 const TRACKER = process.env.PC_FX_TRACKER || join(toolkit, 'test-layerzero', 'deployments-leg', 'fx-corridor.json');
 const EXECUTE = process.argv.includes('--execute');
 const arg = (n, d) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : d; };
@@ -709,7 +714,7 @@ async function modeCompliant(c, { payerParty = c.vleiPayerParty, file = 'live-re
   }
   res.balances_after = readable(await readBalances(c));
   res.measured_at = new Date().toISOString();
-  writeFileSync(join(here, file), JSON.stringify(res, null, 2) + '\n');
+  writeFileSync(join(RESULTS_DIR, file), JSON.stringify(res, null, 2) + '\n');
   log(`written ${file} (issue : ${res.issue})`);
 }
 
@@ -777,7 +782,7 @@ async function modeRefusal(c) {
   const after = await readBalances(c);
   const same = ['payer_wEURX', 'adapter_lock_EURX', 'supply_wEURX_source', 'arrival_reserve_EURX', 'pool_EURX', 'pool_SGDX', 'composer_wEURX'].every((k) => before[k] === after[k]);
   res.balances_after = readable(after); res.no_funds_moved = same; res.measured_at = new Date().toISOString();
-  writeFileSync(join(here, 'live-result-refusal.json'), JSON.stringify(res, null, 2) + '\n');
+  writeFileSync(join(RESULTS_DIR, 'live-result-refusal.json'), JSON.stringify(res, null, 2) + '\n');
   log(`no funds moved: ${same} ; written live-result-refusal.json`);
   if (!same) process.exit(1);
 }
@@ -900,7 +905,7 @@ async function modeReturn(c) {
     if (keyRevoked) { const rOk = await restore(); res.legs.push({ leg: 'key-restoration', chain: 'arbitrum-sepolia', tx: rOk.hash, status: 'ok' }); }
   }
   res.balances_after = readable(await readBalances(c)); res.measured_at = new Date().toISOString();
-  writeFileSync(join(here, SANC ? 'live-result-return-sanctions-beneficiary.json' : 'live-result-return.json'), JSON.stringify(res, null, 2) + '\n');
+  writeFileSync(join(RESULTS_DIR, SANC ? 'live-result-return-sanctions-beneficiary.json' : 'live-result-return.json'), JSON.stringify(res, null, 2) + '\n');
   log(`written ${SANC ? 'live-result-return-sanctions-beneficiary.json' : 'live-result-return.json'}`);
 }
 
@@ -945,7 +950,7 @@ async function modeRefusalSanctions(c) {
   const after = await readBalances(c);
   const same = ['payer_wEURX', 'adapter_lock_EURX', 'supply_wEURX_source', 'arrival_reserve_EURX', 'pool_EURX', 'pool_SGDX', 'composer_wEURX'].every((k) => before[k] === after[k]);
   res.balances_after = readable(after); res.no_funds_moved = same; res.measured_at = new Date().toISOString();
-  writeFileSync(join(here, 'live-result-sanctions-refusal.json'), JSON.stringify(res, null, 2) + '\n');
+  writeFileSync(join(RESULTS_DIR, 'live-result-sanctions-refusal.json'), JSON.stringify(res, null, 2) + '\n');
   log(`no funds moved: ${same} ; written live-result-sanctions-refusal.json`);
   if (!same) process.exit(1);
 }
@@ -999,14 +1004,14 @@ async function modeRefusalBit(c) {
   const after = await readBalances(c);
   const same = KEY_BALANCES.every((k) => before[k] === after[k]);
   res.balances_after = readable(after); res.no_funds_moved = same; res.measured_at = new Date().toISOString();
-  writeFileSync(join(here, 'live-result-refusal-proof-forged.json'), JSON.stringify(res, null, 2) + '\n');
+  writeFileSync(join(RESULTS_DIR, 'live-result-refusal-proof-forged.json'), JSON.stringify(res, null, 2) + '\n');
   log(`gas used by the refusal: ${env.gas_used}; no funds moved: ${same}; written live-result-refusal-proof-forged.json`);
   if (!same) process.exit(1);
 }
 
 /** REPLAY: same uetr, same parties, same amount as the compliant pass (live-result.json), attestations and proofs regenerated for this binding. */
 async function modeReplay(c) {
-  const compliant = JSON.parse(readFileSync(join(here, 'live-result.json'), 'utf8'));
+  const compliant = JSON.parse(readFileSync(join(RESULTS_DIR, 'live-result.json'), 'utf8'));
   const uetr = compliant.uetr;
   if (!uetr || compliant.issue !== 'delivered') throw new Error('live-result.json does not carry a compliant delivered pass with its uetr');
   if (fmt(AMOUNT) !== compliant.amount_eur) throw new Error(`the amount (${fmt(AMOUNT)}) differs from the compliant pass (${compliant.amount_eur})`);
@@ -1032,7 +1037,7 @@ async function modeReplay(c) {
   const after = await readBalances(c);
   const same = KEY_BALANCES.every((k) => before[k] === after[k]);
   res.balances_after = readable(after); res.no_funds_moved = same; res.measured_at = new Date().toISOString();
-  writeFileSync(join(here, 'live-result-replay.json'), JSON.stringify(res, null, 2) + '\n');
+  writeFileSync(join(RESULTS_DIR, 'live-result-replay.json'), JSON.stringify(res, null, 2) + '\n');
   log(`gas used by the refusal: ${env.gas_used}; no funds moved: ${same}; written live-result-replay.json`);
   if (!same) process.exit(1);
 }
@@ -1078,7 +1083,7 @@ async function modeRefusalKeySource(c) {
   const after = await readBalances(c);
   const same = KEY_BALANCES.every((k) => before[k] === after[k]);
   res.balances_after = readable(after); res.no_funds_moved = same; res.key_restored = restored; res.measured_at = new Date().toISOString();
-  writeFileSync(join(here, 'live-result-refusal-key-source.json'), JSON.stringify(res, null, 2) + '\n');
+  writeFileSync(join(RESULTS_DIR, 'live-result-refusal-key-source.json'), JSON.stringify(res, null, 2) + '\n');
   log(`no funds moved: ${same} ; key restored: ${restored} ; written live-result-refusal-key-source.json`);
   if (!same || !restored) process.exit(1);
 }
@@ -1115,7 +1120,7 @@ async function modeRefusalSignatureSource(c) {
   const after = await readBalances(c);
   const same = KEY_BALANCES.every((k) => before[k] === after[k]);
   res.balances_after = readable(after); res.no_funds_moved = same; res.measured_at = new Date().toISOString();
-  writeFileSync(join(here, 'live-result-refusal-signature-source.json'), JSON.stringify(res, null, 2) + '\n');
+  writeFileSync(join(RESULTS_DIR, 'live-result-refusal-signature-source.json'), JSON.stringify(res, null, 2) + '\n');
   log(`gas used by the refusal: ${env.gas_used}; no funds moved: ${same}; written live-result-refusal-signature-source.json`);
   if (!same) process.exit(1);
 }
@@ -1158,7 +1163,7 @@ async function modeRefusalRootStale(c) {
   const after = await readBalances(c);
   const same = KEY_BALANCES.every((k) => before[k] === after[k]);
   res.balances_after = readable(after); res.no_funds_moved = same; res.measured_at = new Date().toISOString();
-  writeFileSync(join(here, 'live-result-refusal-root-stale.json'), JSON.stringify(res, null, 2) + '\n');
+  writeFileSync(join(RESULTS_DIR, 'live-result-refusal-root-stale.json'), JSON.stringify(res, null, 2) + '\n');
   log(`gas used by the refusal: ${env.gas_used}; no funds moved: ${same}; written live-result-refusal-root-stale.json`);
   if (!same) process.exit(1);
 }
@@ -1171,7 +1176,7 @@ function requireVlei(c) {
 function writeResult(file, res, expected) {
   res.expected_result = expected;
   res.measured_at = new Date().toISOString();
-  if (EXECUTE) { writeFileSync(join(here, file), JSON.stringify(res, null, 2) + '\n'); log(`written ${file}`); }
+  if (EXECUTE) { writeFileSync(join(RESULTS_DIR, file), JSON.stringify(res, null, 2) + '\n'); log(`written ${file}`); }
   else { log(JSON.stringify(res, null, 2)); log(`--dry : ${file} not written (this mode broadcasts nothing; --execute only writes the file)`); }
   if (!expected) { console.error(`${file}: UNEXPECTED result (see above)`); process.exit(1); }
 }

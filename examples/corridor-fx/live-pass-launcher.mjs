@@ -9,6 +9,10 @@
 // file by hand. One launcher: a second one that works would diverge. It plays on the tree it lives in (PC_ROOT
 // overrides). The pass lock is examples/corridor-fx/.live-pass.lock in the tree it plays, whatever archive folder its
 // environment names, so a pass started by hand and one started by the service on one tree exclude each other.
+// PC_LIVE_RESULTS_DIR names the folder holding the result files; unset or empty, the corridor folder
+// examples/corridor-fx. A folder outside the tree is never tracked by git: its files are copied before the pass,
+// archived under ARCHIVE/<timestamp>-<mode>/, and put back (restored by an atomic write, or removed when the pass
+// created them), and --keep leaves them there; a missing folder is refused with exit 69 before any pass runs.
 //
 // It CALLS examples/corridor-fx/live-pass.mjs and rewrites none of it. Order: guard (vLEI keystore on
 // the pinned root, one pass at a time), witnesses up, dry read, then --execute unless --dry (owner's choice of
@@ -27,6 +31,13 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 const ROOT = process.env.PC_ROOT || resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const TK = ROOT;
 const CFX = join(TK, 'examples', 'corridor-fx');
+// Where result files live: the folder named by PC_LIVE_RESULTS_DIR when set and non-empty, the corridor folder
+// otherwise; IN_TREE when both resolve to the same folder, so the tree's git rules apply.
+const RESULTS_DIR = resolve(process.env.PC_LIVE_RESULTS_DIR || CFX);
+const IN_TREE = RESULTS_DIR === resolve(CFX);
+// The runner children receive the folder the launcher resolved once against its own working directory, so a relative
+// PC_LIVE_RESULTS_DIR names the same folder to them as to the launcher; unset or empty keeps the inherited environment.
+const RUNNER_RESULTS_ENV = process.env.PC_LIVE_RESULTS_DIR ? { env: { ...process.env, PC_LIVE_RESULTS_DIR: RESULTS_DIR } } : {};
 const RUNNER = process.env.PC_LIVE_PASS_RUNNER || join(CFX, 'live-pass.mjs'); // override: a test double only
 const VLEI = join(TK, 'vlei');
 // the history of the result files a pass writes, nothing else
@@ -80,8 +91,8 @@ const rel = (f) => `examples/corridor-fx/${f}`;
 // entry at a result name (a symbolic link, whatever it points to, a FIFO, a directory, a socket) is never opened nor
 // written through, and is left as it is. An entry whose type cannot be read stays listed, for its read or its archive
 // to handle.
-const isResultFile = (f) => { try { return lstatSync(join(CFX, f)).isFile(); } catch { return true; } };
-const resultNames = () => readdirSync(CFX).filter((f) => /^live-result.*\.json$/.test(f));
+const isResultFile = (f) => { try { return lstatSync(join(RESULTS_DIR, f)).isFile(); } catch { return true; } };
+const resultNames = () => readdirSync(RESULTS_DIR).filter((f) => /^live-result.*\.json$/.test(f));
 const results = () => resultNames().filter(isResultFile);
 
 if (!existsSync(RUNNER)) {
@@ -289,6 +300,25 @@ try {
   finish({ mode, refused: `the pass lock (examples/corridor-fx/.live-pass.lock in the tree) cannot be taken: file system error ${e?.code || 'unknown'}` }, 69);
 }
 
+// State of the result files before the pass, to archive what the pass wrote and put them back. One that cannot be
+// read ends the launcher before anything is sent, its report naming the file system error and no path. An entry at a
+// result name that is not a regular file ends it too, named by its place in the tree: the runner would block or fail on
+// it after its sends.
+let before;
+let copies;
+try {
+  const odd = resultNames().find((f) => !isResultFile(f));
+  if (odd) finish({ mode, refused: `the result files in the tree cannot be read: ${rel(odd)} is not a regular file` }, 69);
+  before = new Map(results().map((f) => [f, statSync(join(RESULTS_DIR, f)).mtimeMs]));
+  // A folder outside the tree is never tracked by git: its files always keep a before-pass copy to put back.
+  copies = IN_TREE && IN_GIT ? null : new Map(results().map((f) => [f, readFileSync(join(RESULTS_DIR, f))]));
+} catch (e) {
+  finish({ mode, refused: `the result files in the tree cannot be read: file system error ${e?.code || 'unknown'}` }, 69);
+}
+// Dirty result paths in the tree are consulted only for results in the tree.
+const dirtyBefore = IN_TREE ? new Set(git('status', '--porcelain', '--', 'examples/corridor-fx').stdout
+  .split('\n').filter(Boolean).map((l) => l.slice(3).trim())) : new Set();
+
 // The witnesses must serve the keystore whose root the policies pin; another root fails at the attester, later and less clearly.
 const readJson = (f) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return null; } };
 // Each root through the checked read: anything but a regular file of JSON (a FIFO, fed or not) gives no root, at once.
@@ -336,23 +366,6 @@ if (bindEnds.length) {
   say(`wallet bindings valid until ${new Date(end).toISOString()}${end - Date.now() < SOON_MS ? ', less than 48 h left: renew with attester.mjs bind' : ''}`);
 }
 
-// State of the result files before the pass, to archive what the pass wrote and put the tree back. One that cannot be
-// read ends the launcher before anything is sent, its report naming the file system error and no path. An entry at a
-// result name that is not a regular file ends it too, named by its place in the tree: the runner would block or fail on
-// it after its sends.
-let before;
-let copies;
-try {
-  const odd = resultNames().find((f) => !isResultFile(f));
-  if (odd) finish({ mode, refused: `the result files in the tree cannot be read: ${rel(odd)} is not a regular file` }, 69);
-  before = new Map(results().map((f) => [f, statSync(join(CFX, f)).mtimeMs]));
-  copies = IN_GIT ? null : new Map(results().map((f) => [f, readFileSync(join(CFX, f))]));
-} catch (e) {
-  finish({ mode, refused: `the result files in the tree cannot be read: file system error ${e?.code || 'unknown'}` }, 69);
-}
-const dirtyBefore = new Set(git('status', '--porcelain', '--', 'examples/corridor-fx').stdout
-  .split('\n').filter(Boolean).map((l) => l.slice(3).trim()));
-
 // Start position (owner, 2026-11-06: "always fund it at the start, after a reset to the initial position; I will not
 // think of adding funds"): the corridor reset (beneficiary wSGDX to zero, arrival reserve, payer
 // wrapped, pools read against the reference), then `funds` (the plain EURX the pass wraps itself, the reserve for a
@@ -381,7 +394,7 @@ if (!NO_START.has(mode) && !flag('--dry')) {
     await startStep('reset', 'node', [join(CFX, 'reset.mjs'), '--execute'], { cwd: TK });
   }
   say(`start position 2/2: funds --execute${amount ? ` --amount ${amount}` : ''}`);
-  await startStep('funds', 'node', [RUNNER, 'funds', ...(amount ? ['--amount', amount] : []), '--execute'], { cwd: TK });
+  await startStep('funds', 'node', [RUNNER, 'funds', ...(amount ? ['--amount', amount] : []), '--execute'], { cwd: TK, ...RUNNER_RESULTS_ENV });
 }
 
 /** Pending nonces of the tracker's payer and beneficiary on both chains, the highest any RPC of the corridor's public
@@ -410,11 +423,11 @@ async function nonces() {
 const sentNothing = (a, b) => Object.keys(a).length === 4 && Object.keys(a).every((k) => a[k] !== null && a[k] === b[k]);
 
 say(`dry read: ${modeArgs.join(' ')}`);
-const dry = spawnSync('node', [RUNNER, ...modeArgs], { cwd: TK, stdio: 'inherit' });
+const dry = spawnSync('node', [RUNNER, ...modeArgs], { cwd: TK, stdio: 'inherit', ...RUNNER_RESULTS_ENV });
 if (dry.status !== 0) finish({ mode, executed: false, stage: 'dry', exit: dry.status }, dry.status ?? 1);
 if (flag('--dry')) finish({ mode, executed: false, stage: 'dry', exit: 0 }, 0);
 
-const execute = () => spawnSync('node', [RUNNER, ...modeArgs, '--execute'], { cwd: TK, stdio: 'inherit' });
+const execute = () => spawnSync('node', [RUNNER, ...modeArgs, '--execute'], { cwd: TK, stdio: 'inherit', ...RUNNER_RESULTS_ENV });
 const witness = RETRY_MODES.has(mode) ? await nonces() : null;
 say(`broadcast: ${modeArgs.join(' ')} --execute`);
 let run = execute();
@@ -439,7 +452,7 @@ let written = [];
 try {
   written = results().filter((f) => {
     if (!before.has(f)) return true;
-    try { return statSync(join(CFX, f)).mtimeMs !== before.get(f); } catch { return true; }
+    try { return statSync(join(RESULTS_DIR, f)).mtimeMs !== before.get(f); } catch { return true; }
   });
 } catch (e) {
   archiveError = `file system error ${e?.code || 'unknown'}`;
@@ -455,7 +468,7 @@ if (written.length) {
 }
 const copied = (f) => {
   if (!folderMade) return false;
-  try { copyFileSync(join(CFX, f), join(dir, f)); return true; } catch (e) {
+  try { copyFileSync(join(RESULTS_DIR, f), join(dir, f)); return true; } catch (e) {
     archiveError ??= `file system error ${e?.code || 'unknown'}`;
     return false;
   }
@@ -464,13 +477,13 @@ const copied = (f) => {
 // (its archive copy kept) and is listed in left_in_tree; the report names the first code, no path.
 let putBackError = null;
 const notPutBack = [];
-// Outside git a kept copy is written to a new temporary file in the corridor folder (a leading dot: neither a result
-// nor a lock name), given the result file's mode, and renamed over the result file only once written whole. On any
-// failure the temporary file is removed and the result file stays as the pass wrote it.
+// A kept copy is written to a new temporary file in the results folder (a leading dot: neither a result nor a lock
+// name), given the result file's mode, and renamed over the result file only once written whole. On any failure the
+// temporary file is removed and the result file stays as the pass wrote it.
 const writeBack = (f) => {
-  const path = join(CFX, f);
+  const path = join(RESULTS_DIR, f);
   const mode = lstatSync(path).mode & 0o7777;
-  const tmp = join(CFX, `.live-result-put-back-${process.pid}-${randomUUID()}.tmp`);
+  const tmp = join(RESULTS_DIR, `.live-result-put-back-${process.pid}-${randomUUID()}.tmp`);
   let fd = null;
   let made = false;
   try {
@@ -489,9 +502,11 @@ const writeBack = (f) => {
 };
 const putBack = (f) => {
   try {
-    if (!IN_GIT) { if (copies.has(f)) writeBack(f); else rmSync(join(CFX, f)); return true; }
+    // A results folder outside the tree is never tracked by git: restore a pre-existing file from its copy, remove a
+    // file the pass created. In the tree, out of git the copy restores the file, in git a tracked file is checked out.
+    if (!IN_TREE || !IN_GIT) { if (copies.has(f)) writeBack(f); else rmSync(join(RESULTS_DIR, f)); return true; }
     if (git('ls-files', '--error-unmatch', '--', rel(f)).status === 0) git('checkout', '--', rel(f));
-    else rmSync(join(CFX, f));
+    else rmSync(join(RESULTS_DIR, f));
     return true;
   } catch (e) {
     putBackError ??= `file system error ${e?.code || 'unknown'}`;
@@ -501,7 +516,7 @@ const putBack = (f) => {
 for (const f of written) {
   if (!copied(f)) { notArchived.push(f); leftInTree.push(rel(f)); continue; }
   archived.push(join(dir, f));
-  if (flag('--keep') || dirtyBefore.has(rel(f))) { leftInTree.push(rel(f)); continue; }
+  if (flag('--keep') || (IN_TREE && dirtyBefore.has(rel(f)))) { leftInTree.push(rel(f)); continue; }
   if (!putBack(f)) { notPutBack.push(f); leftInTree.push(rel(f)); }
 }
 
@@ -520,7 +535,7 @@ const walk = (o) => {
 };
 archived.forEach((f) => walk(readJson(f)));
 // a file not archived is read where the pass wrote it, through the checked read
-notArchived.forEach((f) => walk(readRegularJson(join(CFX, f))));
+notArchived.forEach((f) => walk(readRegularJson(join(RESULTS_DIR, f))));
 if (notArchived.length) say(`the archive failed (${archiveError}): ${notArchived.map(rel).join(', ')} left in the tree as the pass wrote it`);
 if (putBackError) say(`the put-back failed (${putBackError}): ${notPutBack.map(rel).join(', ')} left in the tree, archive copy kept`);
 if (txs.length && existsSync(ORES)) {
