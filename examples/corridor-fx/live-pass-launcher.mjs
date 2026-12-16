@@ -16,7 +16,7 @@
 // outside it, then put back to their state before the pass (--keep leaves them in the tree).
 // Last stdout line, the seam with the chat and the map page: PC_LIVE_PASS={json}.
 // Exit: the runner's code; 64 usage or a mode the runner does not list; 69 runner, vLEI ecosystem, archive folder,
-// pass lock or the tree's result files unusable here; 75 another pass is running.
+// pass lock, wallet bindings or the tree's result files unusable here; 75 another pass is running.
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync, mkdirSync, copyFileSync, rmSync, writeFileSync, openSync, fstatSync, closeSync, unlinkSync, linkSync, lstatSync, accessSync, constants } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -298,9 +298,16 @@ if (g?.read?.length) {
   const end = Math.min(...g.read.map((l) => Number(l.publishedAt) * 1000)) + MAX_ROOT_AGE_MS;
   say(`sanctions root SAN01 version ${g.read[0].listVersion} valid until ${new Date(end).toISOString()}${end - Date.now() < SOON_MS ? ', less than 48 h left: republish' : ''}`);
 }
+// Each binding through the checked read: an entry that is not a regular file, or gone, gives no date, at once. A
+// folder or file that cannot be read ends the launcher before anything is sent, its report naming the code, no path.
 const bindingsDir = join(VLEI, 'sorties', 'liaisons');
-const bindEnds = readdirSync(bindingsDir).filter((f) => f.startsWith('fi-'))
-  .map((f) => Number((readFileSync(join(bindingsDir, f), 'utf8').match(/"validUntil":\s*(\d+)/) || [])[1]) * 1000).filter(Boolean);
+let bindEnds = [];
+try {
+  bindEnds = readdirSync(bindingsDir).filter((f) => f.startsWith('fi-')).map((f) => readRegular(join(bindingsDir, f)))
+    .map((r) => (r?.regular ? Number((r.text.match(/"validUntil":\s*(\d+)/) || [])[1]) * 1000 : 0)).filter(Boolean);
+} catch (e) {
+  finish({ mode, refused: `the wallet bindings cannot be read: file system error ${e?.code || 'unknown'}` }, 69);
+}
 if (bindEnds.length) {
   const end = Math.min(...bindEnds);
   say(`wallet bindings valid until ${new Date(end).toISOString()}${end - Date.now() < SOON_MS ? ', less than 48 h left: renew with attester.mjs bind' : ''}`);
