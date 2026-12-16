@@ -24,6 +24,17 @@ function gitRun(args) {
   return spawnSync(git, [...GIT_OVERRIDES, ...args], { env, stdio: 'ignore' });
 }
 
+/** True when a variable's NAME looks like a key value pasted in its place: hexadecimal digits only, 32 or more, any
+ *  case, with or without a leading 0x or 0X. Such a NAME is refused and never shown. */
+export function looksLikeKey(name) {
+  return typeof name === 'string' && /^(0[xX])?[0-9a-fA-F]{32,}$/.test(name);
+}
+
+/** True when a variable's NAME may be shown in an error: upper case letters, digits and _, and not a key value. */
+export function isShowableName(name) {
+  return typeof name === 'string' && /^[A-Z0-9_]+$/.test(name) && !looksLikeKey(name);
+}
+
 /** Reads `NAME` in `FILE` for `--key-from FILE:NAME`. Trust rule C: FILE is a regular file of this user, mode 600, not a
  *  link, and ignored by git when it lies in this tree. The value is returned, never printed, and an error names the
  *  variable only.  */
@@ -31,7 +42,8 @@ export function cleDepuis(spec) {
   const i = spec.lastIndexOf(':');
   if (i < 1) throw new Error('--key-from expected: FILE:NAME');
   const file = spec.slice(0, i), name = spec.slice(i + 1);
-  if (!/^[A-Z0-9_]+$/.test(name)) throw new Error('--key-from: the NAME is upper case letters, digits and _');
+  if (looksLikeKey(name)) throw new Error("--key-from: the NAME looks like a key value, not a variable's name; it is not shown");
+  if (!isShowableName(name)) throw new Error('--key-from: the NAME is upper case letters, digits and _');
   const s = lstatSync(file);
   if (!s.isFile()) throw new Error(`--key-from: ${file} is not a regular file (a link is refused)`);
   if (typeof process.getuid === 'function' && s.uid !== process.getuid()) throw new Error(`--key-from: ${file} is not this user's`);

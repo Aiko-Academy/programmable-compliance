@@ -23,7 +23,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { cleDepuis } from '../../examples/corridor-fx/key-file.mjs';
+import { cleDepuis, looksLikeKey, isShowableName } from '../../examples/corridor-fx/key-file.mjs';
 import { Wallet, SigningKey, keccak256, toUtf8Bytes, hexlify, parseUnits, formatUnits, verifyMessage, getAddress, ZeroHash } from 'ethers';
 
 const ICI = dirname(fileURLToPath(import.meta.url));
@@ -251,6 +251,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   if (cmd === 'bind') {
     const nomCle = arg('evm-key');
     const depuis = arg('key-from');
+    if (!depuis && nomCle !== undefined && !isShowableName(nomCle)) {
+      throw new Error(looksLikeKey(nomCle)
+        ? "EVM key not found: the name given looks like a key value, not a variable's name; it is not shown; give --key-from FILE:NAME"
+        : "EVM key not found: the name given is not a variable's name (upper case letters, digits and _); it is not shown; give --key-from FILE:NAME");
+    }
     const cle = depuis ? cleDepuis(depuis) : process.env[nomCle];
     if (!cle) throw new Error(`EVM key ${nomCle} absent from the environment; give --key-from FILE:NAME`);
     console.log(JSON.stringify(lier(nom, chain, cle), null, 2));
