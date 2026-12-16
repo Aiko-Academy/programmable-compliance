@@ -114,6 +114,61 @@ test('any other message keeps its text, its URLs and IPv4 addresses removed', ()
   assert.equal(publicError(e), 'tracker read at <url> from <address> and <address> failed');
 });
 
+// Unit SI (Spec 1): the scrub blanks an IPv6 address like an IPv4 one, in the bracketed forms (an optional port, inside
+// a URL or on its own) and in the bracketless form (two or more colon runs of hex groups); documentation addresses only
+// (RFC 3849 2001:db8::/32, and the loopback ::1).
+const V6_SHAPES: Array<{ label: string; message: string; words: string[] }> = [
+  { label: 'bracketed host in a URL', message: 'connect to http://[2001:db8::1]:8545 failed', words: ['connect', 'failed'] },
+  { label: 'bracketed address with a port', message: 'listen on [::1]:8545 refused', words: ['listen', 'refused'] },
+  { label: 'bracketless address', message: 'route via 2001:db8::1 timed out', words: ['route', 'timed out'] },
+  { label: 'IPv4 mapped in v6', message: 'peer ::ffff:192.0.2.1 down', words: ['peer', 'down'] },
+  { label: 'address glued after a colon', message: 'host:2001:db8::1 unreachable', words: ['host', 'unreachable'] },
+  { label: 'address glued after a dot', message: 'via gateway.2001:db8::2 failed', words: ['gateway', 'failed'] },
+  { label: 'hex-only label before the dot', message: 'via abc.2001:db8::1 failed', words: ['via', 'failed'] },
+  { label: 'hex-only word before the colon', message: 'via deadbeef:2001:db8::1 failed', words: ['via', 'failed'] },
+];
+for (const { label, message, words } of V6_SHAPES) {
+  test(`publicError: an IPv6 address (${label}) is blanked, its words kept`, () => {
+    const out = publicError(new Error(message));
+    assert.ok(!out.includes('db8'), `no documentation address: ${out}`);
+    assert.ok(!out.includes('::'), `no colon run of the address left: ${out}`);
+    assert.ok(!out.includes('2001:db8::1'), `no whole address: ${out}`);
+    // pinned by the brief's contract: "the failure words stay"
+    assert.ok(words.every((w) => out.includes(w)), `the words stay (${words.join(', ')}): ${out}`);
+    // pinned by the brief's contract: "no IPv6 address reaches an output"; the v6 pattern blanks the whole span, so the
+    // embedded IPv4 is gone with it (the brief: "192.0.2.1 alone must not survive either").
+    assert.ok(!out.includes('192.0.2.1'), `no embedded IPv4 survives: ${out}`);
+    // pinned by the brief's fact row, scoped: "the log line's URL part removal gains no bracketless form (none of its
+    // inputs can carry one)", and by public-error.ts logLine keeping the URL's host. So the bracketless case pins only
+    // the body (above); the log-line pin below holds for the bracketed and mapped forms, whose address is a whole span
+    // the scrub owns. The exact marker a writer leaves in a URL (the URL whole, or <url>, or <address> for the host) is
+    // the writer's: the body pin above already proves the scrub blanks the span, so no exact string is demanded here.
+    if (label !== 'bracketless address') {
+      const { lines } = stderrDuring(() => publicError(new Error(message)));
+      assert.ok(!lines.includes('db8') && !lines.includes('192.0.2.1'), `the log line carries no address: ${lines}`);
+    }
+  });
+}
+
+test('publicError: a bracketless IPv6 leaves no bare ::1 token, with its words kept', () => {
+  const out = publicError(new Error('route via 2001:db8::1 timed out'));
+  // pinned by the brief's contract: "absence of the address and of a bare ::1 token is the pin"; the output is not
+  // asserted beyond that (a writer may blank the whole span or rewrite it).
+  assert.ok(!out.includes('2001:db8::1'), `the address absent: ${out}`);
+  assert.ok(!out.includes('::1'), `no bare ::1 token: ${out}`);
+  assert.ok(out.includes('route') && out.includes('timed out'), `the words stay: ${out}`);
+});
+
+test('publicError: a v4-mapped IPv6 after a hex-only dot label is blanked with its IPv4 tail', () => {
+  const out = publicError(new Error('via abc.::ffff:192.0.2.1 failed'));
+  assert.equal(out, 'via abc.<address> failed', 'the whole mapped address is one <address>, no trailing octets');
+});
+
+test('publicError: ordinary colon text is left unchanged (time, ratio, version, C++ scope)', () => {
+  const text = 'time 12:30:45, ratio 1:2, version 2:3, std::vector';
+  assert.equal(publicError(new Error(text)), text, 'no address-like colon run is altered');
+});
+
 test('the service log gets one line with the code and the RPC\'s origin, never the key in its path', async () => {
   const key = canary();
   const { e, port } = await rpc401(key);

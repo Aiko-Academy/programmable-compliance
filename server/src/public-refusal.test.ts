@@ -121,6 +121,13 @@ function assertNoHostData(text: string, label: string) {
   assert.doesNotMatch(text, /[A-Za-z][A-Za-z0-9+.-]*:\/\//, `${label}: no URL`);
   assert.doesNotMatch(text, /\b(?:\d{1,3}\.){3}\d{1,3}\b/, `${label}: no IPv4 address`);
 }
+/** No IPv6 address in `text`, whole or in part (unit SI: the documentation range RFC 3849, and the loopback ::1). */
+function assertNoV6Address(text: string, label: string) {
+  assert.ok(!text.includes('db8'), `${label}: no documentation address`);
+  assert.ok(!text.includes('::'), `${label}: no colon run of an address left`);
+  assert.ok(!text.includes('2001:db8::1'), `${label}: no whole address`);
+  assert.ok(!text.includes('192.0.2.1'), `${label}: no IPv4 embedded in v6 survives the v6 span`);
+}
 
 // ---------- publicRefusal ----------
 
@@ -175,6 +182,55 @@ test('a text another service composed keeps its words, its URLs and IPv4 address
   const { value: v2, lines } = await stderrDuring(() => publicText('TRAVEL_RULE FAIL for the FR participant'));
   assert.equal(v2, 'TRAVEL_RULE FAIL for the FR participant');
   assert.equal(lines, '', 'nothing logged for a text sent unchanged');
+});
+
+// ---------- unit SI: an IPv6 address reaches nothing public ----------
+// The four shapes of the brief's contract, through publicRefusal and publicText; documentation addresses (RFC 3849
+// 2001:db8::/32, the loopback ::1). The property is the pin (the address absent), not a demanded marker; on the three
+// bracketed or URL cases the scrubbed text equals the message with the address span replaced, pinned by the brief's
+// contract ("the output equals the text with the address span replaced"); the bracketless case pins absence only, per
+// the brief ("a writer may blank the whole span or rewrite it").
+const V6_SHAPES: Array<{ label: string; message: string; words: string[]; scrubbed?: string }> = [
+  { label: 'bracketed host in a URL', message: 'connect to http://[2001:db8::1]:8545 failed', words: ['connect', 'failed'], scrubbed: 'connect to <url> failed' },
+  { label: 'bracketed address with a port', message: 'listen on [::1]:8545 refused', words: ['listen', 'refused'], scrubbed: 'listen on <address> refused' },
+  { label: 'bracketless address', message: 'route via 2001:db8::1 timed out', words: ['route', 'timed out'] },
+  { label: 'IPv4 mapped in v6', message: 'peer ::ffff:192.0.2.1 down', words: ['peer', 'down'], scrubbed: 'peer <address> down' },
+];
+for (const { label, message, words, scrubbed } of V6_SHAPES) {
+  test(`publicRefusal: an IPv6 address (${label}) reaches no reason, its words kept`, async () => {
+    const { value } = await stderrDuring(() => publicRefusal(new Error(message)));
+    assertNoV6Address(value.reason, `publicRefusal (${label})`);
+    // pinned by the brief's contract: "the failure words stay".
+    for (const w of words) assert.ok(value.reason.includes(w), `the words stay: ${value.reason}`);
+    if (scrubbed !== undefined) assert.equal(value.reason, scrubbed, `the text with the span replaced: ${value.reason}`);
+    else assert.ok(!value.reason.includes('::1'), `no bare ::1 token: ${value.reason}`); // pinned by the brief's contract
+  });
+  test(`publicText: an IPv6 address (${label}) reaches no text, its words kept`, async () => {
+    const { value } = await stderrDuring(() => publicText(message));
+    assertNoV6Address(value, `publicText (${label})`);
+    for (const w of words) assert.ok(value.includes(w), `the words stay: ${value}`); // pinned by the brief's contract
+    if (scrubbed !== undefined) assert.equal(value, scrubbed, `the text with the span replaced: ${value}`);
+    else assert.ok(!value.includes('::1'), `no bare ::1 token: ${value}`); // pinned by the brief's contract
+  });
+}
+
+// An RPC that answers an error message holding a bracketed IPv6 URL: an error thrown by the RPC, the shape the canary
+// fixtures above already stand in (a real local server, a real ethers error), never a literal standing alone.
+const V6_URL = `http://[2001:db8::1]:${node.port}/v2/${KEY}`; // built in a variable: the body shape carries brackets
+const v6RpcError = await serve((_q, r) => json(r, 200, { jsonrpc: '2.0', id: 1, error: { code: -32000, message: `RPC connect to ${V6_URL} failed` } }));
+after(() => { v6RpcError.stop(); });
+test('an RPC whose error message holds a bracketed IPv6 URL: no address in the body or the log line', async () => {
+  const e = await new JsonRpcProvider(`http://127.0.0.1:${v6RpcError.port}`, 560048, { staticNetwork: true }).getBlockNumber()
+    .then(() => null, (x: unknown) => x as Error);
+  assert.ok(e && e.message.includes('2001:db8::1'), 'the fixture carries the address in its message, as an RPC error builds it');
+  const { value, lines } = await stderrDuring(() => publicRefusal(e));
+  assertNoV6Address(value.reason, 'body of the RPC v6 error');
+  // pinned by the brief's fact row ("the log line's URL part removal gains no bracketless form", the bracketed form's
+  // port part kept by URL_PARTS_RE) and by the brief's contract ("no IPv6 address reaches an output"): a whole bracketed
+  // address span is the scrub's, so the log line of the same message holds no address; the marker a writer leaves in
+  // the URL is the writer's, no exact string demanded.
+  assert.ok(!lines.includes('db8') && !lines.includes('2001:db8::1'), `the log line carries no address: ${lines}`);
+  assert.ok(!value.reason.includes(KEY) && !lines.includes(KEY), 'never the key');
 });
 
 // ---------- the settlement node client ----------
