@@ -29,7 +29,7 @@ import { inspect } from 'node:util';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
 
-/** The header's only text when the journal cannot be read (NEED.md lead ruling, from the owner's answer of 19:35 UTC). */
+/** The header's only text when the journal cannot be read, whatever the error says (the detail goes to the log). */
 const FIXED_TEXT = 'the chain journal could not be read (the detail is in the service log)';
 /** A request that does not answer within this bound never will: the handler threw. */
 const ANSWER_MS = 4000;
@@ -160,12 +160,12 @@ for (const s of FAILURES) {
           ...(s.logPinned ? { markerInAConsoleLine: o.logs.some((l) => l.includes(w.marker)) } : {}),
         },
         {
-          answered: true, status: 200, // NEED.md spec 1: the route always answers, with the service's own records
+          answered: true, status: 200, // the route always answers, with the service's own records
           bodyIsTheRecords: true, // policy-manager.ts:39-46 (kept: JSON array, or CSV with its header line)
-          journalError: FIXED_TEXT, // NEED.md spec 1 and the lead ruling on the fixed text
-          markerInAHeader: false, // NEED.md spec 1: no part of the message in any header
-          unhandledRejections: 0, // NEED.md spec 1: no unhandled rejection
-          ...(s.logPinned ? { markerInAConsoleLine: true } : {}), // NEED.md spec 2: the detail reaches the service log
+          journalError: FIXED_TEXT, // the header is the fixed text, whatever the error says
+          markerInAHeader: false, // no part of the message in any header
+          unhandledRejections: 0, // no unhandled rejection
+          ...(s.logPinned ? { markerInAConsoleLine: true } : {}), // the detail reaches the service log
         },
       );
     });
@@ -174,7 +174,7 @@ for (const s of FAILURES) {
 
 test('GET /api/records with the journal reading: answers 200 with no x-journal-error header', async () => {
   const o = await call('/api/records');
-  // NEED.md spec 3 (kept from policy-manager.ts:38: the header is set only in the catch)
+  // what stays (policy-manager.ts:38: the header is set only in the catch): a journal that reads sets none
   assert.deepEqual({ answered: o.answered, status: o.status, journalError: o.journalError, unhandledRejections: o.rejected }, { answered: true, status: 200, journalError: null, unhandledRejections: 0 });
 });
 
@@ -182,6 +182,6 @@ test('GET /api/records?id=... with a malformed tracker named with a line feed: t
   const w = FAILURES[0].arrange();
   let o: Awaited<ReturnType<typeof call>>;
   try { o = await call('/api/records?id=GMRA-UNIT-XH-0001'); } finally { w.undo(); }
-  // NEED.md spec 3 (kept from policy-manager.ts:38: `if (!id)`)
+  // what stays (policy-manager.ts:38: `if (!id)`): with an id the journal is not read, so no header
   assert.deepEqual({ answered: o.answered, status: o.status, journalError: o.journalError, unhandledRejections: o.rejected }, { answered: true, status: 200, journalError: null, unhandledRejections: 0 });
 });

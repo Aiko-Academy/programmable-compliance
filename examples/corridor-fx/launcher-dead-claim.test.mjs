@@ -38,11 +38,11 @@ const USAGE = 'usage : funds|compliant|theft [--amount N] [--execute]';
 const KILL_AFTER_MS = 10000;
 /** How long a launcher of the interleaving test may take to pause, end or reach its dry read. */
 const SETTLE_MS = 15000;
-// The refusal when another pass holds the claim or took the lock first (unit LR, live-pass-launcher.mjs:130, kept).
+// The refusal when another pass holds the claim or took the lock first (the launcher's LOCK_TAKEN_FIRST, kept).
 const LOCK_TAKEN_FIRST = 'another pass took the lock first';
 /** The pass lock's name in the tree's corridor folder; its claims and private names start with it. */
 const LOCK_NAME = '.live-pass.lock';
-/** Ten minutes: far beyond the 60 s after which a claim is dead whatever its pid (DC/NEED.md Spec 3). */
+/** Ten minutes: far beyond the 60 s after which a claim is dead whatever its pid (the launcher's CLAIM_MAX_AGE_MS). */
 const OLD_S = 600;
 
 /** PATH and HOME only, node's folder first: no key, no RPC URL, no operator variable reaches a child. */
@@ -166,7 +166,7 @@ test('a claim on the stale lock whose claimant died: taken over in the same pass
   writeFileSync(tree.lock, String(deadPid()));
   writeClaim(claimOn(tree, tree.lock), deadPid());
   const out = launch(tree, ['compliant', '--dry']);
-  assertDryPass(tree, out, 'dead claim'); // DC/NEED.md Spec 2: the pass that finds a dead claim plays
+  assertDryPass(tree, out, 'dead claim'); // the pass that finds a dead claim takes it over and plays
   assert.deepEqual(lockEntries(tree), [], 'no claim and no private file left in the corridor folder'); // Spec 6
 });
 
@@ -184,7 +184,7 @@ test('a claim dated ten minutes in the future whose pid is live (a clock stepped
   writeFileSync(tree.lock, String(deadPid()));
   writeClaim(claimOn(tree, tree.lock), process.pid, -OLD_S); // this test's own pid: live; the mtime ten minutes ahead
   const out = launch(tree, ['compliant', '--dry']);
-  assertDryPass(tree, out, 'claim dated in the future, live pid'); // CS/NEED.md Spec 1: 60 s ahead or more is dead
+  assertDryPass(tree, out, 'claim dated in the future, live pid'); // 60 s ahead or more is dead whatever its pid
   assert.deepEqual(lockEntries(tree), [], 'no claim and no private file left in the corridor folder'); // DC Spec 6
 });
 
@@ -195,7 +195,7 @@ test('a claim dated 30 s in the future holding a live pid: still live, exit 75, 
   writeClaim(claim, process.pid, -30); // a clock stepped back 30 s while its claimant holds it: the claimant may be alive
   const before = identity(claim);
   const out = launch(tree, ['compliant', '--dry']);
-  assertTakenFirst(out, 'claim 30 s ahead'); // CS/NEED.md Spec 2 (round 1)
+  assertTakenFirst(out, 'claim 30 s ahead'); // less than 60 s ahead with a live pid: its claimant may be alive, 75
   assert.equal(identity(claim), before, 'the claim is the same file'); // CS Spec 2: left unchanged
 });
 
@@ -220,7 +220,7 @@ test('a young claim holding a live pid: exit 75, the claim and the stale lock le
   writeClaim(claim, process.pid);
   const before = identity(claim);
   const out = launch(tree, ['compliant', '--dry']);
-  assertTakenFirst(out, 'young live claim'); // Spec 3: a live claim gives 75 (live-pass-launcher.mjs:218, kept)
+  assertTakenFirst(out, 'young live claim'); // a live claim gives 75 (claimLive, then LOCK_TAKEN_FIRST, kept)
   assert.equal(identity(claim), before, 'the claim is the same file'); // Spec 3: left unchanged
   assert.equal(readFileSync(claim, 'utf8'), String(process.pid), 'the claim keeps its pid'); // Spec 3
   assert.equal(readFileSync(tree.lock, 'utf8'), stale, 'the stale lock is left as it was'); // Spec 1: only the claim holder removes it
@@ -246,8 +246,8 @@ test('a claim path holding a directory: exit 75, the directory left in place (LR
   const claim = claimOn(tree, tree.lock);
   mkdirSync(claim);
   const out = launch(tree, ['compliant', '--dry']);
-  assertTakenFirst(out, 'directory at the claim path'); // DC/NEED.md out of scope: a non-regular claim keeps LR's 75
-  assert.ok(statSync(claim).isDirectory(), 'the directory is left in place'); // live-pass-launcher.mjs:163, kept
+  assertTakenFirst(out, 'directory at the claim path'); // a claim that is not a regular file is never taken over: 75
+  assert.ok(statSync(claim).isDirectory(), 'the directory is left in place'); // takeDeadClaim removes no such entry
 });
 
 test('a dead claim on another entry (not the lock read): left untouched, the pass plays', (t) => {

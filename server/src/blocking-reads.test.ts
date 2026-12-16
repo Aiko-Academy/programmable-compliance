@@ -160,7 +160,7 @@ test('corridorSource() with PC_FX_TRACKER at a FIFO with no writer: null, prompt
   makeFifo(f);
   process.env.PC_FX_TRACKER = f;
   const o = await blockingCall(f, () => corridorSource());
-  // NEED.md spec 1 and the lead ruling: a non-regular tracker reads as null (livre.ts:182's failure value), at once
+  // a tracker that is not a regular file reads as null (livre.ts:182's failure value), at once
   assert.deepEqual(o, { value: null, threw: false, prompt: true, lastResortWriterActed: false });
 });
 
@@ -170,7 +170,7 @@ test('corridorSource() with PC_FX_TRACKER at a FIFO fed a well-formed tracker by
   const fed = fedFifo(f, content);
   process.env.PC_FX_TRACKER = f;
   const o = await blockingCall(f, () => corridorSource(), { ...fed, content });
-  // NEED.md spec 1: the book never adopts a tracker from a FIFO
+  // the book never adopts a tracker from a FIFO, even one fed a well-formed tracker
   assert.deepEqual(o, { value: null, threw: false, prompt: true, lastResortWriterActed: false, nothingTakenFromTheFifo: true });
 });
 
@@ -182,7 +182,7 @@ test('corridorSource() with PC_FX_TRACKER a link to a FIFO with no writer: null,
   symlinkSync(target, f);
   process.env.PC_FX_TRACKER = f;
   const o = await blockingCall(target, () => corridorSource());
-  // NEED.md spec 1 (a link is followed to the FIFO, which is refused as not a regular file)
+  // a link is followed to the FIFO, which is refused as not a regular file
   assert.deepEqual(o, { value: null, threw: false, prompt: true, lastResortWriterActed: false });
 });
 
@@ -193,7 +193,7 @@ test('corridorSource() what stays: a regular well-formed tracker is read (payer 
   const malformed = join(d, 'malformed.json'); writeFileSync(malformed, '{ not json');
   const dir = join(d, 'dir.json'); mkdirSync(dir);
   const seen = (p: string) => { process.env.PC_FX_TRACKER = p; return corridorSource(); };
-  // NEED.md spec 4 (kept from livre.ts:180-187)
+  // what stays (livre.ts:180-187): a regular tracker is read; a missing, malformed or directory tracker is null
   assert.deepEqual(
     { regular: seen(regular), missing: seen(join(d, 'missing.json')), malformed: seen(malformed), directory: seen(dir) },
     { regular: { tracer: JSON.parse(text), payer: null }, missing: null, malformed: null, directory: null },
@@ -218,7 +218,7 @@ for (const which of ['state', 'pinned'] as const) {
     const aid = rootAid();
     if (which === 'state') { makeFifo(state); writeFileSync(pinned, JSON.stringify({ rootAid: aid })); } else { writeFileSync(state, JSON.stringify({ aids: { racine: aid } })); makeFifo(pinned); }
     const o = await blockingCall(which === 'state' ? state : pinned, () => lzUnavailable(h));
-    // NEED.md spec 2 and the lead ruling (lz-pass.ts:110's refusal when a root cannot be read)
+    // a root at a FIFO is a root that cannot be read: lz-pass.ts:110's refusal, at once
     assert.deepEqual(o, { value: NOT_PINNED, threw: false, prompt: true, lastResortWriterActed: false });
   });
   test(`lzUnavailable() with ${label} at a FIFO fed the pinned root by a writer that keeps it open: the pinned-root refusal, promptly, nothing taken`, { skip: FIFO_SKIP, timeout: 120_000 }, async () => {
@@ -228,7 +228,7 @@ for (const which of ['state', 'pinned'] as const) {
     let fed: { readEnd: number; writeEnd: number };
     if (which === 'state') { fed = fedFifo(state, content); writeFileSync(pinned, JSON.stringify({ rootAid: aid })); } else { writeFileSync(state, JSON.stringify({ aids: { racine: aid } })); fed = fedFifo(pinned, content); }
     const o = await blockingCall(which === 'state' ? state : pinned, () => lzUnavailable(h), { ...fed, content });
-    // NEED.md spec 2: the pass check never adopts a root from a FIFO
+    // the pass check never adopts a root from a FIFO, even one fed the pinned root
     assert.deepEqual(o, { value: NOT_PINNED, threw: false, prompt: true, lastResortWriterActed: false, nothingTakenFromTheFifo: true });
   });
 }
@@ -238,7 +238,7 @@ test('lzUnavailable() what stays: equal roots give null, different roots the pin
   writeFileSync(a.state, JSON.stringify({ aids: { racine: aid } })); writeFileSync(a.pinned, JSON.stringify({ rootAid: aid }));
   const b = host();
   writeFileSync(b.state, JSON.stringify({ aids: { racine: rootAid() } })); writeFileSync(b.pinned, JSON.stringify({ rootAid: rootAid() }));
-  // NEED.md spec 4 (kept from lz-pass.ts:104-112)
+  // what stays (lz-pass.ts:104-112): equal roots pass, different roots are refused
   assert.deepEqual({ equal: lzUnavailable(a.h), different: lzUnavailable(b.h) }, { equal: null, different: NOT_PINNED });
 });
 
@@ -246,13 +246,13 @@ test('lzLockHeld() with the lock at a FIFO with no writer: false, promptly', { s
   const { h } = host();
   makeFifo(h.lock);
   const o = await blockingCall(h.lock, () => lzLockHeld(h));
-  // NEED.md spec 3 and the lead ruling (lz-pass.ts:115-123's failure value; the launcher keeps its own lock)
+  // a lock at a FIFO is not held (lz-pass.ts:115-123's failure value), at once; the launcher keeps its own lock
   assert.deepEqual(o, { value: false, threw: false, prompt: true, lastResortWriterActed: false });
 });
 
 test('lzLockHeld() what stays: a lock holding a live pid is held, a missing lock is not', () => {
   const a = host(); writeFileSync(a.h.lock, String(process.pid));
   const b = host();
-  // NEED.md spec 4 (kept from lz-pass.ts:115-123)
+  // what stays (lz-pass.ts:115-123): a lock holding a live pid is held, a missing one is not
   assert.deepEqual({ live: lzLockHeld(a.h), missing: lzLockHeld(b.h) }, { live: true, missing: false });
 });

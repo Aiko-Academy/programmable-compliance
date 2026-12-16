@@ -92,7 +92,7 @@ function fakeTree(t) {
   mkdirSync(home);
   return { dir, calls, root, cfx, runner, gate, home, lock: join(root, ...LOCK_REL), archives: { a: join(dir, 'archive-a'), b: join(dir, 'archive-b') } };
 }
-/** The archive folder a launcher uses: the one named, or with none named HOME's default (live-pass-launcher.mjs:31). */
+/** The archive folder a launcher uses: the one named, or with none named HOME's default (the launcher's ARCHIVE). */
 const archiveOf = (tree, side) => (side ? tree.archives[side] : join(tree.home, '.local', 'share', 'pc-live-pass'));
 
 /** PATH, TMPDIR and the tree's own HOME, the fake tree, the stub runner, and PC_LIVE_PASS_ARCHIVE only when `archive` is

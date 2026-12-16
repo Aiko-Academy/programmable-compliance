@@ -73,7 +73,7 @@ for (const c of RUN) {
       assert.deepEqual(
         { dataFolder: octal(modeOf(DATA)), ...(c.keyFile ? { keyFile: octal(modeOf(c.keyFile)) } : {}) },
         {
-          dataFolder: '0700', // unit M spec 1 (NEED.md): a data folder the service creates is 0700 whatever the umask
+          dataFolder: '0700', // a data folder the service creates is 0700 whatever the umask
           ...(c.keyFile ? { keyFile: '0600' } : {}), // pinned by key-reads.test.ts (unit O: a missing file still created 0600) and key-file.ts:50
         },
       );
@@ -86,6 +86,6 @@ test(`an existing data folder with mode 0755 keeps it after ${RUN.map((c) => c.l
   mkdirSync(DATA);
   chmodSync(DATA, 0o755);
   const seen = RUN.map((c) => { underUmask(0o002, c.run); return { creator: c.label, dataFolder: octal(modeOf(DATA)) }; });
-  // unit M spec 2 (NEED.md, owner 2026-12-15 17:33 UTC "Creation only"): an existing data folder is left as it is
+  // creation only: an existing data folder keeps its mode, whichever creator runs
   assert.deepEqual(seen, RUN.map((c) => ({ creator: c.label, dataFolder: '0755' })));
 });

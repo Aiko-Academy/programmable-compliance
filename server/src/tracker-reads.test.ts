@@ -15,7 +15,7 @@
 //   - a FIFO at a tracker path blocks the event loop until a writer comes, and then what it sends is taken;
 //   - a malformed tracker gives JSON.parse's message, which quotes its first 10 characters, so a link at a tracker path
 //     to the service's environment file or to a key puts 10 characters of it in a body.
-// Pinned (NEED.md of unit TF, spec items 1 to 4 and the lead's rulings in its fact table):
+// Pinned (what every tracker read must do, items 1 to 4):
 //   1. every failure of node:fs in a tracker read other than an absent tracker is refused by a plain Error naming the
 //      tracker as "<base name> under PC_DEPLOYMENTS_DIR" (or "<base name> named by PC_MARKET_TRACKER", or
 //      PC_MARKET_UNWRAP_TRACKER, for an override) and Node's error code, that code only; a listing failure names
