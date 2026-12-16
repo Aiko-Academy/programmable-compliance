@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { randomBytes, randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { routeur } from './scenarios.js';
@@ -406,4 +407,75 @@ test('G-PC-8 the agent modes stand behind the guard', async () => {
     assert.equal(r.status, 403, op);
   }
   assert.equal(spawned('agent') || spawned('agent-out-of-mandate'), false);
+});
+
+// Unit RO (2026-12-16): the text of the STEPS error row (server/src/lz-pass.ts, the row
+// /^(?:live-pass : |Fatal: |Error: )(.+)/ -> `error · <text>`) goes through publicText AFTER the value redaction of
+// show (the register's ruling of 2026-12-16: the opposite order would make the [redacted] of :274+ unreachable), so the
+// page's error line keeps the child's words and carries no file path, no URL and no host path (the contract).
+
+test('RO a child that dies on a Node error: the page keeps the code, never the file path', async () => {
+  // the fake path, built at run time (a real path shape, not a literal): the fixture tree's marker name lives
+  // under a separate distinctive segment; the file is never created, so the ENOENT the stub prints is true to that tree
+  const fake = join(root, 'ro-fake-tree-' + randomBytes(6).toString('hex'), 'handler.mjs');
+  const distinctive = 'ro-fake-tree-';
+  const FAKE_PATH = JSON.stringify(fake);
+  const child = `
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+writeFileSync(join(process.env.PC_ROOT, 'spawned-ro-path'), 'ro-path');
+console.error("Error: ENOENT: no such file or directory, open '" + ${FAKE_PATH} + "'");
+process.exit(1);
+`;
+  writeFileSync(join(root, 'examples', 'corridor-fx', 'live-pass-ro-path.mjs'), child);
+  process.env.PC_LZ_LAUNCHER = join(root, 'examples', 'corridor-fx', 'live-pass-ro-path.mjs');
+  try {
+    const r = await post('lz:compliant');
+    assert.equal(r.status, 202);
+    const { lines, end } = await done(r.body.id!);
+    assert.equal(end.ok, false, 'the child exits 1, so the run ends stopped');
+    // pinned by the STEPS error row of server/src/lz-pass.ts (the last row, `error · ${m[1]}`): the page's line starts
+    // `error · ` for a child line starting Error:
+    const errLine = lines.find((l) => l.startsWith('error · '));
+    assert.ok(errLine, `no error line on the page: ${lines.join(' | ')}`);
+    assert.ok(errLine.includes('ENOENT'), 'the page keeps the domain word of the error (the contract: keeps the runner\'s own words)');
+    // pinned by the contract: the shown error line holds no file path in a Node error form. On the base the path
+    // passes through whole, so this fails.
+    assert.ok(!lines.some((l) => l.includes(distinctive)), `a collected line carries the fake path's distinctive segment: ${lines.join(' | ')}`);
+    assert.ok(!errLine.includes(fake), 'the error line does not hold the fake path whole');
+    // the general property: no /-rooted absolute path token survives on any collected line
+    assert.ok(!lines.some((l) => /(^|\s)\/\S+/.test(l)), `a collected line holds an absolute path token: ${lines.join(' | ')}`);
+  } finally { delete process.env.PC_LZ_LAUNCHER; }
+});
+
+test('RO a fatal with a raw RPC URL and a canary no secret holds: the page keeps the words, never the URL or the canary', async () => {
+  // the canary is made at run time, never an env value, so the value redaction of show cannot blank it (the
+  // pattern scrub, not the value redaction, is what must remove the URL); it is also too short to be a secret name's
+  // value under secretValues, and the loop below proves it stands in no env var the server redacts
+  const canary = randomUUID().replace(/-/g, '').toUpperCase();
+  for (const [, v] of Object.entries(process.env)) assert.ok(!v || !v.includes(canary), 'the canary must not be an env value');
+  const FAKE_URL = JSON.stringify('https://rpc.example-invalid.test/path-' + canary);
+  const child = `
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+writeFileSync(join(process.env.PC_ROOT, 'spawned-ro-url'), 'ro-url');
+console.error('live-pass : fatal: connect to ' + ${FAKE_URL});
+process.exit(1);
+`;
+  writeFileSync(join(root, 'examples', 'corridor-fx', 'live-pass-ro-url.mjs'), child);
+  process.env.PC_LZ_LAUNCHER = join(root, 'examples', 'corridor-fx', 'live-pass-ro-url.mjs');
+  try {
+    const r = await post('lz:compliant');
+    assert.equal(r.status, 202);
+    const { lines, end } = await done(r.body.id!);
+    assert.equal(end.ok, false, 'the child exits 1, so the run ends stopped');
+    // pinned by the contract: the line keeps the launcher's own words. The host itself may be kept or scrubbed to a
+    // marker (the scrub prints <url>); the fatal's own words must stand (publicText removes URLs, not words), so on
+    // the base, where the error row's text passes through with the URL whole, the absence assertions below fail.
+    assert.ok(lines.some((l) => l.startsWith('error · ') && /fatal|connect/.test(l)),
+      `no error line keeps a domain word of the fatal: ${lines.join(' | ')}`);
+    assert.ok(!lines.some((l) => l.includes(canary)), 'a collected line carries the canary');
+    assert.ok(!lines.some((l) => l.includes('/path-' + canary)), 'a collected line carries the URL with its path and the canary');
+    assert.ok(!lines.some((l) => /example-invalid\.test\/\S/.test(l)), 'a collected line carries a URL with a path after the host');
+  } finally { delete process.env.PC_LZ_LAUNCHER; }
 });

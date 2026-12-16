@@ -12,6 +12,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { readRegularFileOrNull } from './key-file.js';
+import { publicText } from './public-error.js';
 
 /** The three zones of the map (Q3, 2026-11-10): the pass, a borrowed sanctions proof, a revoked officer. */
 /** and the vLEI agent's two (G-PC-8, owner gate 2026-11-23 14:02 UTC): the pass paid by the French FI's agent under its
@@ -186,7 +187,7 @@ const STEPS: [RegExp, (m: RegExpMatchArray, mode?: LzMode) => string][] = [
   [/^no funds moved: true/, () => 'no funds moved: the balances read before and after are equal'],
   [new RegExp(`^${L}nothing was sent .*one retry`), () => 'a public RPC did not answer: nothing was sent, one retry'],
   [new RegExp(`^${L}(reset|funds) failed`), (m) => `start position · the ${m[1]} step did not answer: one retry after a pause`],
-  [/^(?:live-pass : |Fatal: |Error: )(.+)/, (m) => `error · ${m[1]}`],
+  [/^(?:live-pass : |Fatal: |Error: )(.+)/, (m) => `error · ${publicText(m[1]).replace(/(['"])\/[^'"]*\1|([\s([{=:,])\/\S+/g, (s, q) => (q ? `${q}<path>${q}` : `${s[0]}<path>`))}`],
 ];
 export function translate(line: string, mode?: LzMode): string | null {
   for (const [re, f] of STEPS) { const m = line.match(re); if (m) return f(m, mode); }
