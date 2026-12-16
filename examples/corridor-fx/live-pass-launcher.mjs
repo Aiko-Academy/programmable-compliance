@@ -69,7 +69,12 @@ function finish(report, code) {
 }
 const git = (...a) => spawnSync('git', ['-C', ROOT, ...a], { encoding: 'utf8' });
 const rel = (f) => `examples/corridor-fx/${f}`;
-const results = () => readdirSync(CFX).filter((f) => /^live-result.*\.json$/.test(f));
+// A result file is a regular file (a link to one included), its type read with stat, which never blocks: any other
+// entry at a result name (a FIFO, a directory, a socket) is never opened and is left as it is. An entry whose type
+// cannot be read stays listed, for its read or its archive to handle.
+const isResultFile = (f) => { try { return statSync(join(CFX, f)).isFile(); } catch { return true; } };
+const resultNames = () => readdirSync(CFX).filter((f) => /^live-result.*\.json$/.test(f));
+const results = () => resultNames().filter(isResultFile);
 
 if (!existsSync(RUNNER)) finish({ refused: `runner missing: ${RUNNER}` }, 69);
 
@@ -314,10 +319,14 @@ if (bindEnds.length) {
 }
 
 // State of the result files before the pass, to archive what the pass wrote and put the tree back. One that cannot be
-// read ends the launcher before anything is sent, its report naming the file system error and no path.
+// read ends the launcher before anything is sent, its report naming the file system error and no path. An entry at a
+// result name that is not a regular file ends it too, named by its place in the tree: the runner would block or fail on
+// it after its sends.
 let before;
 let copies;
 try {
+  const odd = resultNames().find((f) => !isResultFile(f));
+  if (odd) finish({ mode, refused: `the result files in the tree cannot be read: ${rel(odd)} is not a regular file` }, 69);
   before = new Map(results().map((f) => [f, statSync(join(CFX, f)).mtimeMs]));
   copies = IN_GIT ? null : new Map(results().map((f) => [f, readFileSync(join(CFX, f))]));
 } catch (e) {
