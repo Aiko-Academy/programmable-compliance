@@ -5,6 +5,7 @@
 import { NOEUD } from './config.js';
 import type { Hex } from './config.js';
 import { diffuser } from './evenements.js';
+import { publicText } from './public-error.js';
 
 const EMAIL = process.env.PC_NODE_EMAIL ?? '';
 const PASSWORD = process.env.PC_NODE_PASSWORD ?? process.env.PC_ADMIN_PASSWORD ?? '';
@@ -121,7 +122,7 @@ export async function regler(id: string, uetr?: string, attenteMs = 8 * 60_000):
   if (!['SETTLED', 'SETTLEMENT_FAILED', 'FAILED', 'REFUSED'].includes(etat(d0))) {
     const r = await fetch(`${NOEUD}/api/settlement/initiate/${id}`, { method: 'POST', headers: { ...(await auth()), 'content-type': 'application/json' }, body: '{}' });
     const j = (await r.json().catch(() => ({}))) as ReglementDuNoeud & { error?: string };
-    if (!r.ok) return { ok: false, source: 'node', error: j.error ?? `HTTP ${r.status}` };
+    if (!r.ok) return { ok: false, source: 'node', error: j.error !== undefined ? publicText(j.error) : `HTTP ${r.status}` };
   }
   const fin = Date.now() + attenteMs;
   const vus = new Set<string>();
@@ -131,12 +132,12 @@ export async function regler(id: string, uetr?: string, attenteMs = 8 * 60_000):
   let onchain: Record<string, unknown> | undefined;
   try { const o = await fetch(`${NOEUD}/api/settlement/${id}/onchain`, { headers: await auth() }); if (o.ok) onchain = (await o.json()) as Record<string, unknown>; } catch { /* pas d'onchain */ }
   if (etat(d) === 'SETTLED' && raw.settlementTx) return { ok: true, txHash: raw.settlementTx as Hex, route: raw.settlementVia, legs: raw.settlementLegs, onchain };
-  const refus = typeof raw.refusal === 'string' ? raw.refusal : raw.refusal ? JSON.stringify(raw.refusal).slice(0, 300) : undefined;
+  const refus = typeof raw.refusal === 'string' ? publicText(raw.refusal) : raw.refusal ? publicText(JSON.stringify(raw.refusal).slice(0, 300)) : undefined;
   // Un refus se reconnait a ce que le noeud en PORTE un, ou a ce qu'il a conclu REFUSED. Tout le reste
   // (SETTLEMENT_FAILED, FAILED, l'attente epuisee) est un reglement qui n'a pas abouti : aucune regle ne
   // s'est prononcee, et l'annoncer comme un refus de politique serait un faux verdict de conformite.
   const source: 'policy' | 'node' = refus || etat(d) === 'REFUSED' ? 'policy' : 'node';
-  return { ok: false, source, error: refus ?? raw.failureReason ?? (etat(d) ? `node settlement ${etat(d)}` : 'the node is still settling: try again'), legs: raw.settlementLegs, onchain };
+  return { ok: false, source, error: refus ?? (raw.failureReason !== undefined ? publicText(raw.failureReason) : undefined) ?? (etat(d) ? `node settlement ${etat(d)}` : 'the node is still settling: try again'), legs: raw.settlementLegs, onchain };
 }
 
 // ── UC2c : le corridor VASP a rampes FR->SG (complement du rail UC2a de 1A) ──────────────────────────────
@@ -262,7 +263,7 @@ export async function reglerUc2c(id: string, attenteMs = 6 * 60_000): Promise<Re
   const txHash = (raw.settlementTx ?? raw.settlementLegs?.leg1Tx ?? oc?.tx) as Hex | undefined;
   const chainId = raw.settlementChainId ?? raw.settlementLegs?.chainId ?? oc?.chainId;
   if (txHash && !echec.includes(etat(d))) return { ok: true, txHash, chainId, route: raw.settlementVia, legs: raw.settlementLegs, onchain };
-  const refus = typeof raw.refusal === 'string' ? raw.refusal : raw.refusal ? JSON.stringify(raw.refusal).slice(0, 300) : undefined;
+  const refus = typeof raw.refusal === 'string' ? publicText(raw.refusal) : raw.refusal ? publicText(JSON.stringify(raw.refusal).slice(0, 300)) : undefined;
   const source: 'policy' | 'node' = refus || etat(d) === 'REFUSED' ? 'policy' : 'node';
-  return { ok: false, source, chainId, error: refus ?? raw.failureReason ?? (etat(d) ? `node settlement ${etat(d)}` : 'the node is still settling: try again'), legs: raw.settlementLegs, onchain };
+  return { ok: false, source, chainId, error: refus ?? (raw.failureReason !== undefined ? publicText(raw.failureReason) : undefined) ?? (etat(d) ? `node settlement ${etat(d)}` : 'the node is still settling: try again'), legs: raw.settlementLegs, onchain };
 }

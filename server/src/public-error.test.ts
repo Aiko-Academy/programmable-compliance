@@ -125,18 +125,21 @@ test('the service log gets one line with the code and the RPC\'s origin, never t
   assert.ok(!lines.includes(key), 'never the key held in the URL\'s path');
 });
 
-test('a long message (256 KiB of letters, with or without a scheme separator at its end) is answered in under 200 ms', () => {
+// The bound catches a quadratic pattern (about 30 s for this length) with room for a loaded host running the whole suite
+// in parallel (a linear scrub takes about 20 ms; 300 ms was seen once under load).
+test('a long message (256 KiB of letters, with or without a scheme separator at its end) is answered in under 1 s', () => {
   for (const message of ['x'.repeat(262144), `${'x'.repeat(262144)}://`]) {
     const t0 = process.hrtime.bigint();
     stderrDuring(() => publicError(new Error(message)));
     const ms = Number(process.hrtime.bigint() - t0) / 1e6;
-    assert.ok(ms < 200, `${message.length} characters answered in ${ms.toFixed(0)} ms`);
+    assert.ok(ms < 1000, `${message.length} characters answered in ${ms.toFixed(0)} ms`);
   }
 });
 
-// The sites of the brief's table, by file: each answers with publicError, as many times as it has sites.
+// The sites, by file: each answers with publicError, as many times as it has sites (a response body, and in repo.ts
+// the gap record, in scenarios.ts the run's stop line).
 const SITES: Record<string, number> = {
-  'corridor.ts': 3, 'livre.ts': 1, 'policy-manager.ts': 2, 'repo.ts': 7, 'stablecoin.ts': 3, 'transfert.ts': 7, 'scenarios.ts': 1,
+  'corridor.ts': 3, 'livre.ts': 1, 'policy-manager.ts': 2, 'repo.ts': 8, 'stablecoin.ts': 3, 'transfert.ts': 7, 'scenarios.ts': 2,
 };
 test('no server source sends an exception\'s message in a response body: every site answers with publicError', () => {
   const sources = readdirSync(HERE).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts'));

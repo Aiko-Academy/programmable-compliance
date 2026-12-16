@@ -155,14 +155,17 @@ test('E-PC-6: functional FI names in the parties and the case labels; no Bank, n
   }
 });
 
-test('TE-07: a run that stops on an error carrying a secret-like value shows [redacted], never the value', async () => {
+test('TE-07: a run that stops on an error carrying a secret-like value shows neither its URL nor its value', async () => {
   failEvaluate = `could not reach ${RPC_SECRET} (timeout)`;
   try {
     const { id, run: r } = await run('repo:open-d');
     assert.equal(r.ok, false);
     const all = JSON.stringify(of('run', id)) + JSON.stringify(r.lines);
     assert.ok(!all.includes(RPC_SECRET), 'the RPC value never reaches a run line');
-    assert.ok(all.includes('[redacted]'));
+    // owner's ruling, 2026-12-16: the text of a stopped run is cleaned before the values are blanked, so the value
+    // this URL holds is already gone under its marker; what must hold is that neither the URL nor the value is shown
+    assert.doesNotMatch(all, /[A-Za-z][A-Za-z0-9+.-]{0,31}:\/\//, 'no URL in a run line');
+    assert.doesNotMatch(all, /\b(?:\d{1,3}\.){3}\d{1,3}\b/, 'no IPv4 address in a run line');
     const last = of('run', id).at(-1)!.detail!;
     assert.equal(last.step, 'error'); assert.equal(last.outcome, 'failed');
   } finally { failEvaluate = null; }

@@ -8,10 +8,11 @@
 // avec les signataires et les records des autres cas. Les montants d'une liquidation se lisent sur la porte
 // (previewLiquidation, previewWithdrawAll), qui repete l'arithmetique du marche : jamais recalcules ici.
 import { Contract, Interface, parseUnits, type Signer, type TransactionReceipt } from 'ethers';
-import { describeRefusal, synchronised, type Hex } from 'programmable-compliance-toolkit';
+import { synchronised, type Hex } from 'programmable-compliance-toolkit';
 import { marche, marcheDeballe, type Marche } from './config.js';
 import { provider } from './chaine.js';
 import type { PrixSigne } from './repo.js';
+import { publicRefusal } from './public-error.js';
 
 const PARAMS = 'tuple(address loanToken, address collateralToken, address oracle, address irm, uint256 lltv)';
 export const GATE_ABI = [
@@ -142,10 +143,10 @@ export async function appelDirectSimule(m: Marche, liquidateur: Hex, emprunteur:
   } catch (e) {
     // Morpho ne rend que « transfer reverted » : la raison du wrapper se lit en lui demandant le meme mouvement, au
     // nom du marche (le collateral saisi, du marche au liquidateur).
-    const marche = describeRefusal(e).reason;
+    const marche = publicRefusal(e).reason;
     const t = new Interface(['function transfer(address to, uint256 value) returns (bool)']).encodeFunctionData('transfer', [liquidateur, seized]);
     let wrapper = 'the wrapper accepted the movement';
-    try { await provider.call({ from: m.Morpho, to: m.collateralToken, data: t }); } catch (e2) { wrapper = describeRefusal(e2).reason; }
+    try { await provider.call({ from: m.Morpho, to: m.collateralToken, data: t }); } catch (e2) { wrapper = publicRefusal(e2).reason; }
     return { refused: true, reason: `${marche}; asked to pay the seized collateral to this liquidator, the Policy Wrapper answers the market: ${wrapper}` };
   }
 }

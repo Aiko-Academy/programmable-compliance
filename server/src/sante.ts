@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { NOEUD } from './config.js';
+import { publicError, publicText } from './public-error.js';
 
 const RACINE = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const lire = (p: string) => JSON.parse(readFileSync(join(RACINE, p), 'utf8')) as { version: string };
@@ -28,16 +29,16 @@ async function blocDe(rpc: string): Promise<Mesure> {
     const r = await avecDelai(fetch(rpc, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_blockNumber', params: [] }) }));
     if (!r.ok) return { ok: false, detail: `HTTP ${r.status}` };
     const j = (await r.json()) as { result?: string; error?: { message: string } };
-    if (!j.result) return { ok: false, detail: j.error?.message ?? 'reponse sans result' };
+    if (!j.result) return { ok: false, detail: j.error?.message !== undefined ? publicText(j.error.message) : 'reponse sans result' };
     return { ok: true, bloc: parseInt(j.result, 16) };
-  } catch (e) { return { ok: false, detail: e instanceof Error ? e.message : String(e) }; }
+  } catch (e) { return { ok: false, detail: publicError(e) }; }
 }
 
 async function noeud(): Promise<Mesure> {
   try {
     const r = await avecDelai(fetch(`${NOEUD}/api/health`, { headers: { accept: 'application/json' } }));
     return r.ok ? { ok: true } : { ok: false, detail: `HTTP ${r.status}` };
-  } catch (e) { return { ok: false, detail: e instanceof Error ? e.message : String(e) }; }
+  } catch (e) { return { ok: false, detail: publicError(e) }; }
 }
 
 export async function sante() {

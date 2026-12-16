@@ -7,6 +7,9 @@
 // Every pattern here is bounded at each start position (the scheme by 32 characters), so a long message, which a request
 // body can put in a library's error, is read in linear time.
 
+import { Interface } from 'ethers';
+import { describeRefusal, MANAGER_ERRORS } from 'programmable-compliance-toolkit';
+
 /** The text sent for a network or RPC failure. */
 const RPC_DOWN = 'the chain RPC did not answer; the detail is in the service log';
 
@@ -23,6 +26,8 @@ const URL_RE = /[A-Za-z][A-Za-z0-9+.-]{0,31}:\/\/[^\s"'`]*/g;
 const URL_PARTS_RE = /([A-Za-z][A-Za-z0-9+.-]{0,31}:\/\/)(?:[^\s"'`/?#]*@)?([^\s"'`/?#]*)[^\s"'`]*/g;
 /** An IPv4 address, with an optional port. */
 const IPV4_RE = /\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?\b/g;
+
+const MANAGER = new Interface(MANAGER_ERRORS);
 
 /** The `code` field of a value, when it has one. */
 const codeOf = (v: unknown): unknown => (v !== null && typeof v === 'object' ? (v as { code?: unknown }).code : undefined);
@@ -45,10 +50,31 @@ function logLine(e: unknown, message: string): string {
   return line.replace(URL_PARTS_RE, '$1$2').replace(/[\r\n\u2028\u2029]+/g, ' ');
 }
 
+/** Logs one line when `text` differs from `message`, and returns `text`. */
+function report(e: unknown, message: string, text: string): string {
+  if (text !== message) console.error(`a route answered with a public error text; ${logLine(e, message)}`);
+  return text;
+}
+
 /** The text a route sends in its body for the caught exception `e`. */
 export function publicError(e: unknown): string {
   const message = e instanceof Error ? e.message : String(e);
-  const text = isNetworkFailure(e) ? RPC_DOWN : scrub(message);
-  if (text !== message) console.error(`a route answered with a public error text; ${logLine(e, message)}`);
-  return text;
+  return report(e, message, isNetworkFailure(e) ? RPC_DOWN : scrub(message));
+}
+
+/** A text another service composed: its URLs and IPv4 addresses removed, one log line when it differs. */
+export function publicText(text: string): string {
+  return report(undefined, text, scrub(text));
+}
+
+/** True when `e` carries revert data that the pack's errors parse. */
+function decodedByPack(e: unknown): boolean {
+  const data = (e as { data?: string })?.data ?? (e as { info?: { error?: { data?: string } } })?.info?.error?.data;
+  if (!data) return false;
+  try { return !!MANAGER.parseError(data); } catch { return false; }
+}
+
+/** The refusal a route sends: a refusal the pack decodes is kept whole, any other error goes through publicError. */
+export function publicRefusal(e: unknown): ReturnType<typeof describeRefusal> {
+  return decodedByPack(e) ? describeRefusal(e) : { reason: publicError(e) };
 }

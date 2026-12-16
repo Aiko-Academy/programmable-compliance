@@ -5,7 +5,7 @@
 import { Router } from 'express';
 import { JsonRpcProvider, NonceManager, Wallet, formatUnits, parseUnits } from 'ethers';
 import {
-  buildEnvelope, hashEnvelope, enrich, readPolicyVersion, buildAttestation, describeRefusal, transferUnderPolicy, wrap,
+  buildEnvelope, hashEnvelope, enrich, readPolicyVersion, buildAttestation, transferUnderPolicy, wrap,
   type ComplianceAttestation, type TransactionEnvelope, type Hex, type CheckResult,
 } from 'programmable-compliance-toolkit';
 import { CHAIN_ID, CLES_DEV, RPC, TAUX_SGD, explorateurTx, keyVariableOf, socle, wrappers, parties } from './config.js';
@@ -16,7 +16,7 @@ import { ExampleRulesEngine, chargerSignataire, libelle } from './regles.js';
 import * as noeud from './noeud.js';
 import { diffuser } from './evenements.js';
 import { noter, records } from './transfert.js';
-import { publicError } from './public-error.js';
+import { publicError, publicRefusal } from './public-error.js';
 
 export type Jambe = 'leg1' | 'leg2';
 export interface AttesteeStablecoin { leg: Jambe; attestation: ComplianceAttestation & { labels: Record<string, string> }; wrapper: Hex; symbol: string; from: Hex; to: Hex; amount: string; settledTx?: Hex }
@@ -223,7 +223,7 @@ routeur.post('/api/stablecoin/:uetr/settle', async (req, res) => {
         s.legs.push({ name: `${a.leg}: ${a.amount} ${lu.symbol} ${code} → ${codeDe(s, a.to)}`, tx: t.transferTx, explorer: explorateurTx(t.transferTx), block: t.receipt.blockNumber, chainId: CHAIN_ID, attestation: a.attestation.id, phase: a.leg, leg: a.leg });
         noter({ actionType: 'transfer-under-policy', transactionOrEventId: s.id, affectedObject: `Policy Wrapper ${lu.symbol} ${a.wrapper}`, actor: `${code} (${a.from})`, outcome: `PASS, attestation ${a.attestation.id} consumed, ${a.amount} ${lu.symbol} to ${codeDe(s, a.to)} (${a.leg})`, tx: t.transferTx, chainId: CHAIN_ID }, { tx: { block: t.receipt.blockNumber, leg: a.leg, fn: 'transfer', contract: lu.symbol } });
       } catch (e) {
-        const ref = describeRefusal(e);
+        const ref = publicRefusal(e);
         s.refusal = { ...ref, leg: a.leg };
         noter({ actionType: 'transfer-refused', transactionOrEventId: s.id, affectedObject: `Policy Wrapper ${lu.symbol} ${a.wrapper}`, actor: `${code} (${a.from})`, outcome: `${a.leg}: ${ref.reason}${ref.policy ? ` (policy ${ref.policy})` : ''}` });
         signer.reset();

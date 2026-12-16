@@ -269,6 +269,8 @@ test('no secret in a line, nor in the service log', async () => {
     const { lines } = await done(r.body.id!);
     const all = [...lines, ...logged].join('\n');
     assert.ok(!all.includes(SECRET.slice(2)), 'the key value never appears');
+    // the line's text is the launcher's: the value redaction shows [redacted] there; the page's own stop line
+    // carries the scrubbed text instead, which the run-page test of agentic-run.test.ts TE-07 witnesses
     assert.ok(lines.some((l) => l === 'refused at arrival · signer [redacted]'));
   } finally { console.log = orig; }
 });

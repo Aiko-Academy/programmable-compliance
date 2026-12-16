@@ -18,7 +18,7 @@ import { Router } from 'express';
 import { AbiCoder, Contract, JsonRpcProvider, MaxUint256, NonceManager, Wallet, formatUnits, keccak256, parseUnits } from 'ethers';
 import { createECDH } from 'node:crypto';
 import {
-  buildEnvelope, hashEnvelope, enrich, readPolicyVersion, buildAttestation, describeRefusal, transferUnderPolicy, wrap,
+  buildEnvelope, hashEnvelope, enrich, readPolicyVersion, buildAttestation, transferUnderPolicy, wrap,
   type ComplianceAttestation, type TransactionEnvelope, type Hex, type Leg,
 } from 'programmable-compliance-toolkit';
 import { CHAIN_ID, CHAINE_CASH_2C, DONNEES, LIQUIDATEUR_FI, RPC, VARIANTES_JEU_REPO, cleDe, explorateurTx, jeuRepoPose, keyVariableOf, nomDeChaine, rpcDe, socle, sourceFx, wrappers, parties, type JeuDePortefeuilles } from './config.js';
@@ -31,7 +31,7 @@ import { fournisseurPour, refusGaz } from './gaz.js';
 import { ExampleRulesEngine, libelle } from './regles.js';
 import { diffuser } from './evenements.js';
 import { noter, records } from './transfert.js';
-import { publicError } from './public-error.js';
+import { publicError, publicRefusal } from './public-error.js';
 
 export type Variante = 'A' | 'B' | 'C' | 'D';
 /**
@@ -449,7 +449,7 @@ async function regler(r: Repo, atts: Attestee[], phase: string): Promise<boolean
       noter({ actionType: 'transfer-under-policy', transactionOrEventId: r.id, affectedObject: `Policy Wrapper ${lu.symbol} ${a.wrapper}`, actor: `${code} (${a.from})`, outcome: `PASS, attestation ${a.attestation.id} consumed, ${a.amount} ${lu.symbol} to ${codeDe(r, a.to)} (${a.leg} leg)`, tx: t.transferTx, chainId: ch },
         { tx: { block: t.receipt.blockNumber, leg: a.leg, fn: 'transfer', contract: lu.symbol } });
     } catch (e) {
-      const ref = describeRefusal(e);
+      const ref = publicRefusal(e);
       r.refusal = { ...ref, leg: a.leg };
       noter({ actionType: 'transfer-refused', transactionOrEventId: r.id, affectedObject: `Policy Wrapper ${lu.symbol} ${a.wrapper}`, actor: `${code} (${a.from})`, outcome: `${a.leg} leg: ${ref.reason}${ref.policy ? ` (policy ${ref.policy})` : ''}` });
       signer.reset();
@@ -473,7 +473,7 @@ async function ecartEntreRegistres(r: Repo, phase: string, entreDeux: string): P
     const secondes = Math.abs(tb - ta);
     (r.crossLedgerGaps ??= []).push({ phase, first: { leg: a.leg ?? '', chainId: a.chainId!, block: a.block!, tx: a.tx }, second: { leg: b.leg ?? '', chainId: b.chainId!, block: b.block!, tx: b.tx }, seconds: secondes, between: entreDeux });
     noter({ actionType: 'cross-ledger-gap', transactionOrEventId: r.id, affectedObject: objet(r), actor: 'service (block timestamps of the two ledgers)', outcome: `${a.leg} leg on ${nomDeChaine(a.chainId!)} block ${a.block}, then ${b.leg} leg on ${nomDeChaine(b.chainId!)} block ${b.block}, ${secondes} s apart: the two ledgers share no transaction; in between, ${entreDeux}` });
-  } catch (e) { noter({ actionType: 'cross-ledger-gap', transactionOrEventId: r.id, affectedObject: objet(r), actor: 'service', outcome: `gap not measured: ${(e as Error).message}` }); }
+  } catch (e) { noter({ actionType: 'cross-ledger-gap', transactionOrEventId: r.id, affectedObject: objet(r), actor: 'service', outcome: `gap not measured: ${publicError(e)}` }); }
 }
 
 /**
@@ -557,7 +557,7 @@ async function reglerMarche(r: Repo, atts: Attestee[], phase: 'open' | 'close' |
           { tx: { block: t.blockNumber, leg: s.leg, fn: fnPorte, contract: deballe ? 'UnwrapMarketGate' : 'MarketGate' } });
       }
     } catch (e) {
-      const ref = describeRefusal(e);
+      const ref = publicRefusal(e);
       r.refusal = { ...ref, leg: a.leg };
       noter({ actionType: 'transfer-refused', transactionOrEventId: r.id, affectedObject: `gate ${m.MarketGate} of Morpho Blue market ${m.marketId.slice(0, 10)}`, actor: `${code} (${partie})`, outcome: `${a.leg} leg: ${ref.reason}${ref.policy ? ` (policy ${ref.policy})` : ''}` });
       signer.reset();

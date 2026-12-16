@@ -4,7 +4,7 @@
 import { Router } from 'express';
 import { Contract, JsonRpcProvider, NonceManager, Wallet, formatUnits, parseUnits } from 'ethers';
 import {
-  buildEnvelope, hashEnvelope, enrich, readPolicyVersion, buildAttestation, describeRefusal, transferUnderPolicy, wrap,
+  buildEnvelope, hashEnvelope, enrich, readPolicyVersion, buildAttestation, transferUnderPolicy, wrap,
   type ComplianceAttestation, type EvidencingRecord, type TransactionEnvelope, type Hex, type CheckResult,
 } from 'programmable-compliance-toolkit';
 import { CHAIN_ID, CHAINE_CASH_2C, CHAINE_RAIL_EUR, CHAINE_RAIL_SGD, CLES_DEV, RPC, TAUX_SGD, explorateurTx, nomDeChaine, socle, wrappers, parties, jeuRepoPose } from './config.js';
@@ -15,7 +15,7 @@ import { ExampleRulesEngine, libelle } from './regles.js';
 import { diffuser, flux } from './evenements.js';
 import { annoncer, type Annonce, type AnnonceChecks, type AnnonceTx } from './annonces.js';
 import { keyFrom } from './private-key.js';
-import { publicError } from './public-error.js';
+import { publicError, publicRefusal } from './public-error.js';
 
 export interface Transfert {
   id: string; // l'UETR
@@ -215,7 +215,7 @@ routeur.post('/api/transfer/:uetr/settle', async (req, res) => {
       diffuser({ type: 'settled', uetr: t.id, step: 4, detail: { tx: r.transferTx } });
       noter({ actionType: 'transfer-under-policy', transactionOrEventId: t.id, affectedObject: objet(t), actor: `${o.wallet}`, outcome: `PASS, attestation ${t.attestation.id} consumed, ${t.amount} ${lu.symbol} to ${b.wallet}`, tx: r.transferTx }, { tx: { block: r.receipt.blockNumber, leg: 'transfer', fn: 'transfer', contract: lu.symbol } });
     } catch (e) {
-      const ref = describeRefusal(e);
+      const ref = publicRefusal(e);
       t.status = 'refused'; t.refusal = ref;
       diffuser({ type: 'refused', uetr: t.id, step: 3, detail: { reason: ref.reason } });
       noter({ actionType: 'transfer-refused', transactionOrEventId: t.id, affectedObject: objet(t), actor: `${o.wallet}`, outcome: `${ref.reason}${ref.policy ? ` (policy ${ref.policy})` : ''}` });

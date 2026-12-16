@@ -383,7 +383,7 @@ export function lancer(scenario: Scenario, base: string, options: { amount?: str
     : operation(run, base, scenario, options);
   const fin = (ok: boolean) => diffuser({ type: 'run-done', detail: { runId: run.id, scenario, ok, ...(run.ref ?? {}), ...(run.txs ? { txs: run.txs } : {}), ...(run.balances ? { balances: run.balances } : {}) } });
   travail.then(() => { run.ok = true; run.endedAt = new Date().toISOString(); fin(true); })
-    .catch((e: Error & { txs?: LzTx[] }) => { if (e.txs?.length) run.txs = e.txs; ligne(run, false, e.message, { step: 'error', outcome: 'failed', label: 'Run stopped' }); run.ok = false; run.endedAt = new Date().toISOString(); fin(false); });
+    .catch((e: Error & { txs?: LzTx[] }) => { if (e.txs?.length) run.txs = e.txs; ligne(run, false, publicError(e) ?? String(e), { step: 'error', outcome: 'failed', label: 'Run stopped' }); run.ok = false; run.endedAt = new Date().toISOString(); fin(false); });
   return run;
 }
 
