@@ -88,6 +88,12 @@ const blankIPv6 = (text: string): string =>
 
 const MANAGER = new Interface(MANAGER_ERRORS);
 
+/** The provider error codes of ethers, besides the network ones: the RPC answered, with a failure the pack cannot decode. */
+const PROVIDER_CODES = new Set([
+  'BAD_DATA', 'CALL_EXCEPTION', 'UNKNOWN_ERROR', 'INSUFFICIENT_FUNDS', 'NONCE_EXPIRED',
+  'REPLACEMENT_UNDERPRICED', 'TRANSACTION_REPLACED', 'UNSUPPORTED_OPERATION',
+]);
+
 /** The `code` field of a value, when it has one. */
 const codeOf = (v: unknown): unknown => (v !== null && typeof v === 'object' ? (v as { code?: unknown }).code : undefined);
 /** The `cause` field of a value, when it has one. */
@@ -123,7 +129,12 @@ function report(e: unknown, message: string, text: string): string {
 /** The text a route sends in its body for the caught exception `e`. */
 export function publicError(e: unknown): string {
   const message = e instanceof Error ? e.message : String(e);
-  return report(e, message, isNetworkFailure(e) ? RPC_DOWN : scrub(message));
+  const text = isNetworkFailure(e) ? RPC_DOWN : scrub(message);
+  if (text !== message) {
+    const detail = isProviderDetail(e) ? publicLog(providerDetail(e)) : blankIPv6(logLine(e, message));
+    console.error(`a route answered with a public error text; ${detail}`);
+  }
+  return text;
 }
 
 /** A text another service composed: its URLs and IPv4 addresses removed, one log line when it differs. */
@@ -138,7 +149,47 @@ function decodedByPack(e: unknown): boolean {
   try { return !!MANAGER.parseError(data); } catch { return false; }
 }
 
-/** The refusal a route sends: a refusal the pack decodes is kept whole, any other error goes through publicError. */
+/** The RPC response `info` an ethers error carries, when it has one. */
+const infoOf = (e: unknown): { requestUrl?: unknown; error?: { code?: unknown } } | undefined => {
+  const info = (e as { info?: unknown })?.info;
+  return info !== null && typeof info === 'object' ? (info as { requestUrl?: unknown; error?: { code?: unknown } }) : undefined;
+};
+
+/** True when `e` carries the `info` of an RPC response or a provider error code: its message may quote the RPC body. */
+function isProviderDetail(e: unknown): boolean {
+  if (infoOf(e)) return true;
+  const code = [codeOf(e), codeOf(causeOf(e))].find((c) => typeof c === 'string');
+  return typeof code === 'string' && PROVIDER_CODES.has(code);
+}
+
+/** True when `e` is a provider error besides a network failure: an ethers provider code, or an RPC response `info`. */
+function isProviderFailure(e: unknown): boolean {
+  if (isNetworkFailure(e)) return false;
+  const code = [codeOf(e), codeOf(causeOf(e))].find((c) => typeof c === 'string');
+  if (typeof code === 'string' && PROVIDER_CODES.has(code)) return true;
+  return infoOf(e) !== undefined;
+}
+
+/** A safe log detail for a provider error: its code, ethers' short message (never the raw message, which can quote the
+ *  RPC body) and the request URL, which logLine cuts to its origin. */
+function providerDetail(e: unknown): Error {
+  const info = infoOf(e);
+  const infoCode = info?.error?.code;
+  const code = [codeOf(e), codeOf(causeOf(e))].find((c) => typeof c === 'string')
+    ?? (typeof infoCode === 'number' && Number.isFinite(infoCode) ? String(infoCode) : 'RPC_ERROR');
+  const short = (e as { shortMessage?: unknown })?.shortMessage;
+  const words = typeof short === 'string' && short.length > 0 ? short : 'provider error';
+  const url = typeof info?.requestUrl === 'string' && info.requestUrl.length > 0 ? ` at ${info.requestUrl}` : '';
+  return Object.assign(new Error(`${words}${url}`), { code });
+}
+
+/** The refusal a route sends: a refusal the pack decodes is kept whole, a provider error the pack cannot decode gives
+ *  the fixed text with a safe log line, any other error goes through publicError. */
 export function publicRefusal(e: unknown): ReturnType<typeof describeRefusal> {
-  return decodedByPack(e) ? describeRefusal(e) : { reason: publicError(e) };
+  if (decodedByPack(e)) return describeRefusal(e);
+  if (isProviderFailure(e)) {
+    console.error(`a route answered with a public error text; ${publicLog(providerDetail(e))}`);
+    return { reason: RPC_DOWN };
+  }
+  return { reason: publicError(e) };
 }

@@ -85,7 +85,9 @@ process.env.SL_RPC = `http://127.0.0.1:${rpcError.port}`;
 process.env.PC_PROBE_TIMEOUT_MS = '3000';
 
 type Refusal = { policy?: string; reason: string };
-const pe = (await import('./public-error.js')) as unknown as { publicRefusal?: (e: unknown) => Refusal; publicText?: (t: string) => string };
+const pe = (await import('./public-error.js')) as unknown as {
+  publicRefusal?: (e: unknown) => Refusal; publicText?: (t: string) => string; publicLog?: (e: unknown) => string;
+};
 const publicRefusal = (e: unknown): Refusal => {
   assert.equal(typeof pe.publicRefusal, 'function', 'server/src/public-error.ts exports publicRefusal');
   return pe.publicRefusal!(e);
@@ -93,6 +95,10 @@ const publicRefusal = (e: unknown): Refusal => {
 const publicText = (t: string): string => {
   assert.equal(typeof pe.publicText, 'function', 'server/src/public-error.ts exports publicText');
   return pe.publicText!(t);
+};
+const publicLog = (e: unknown): string => {
+  assert.equal(typeof pe.publicLog, 'function', 'server/src/public-error.ts exports publicLog');
+  return pe.publicLog!(e);
 };
 const noeud = await import('./noeud.js');
 const { sante } = await import('./sante.js');
@@ -127,6 +133,19 @@ function assertNoV6Address(text: string, label: string) {
   assert.ok(!text.includes('::'), `${label}: no colon run of an address left`);
   assert.ok(!text.includes('2001:db8::1'), `${label}: no whole address`);
   assert.ok(!text.includes('192.0.2.1'), `${label}: no IPv4 embedded in v6 survives the v6 span`);
+}
+/** One non-empty line written to the service log. */
+function assertOneLogLine(lines: string, label: string) {
+  assert.ok(lines.trim().length > 0, `${label}: a line is written to the service log`);
+  assert.equal(lines.trim().split('\n').length, 1, `${label}: one line to the service log`);
+}
+/** No canary, no RPC body words, no URL path and no address besides the loopback origin in `lines`. */
+function assertNoProviderDetail(lines: string, label: string) {
+  assert.ok(!lines.includes(KEY), `${label}: no canary`);
+  assert.ok(!lines.includes('/v2/'), `${label}: no URL path`);
+  assert.ok(!lines.includes('invalid api key'), `${label}: no RPC body`);
+  assert.doesNotMatch(lines, /\b198\.51\.100\.\d+\b/, `${label}: no documentation address`);
+  assert.doesNotMatch(lines, /\b(?!127\.0\.0\.1\b)(?:\d{1,3}\.){3}\d{1,3}\b/, `${label}: no other IPv4 address`);
 }
 
 // ---------- publicRefusal ----------
@@ -165,6 +184,20 @@ test('an RPC answering 401 (a real ethers SERVER_ERROR) gives the fixed text, wi
   assert.ok(!lines.includes(KEY), 'never the key in the log');
 });
 
+test('an RPC answering 401 whose body echoes the key: the fixed text and a log line without the response body', async () => {
+  const s = await serve((_q, r) => { r.statusCode = 401; r.setHeader('content-type', 'application/json'); r.end(JSON.stringify({ error: `invalid api key ${KEY} from 198.51.100.23 via https://rpc.example.invalid/v2/${KEY}` })); });
+  let e: Error;
+  try {
+    await new JsonRpcProvider(`http://127.0.0.1:${s.port}/v2/${KEY}`, 560048, { staticNetwork: true }).getBlockNumber();
+    throw new Error('the RPC answered: no error to test');
+  } catch (x) { e = x as Error; } finally { s.stop(); }
+  assert.ok(e.message.includes(KEY), 'the fixture carries the key in the ethers message, quoted from the response body');
+  const { value, lines } = await stderrDuring(() => publicRefusal(e));
+  assert.deepEqual(value, { reason: RPC_DOWN });
+  assertOneLogLine(lines, 'SERVER_ERROR with body');
+  assertNoProviderDetail(lines, 'SERVER_ERROR with body');
+});
+
 test('any other error keeps its words, its URLs and IPv4 addresses removed; a plain domain text is unchanged', async () => {
   const { value } = await stderrDuring(() => publicRefusal(new Error(LEAKY)));
   assert.deepEqual(value, { reason: LEAKY_PUBLIC });
@@ -172,6 +205,78 @@ test('any other error keeps its words, its URLs and IPv4 addresses removed; a pl
   const { value: v2, lines } = await stderrDuring(() => publicRefusal(new Error(plain)));
   assert.deepEqual(v2, { reason: plain });
   assert.equal(lines, '', 'nothing logged for a text sent unchanged');
+});
+
+test('a provider BAD_DATA error quoting an RPC body gives the fixed text; the log keeps no key, path or address', async () => {
+  const message = `invalid api key ${KEY} from 198.51.100.23 via https://rpc.example.invalid/v2/${KEY}`;
+  // A stand-in answering 200 with `{ error: ... }` and no JSON-RPC id: ethers raises BAD_DATA quoting the body.
+  const rpc = await serve((_q, r) => json(r, 200, { error: { code: -32000, message } }));
+  let e: unknown;
+  try {
+    const provider = new JsonRpcProvider(`http://127.0.0.1:${rpc.port}/v2/${KEY}`, 560048, { staticNetwork: true });
+    await provider.call({ to: getAddress('0x00000000000000000000000000000000000000aa'), data: '0x12345678' });
+    throw new Error('the RPC answered: no error to test');
+  } catch (x) { e = x; } finally { rpc.stop(); }
+  assert.equal((e as { code?: string }).code, 'BAD_DATA', 'the fixture is ethers BAD_DATA quoting the body');
+  assert.ok((e as Error).message.includes(KEY), 'the fixture carries the key in its message, as ethers builds it');
+  const { value, lines } = await stderrDuring(() => publicRefusal(e));
+  assert.equal(value.reason, RPC_DOWN); // Spec 1: "the refusal is `{ reason: RPC_DOWN }`"
+  assert.equal(value.policy, undefined); // Spec 1: `{ reason: RPC_DOWN }` carries no policy
+  assertOneLogLine(lines, 'BAD_DATA'); // Spec 1: "one line goes to the service log through publicLog(e)"
+  assertNoProviderDetail(lines, 'BAD_DATA'); // Spec 1: "never holding the RPC body, a canary key, or a URL path"
+  // Owner's choice: "the detail goes to the service log line"; keep an error word or the origin.
+  assert.ok(/error|bad[_ ]?data|call_exception|rpc/i.test(lines) || lines.includes(`127.0.0.1:${rpc.port}`), `the log keeps an error word or the RPC origin: ${lines}`);
+});
+
+test('a CALL_EXCEPTION from a real RPC whose revert data parses no pack error gives the fixed text, with one log line', async () => {
+  const message = `execution reverted: invalid api key ${KEY} from 198.51.100.23 via https://rpc.example.invalid/v2/${KEY}`;
+  // Answer the eth_call with revert data 0xdeadbeef, which MANAGER_ERRORS.parseError does not parse.
+  const rpc = await serve((_q, r, body) => {
+    const id = (JSON.parse(body) as { id?: number }).id;
+    json(r, 200, { jsonrpc: '2.0', id, error: { code: 3, message, data: '0xdeadbeef' } });
+  });
+  let e: unknown;
+  try {
+    const provider = new JsonRpcProvider(`http://127.0.0.1:${rpc.port}`, 560048, { staticNetwork: true });
+    await provider.call({ to: getAddress('0x00000000000000000000000000000000000000aa'), data: '0x12345678' });
+    throw new Error('the RPC answered: no error to test');
+  } catch (x) { e = x; } finally { rpc.stop(); }
+  assert.equal((e as { code?: string }).code, 'CALL_EXCEPTION', 'the fixture is ethers CALL_EXCEPTION');
+  assert.equal((e as { data?: string }).data, '0xdeadbeef', 'the fixture carries revert data MANAGER_ERRORS does not parse');
+  assert.ok(JSON.stringify((e as { info?: unknown }).info).includes(KEY), 'the fixture carries the key in the RPC info, as ethers builds it');
+  const { value, lines } = await stderrDuring(() => publicRefusal(e));
+  assert.equal(value.reason, RPC_DOWN); // Spec 1: "an ethers error whose code is a provider error other than the NETWORK_CODES ... e.g. BAD_DATA or CALL_EXCEPTION"
+  assert.equal(value.policy, undefined); // Spec 1: `{ reason: RPC_DOWN }` carries no policy
+  assertOneLogLine(lines, 'CALL_EXCEPTION'); // Spec 1: "one line goes to the service log through publicLog(e)"
+  assertNoProviderDetail(lines, 'CALL_EXCEPTION'); // Spec 1: "never holding the RPC body, a canary key, or a URL path"
+});
+
+test('a CALL_EXCEPTION-shaped error whose revert data parses no pack error gives the fixed text and never the body', async () => {
+  const message = `execution reverted: invalid api key ${KEY} from 198.51.100.23 via https://rpc.example.invalid/v2/${KEY} (data="0xdeadbeef", code=CALL_EXCEPTION, version=6.17.0)`;
+  const e = Object.assign(new Error(message), { code: 'CALL_EXCEPTION', data: '0xdeadbeef' });
+  assert.ok(e.message.includes(KEY), 'the fixture carries the key in its message');
+  const { value, lines } = await stderrDuring(() => publicRefusal(e));
+  assert.equal(value.reason, RPC_DOWN); // Spec 1: "a CALL_EXCEPTION whose revert data parses no pack error ... the refusal is `{ reason: RPC_DOWN }`"
+  assert.equal(value.policy, undefined); // Spec 1: `{ reason: RPC_DOWN }` carries no policy
+  assertOneLogLine(lines, 'CALL_EXCEPTION shaped'); // Spec 1: "one line goes to the service log through publicLog(e)"
+  assertNoProviderDetail(lines, 'CALL_EXCEPTION shaped'); // Spec 1: "never holding the RPC body, a canary key, or a URL path"
+});
+
+test('an error carrying the RPC response info, with no provider code, gives the fixed text too', async () => {
+  const e = Object.assign(new Error('request failed'), { info: { error: { code: -32000, message: LEAKY } } });
+  const { value, lines } = await stderrDuring(() => publicRefusal(e));
+  assert.equal(value.reason, RPC_DOWN); // Spec 1: "or an error carrying `info` from the RPC response ... the refusal is `{ reason: RPC_DOWN }`"
+  assert.equal(value.policy, undefined); // Spec 1: `{ reason: RPC_DOWN }` carries no policy
+  assertOneLogLine(lines, 'info'); // Spec 1: "one line goes to the service log through publicLog(e)"
+  assertNoProviderDetail(lines, 'info'); // Spec 1: "never holding the RPC body, a canary key, or a URL path"
+});
+
+test('an ordinary error keeps its words, with no fixed text and nothing logged', async () => {
+  const reason = 'TRAVEL_RULE FAIL for the FR participant';
+  const { value, lines } = await stderrDuring(() => publicRefusal(new Error(reason)));
+  assert.equal(value.reason, reason); // public-error.ts `publicRefusal`: decodedByPack false -> publicError(e); scrub leaves plain text unchanged
+  assert.equal(value.policy, undefined); // public-error.ts `publicRefusal`: `{ reason: publicError(e) }` carries no policy
+  assert.equal(lines, '', 'nothing written to the service log'); // public-error.ts `report`: logs only when text !== message
 });
 
 // ---------- publicText ----------
@@ -231,6 +336,15 @@ test('an RPC whose error message holds a bracketed IPv6 URL: no address in the b
   // the URL is the writer's, no exact string demanded.
   assert.ok(!lines.includes('db8') && !lines.includes('2001:db8::1'), `the log line carries no address: ${lines}`);
   assert.ok(!value.reason.includes(KEY) && !lines.includes(KEY), 'never the key');
+});
+
+test('publicLog gives one line with the code and the origin, never the key in the URL\'s path', () => {
+  const e = Object.assign(new Error(`RPC failed at https://rpc.example.invalid/v2/${KEY}\nsecond line`), { code: 'SERVER_ERROR' });
+  const line = publicLog(e);
+  assert.equal(line.trim().split('\n').length, 1, 'one line'); // public-error.ts line 50: newlines flattened to spaces
+  assert.match(line, /^code=SERVER_ERROR /, 'the code first'); // public-error.ts line 49: `code=${code} ${message}`
+  assert.ok(line.includes('https://rpc.example.invalid'), 'the origin kept'); // public-error.ts line 50: URL_PARTS_RE keeps scheme and host
+  assert.ok(!line.includes(KEY), 'never the key in the URL\'s path'); // public-error.ts line 50: URL_PARTS_RE drops the path
 });
 
 // ---------- the settlement node client ----------
