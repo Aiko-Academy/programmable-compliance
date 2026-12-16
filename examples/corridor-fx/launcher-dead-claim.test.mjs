@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0
 // Witness of the launcher's takeover claims (live-pass-launcher.mjs). A stale pass lock is taken only under a claim
-// `.lock-stale-<dev>-<ino>` in the archive folder, named after the stale entry's identity; a claim whose claimant died
-// is taken over by the same rule, applied to the claim.
+// `.live-pass.lock-stale-<dev>-<ino>` beside the lock, in the tree's corridor folder (unit OA), named after the stale
+// entry's identity; a claim whose claimant died is taken over by the same rule, applied to the claim.
 // - A dead claim (no live pid, or 60 s old or more whatever its pid: a pid reused after its claimant died; or dated 60 s
 //   or more in the future: a clock stepped back that far since it was made) is taken over in the same pass: the pass
-//   plays, and the archive folder keeps no claim and no private file. A claim dated less than 60 s ahead may be a live
+//   plays, and the corridor folder keeps no claim and no private file. A claim dated less than 60 s ahead may be a live
 //   claimant's under a clock stepped back during its claim: with a live pid it stays live.
 // - A young claim whose pid answers signal 0, or EPERM (another user's process), is live: exit 75, the claim left in place.
 // - Nothing at a claim path or at the lock path is removed except by the launcher that holds the claim on it: a dead
 //   claim and four launchers, two of them paused before a removal, never run two passes at once.
 // Offline and keyless, as launcher-own-reads.test.mjs: the real launcher runs on a fake tree (PC_ROOT) whose children
 // are stubs that record their call, with a stub runner (PC_LIVE_PASS_RUNNER) and the archive (PC_LIVE_PASS_ARCHIVE) in a
-// temp folder. The pauses come from a module loaded with `node --import` that waits before the launcher's first removal
+// temp folder; the lock and its claims are in the fake tree. The pauses come from a module loaded with `node --import` that waits before the launcher's first removal
 // (unlinkSync, rmSync or renameSync) of a chosen name until the test lets it go; the launcher itself is not changed.
 // Run: node --test examples/corridor-fx/launcher-dead-claim.test.mjs
 import test from 'node:test';
@@ -40,6 +40,8 @@ const KILL_AFTER_MS = 10000;
 const SETTLE_MS = 15000;
 // The refusal when another pass holds the claim or took the lock first (unit LR, live-pass-launcher.mjs:130, kept).
 const LOCK_TAKEN_FIRST = 'another pass took the lock first';
+/** The pass lock's name in the tree's corridor folder; its claims and private names start with it. */
+const LOCK_NAME = '.live-pass.lock';
 /** Ten minutes: far beyond the 60 s after which a claim is dead whatever its pid (DC/NEED.md Spec 3). */
 const OLD_S = 600;
 
@@ -98,7 +100,7 @@ function fakeTree(t, { gate = false } = {}) {
   writeFileSync(runner, stubRunner(calls, gateFile));
   const archive = join(dir, 'archive');
   mkdirSync(archive);
-  return { dir, calls, root, runner, archive, lock: join(archive, '.lock'), gate: gateFile };
+  return { dir, calls, root, cfx, runner, archive, lock: join(cfx, LOCK_NAME), gate: gateFile };
 }
 
 const launcherEnv = (tree) => ({ ...bareEnv(), PC_ROOT: tree.root, PC_LIVE_PASS_RUNNER: tree.runner, PC_LIVE_PASS_ARCHIVE: tree.archive, PC_LIVE_PASS_RETRY_PAUSE_MS: '0' });
@@ -125,18 +127,19 @@ const ended = (out) => (out.signal
 
 /** A pid that no process holds: a child that has already exited. */
 const deadPid = () => spawnSync(process.execPath, ['-e', '']).pid;
-/** The claim on the entry at `path`, as the launcher names it: `.lock-stale-<dev>-<ino>` in the archive folder. */
+/** The claim on the entry at `path`, as the launcher names it: `.live-pass.lock-stale-<dev>-<ino>` beside the lock. */
 const claimOn = (tree, path) => {
   const s = statSync(path, { bigint: true });
-  return join(tree.archive, `.lock-stale-${s.dev}-${s.ino}`);
+  return join(tree.cfx, `${LOCK_NAME}-stale-${s.dev}-${s.ino}`);
 };
 /** A claim file holding `pid`, its mtime `ageS` seconds in the past. */
 function writeClaim(path, pid, ageS = 0) {
   writeFileSync(path, String(pid));
   if (ageS) { const at = new Date(Date.now() - ageS * 1000); utimesSync(path, at, at); }
 }
-/** What the takeover may leave in the archive folder: the lock, a claim, a private file (every name starting `.lock`). */
-const lockEntries = (tree) => readdirSync(tree.archive).filter((n) => n.startsWith('.lock')).sort();
+/** What the takeover may leave in the corridor folder: the lock, a claim, a private file (every name starting with
+ *  LOCK_NAME). */
+const lockEntries = (tree) => readdirSync(tree.cfx).filter((n) => n.startsWith(LOCK_NAME)).sort();
 const identity = (path) => { const s = statSync(path, { bigint: true }); return `${s.dev}-${s.ino}`; };
 
 /** The launcher took the lock and played `compliant --dry` to its end: exit 0, the dry report, the lock released. */
@@ -164,7 +167,7 @@ test('a claim on the stale lock whose claimant died: taken over in the same pass
   writeClaim(claimOn(tree, tree.lock), deadPid());
   const out = launch(tree, ['compliant', '--dry']);
   assertDryPass(tree, out, 'dead claim'); // DC/NEED.md Spec 2: the pass that finds a dead claim plays
-  assert.deepEqual(lockEntries(tree), [], 'no claim and no private file left in the archive folder'); // Spec 6
+  assert.deepEqual(lockEntries(tree), [], 'no claim and no private file left in the corridor folder'); // Spec 6
 });
 
 test('a claim older than 60 s whose pid is live (a pid reused after its claimant died): taken over, the pass plays', (t) => {
@@ -173,7 +176,7 @@ test('a claim older than 60 s whose pid is live (a pid reused after its claimant
   writeClaim(claimOn(tree, tree.lock), process.pid, OLD_S); // this test's own pid: live, and the claim ten minutes old
   const out = launch(tree, ['compliant', '--dry']);
   assertDryPass(tree, out, 'old claim, reused pid'); // Spec 3: older than 60 s is dead whatever its pid; Spec 2
-  assert.deepEqual(lockEntries(tree), [], 'no claim and no private file left in the archive folder'); // Spec 6
+  assert.deepEqual(lockEntries(tree), [], 'no claim and no private file left in the corridor folder'); // Spec 6
 });
 
 test('a claim dated ten minutes in the future whose pid is live (a clock stepped backward since): taken over, the pass plays', (t) => {
@@ -182,7 +185,7 @@ test('a claim dated ten minutes in the future whose pid is live (a clock stepped
   writeClaim(claimOn(tree, tree.lock), process.pid, -OLD_S); // this test's own pid: live; the mtime ten minutes ahead
   const out = launch(tree, ['compliant', '--dry']);
   assertDryPass(tree, out, 'claim dated in the future, live pid'); // CS/NEED.md Spec 1: 60 s ahead or more is dead
-  assert.deepEqual(lockEntries(tree), [], 'no claim and no private file left in the archive folder'); // DC Spec 6
+  assert.deepEqual(lockEntries(tree), [], 'no claim and no private file left in the corridor folder'); // DC Spec 6
 });
 
 test('a claim dated 30 s in the future holding a live pid: still live, exit 75, the claim left unchanged', (t) => {
@@ -204,7 +207,7 @@ test('a chain: the claim on the stale lock is dead, and so is the claim on that 
   writeClaim(claimOn(tree, first), deadPid(), OLD_S); // the claim on the dead claim: its claimant died too
   const out = launch(tree, ['compliant', '--dry']);
   assertDryPass(tree, out, 'chain of two dead claims'); // Spec 2: a dead claim on that claim is taken over the same way
-  assert.deepEqual(lockEntries(tree), [], 'no claim and no private file left in the archive folder'); // Spec 6
+  assert.deepEqual(lockEntries(tree), [], 'no claim and no private file left in the corridor folder'); // Spec 6
 });
 
 // ---------- a live claim stays ----------
@@ -250,13 +253,13 @@ test('a claim path holding a directory: exit 75, the directory left in place (LR
 test('a dead claim on another entry (not the lock read): left untouched, the pass plays', (t) => {
   const tree = fakeTree(t);
   writeFileSync(tree.lock, String(deadPid()));
-  const other = join(tree.archive, '.lock-stale-1-2');
+  const other = join(tree.cfx, `${LOCK_NAME}-stale-1-2`);
   const content = String(deadPid());
   writeClaim(other, content, OLD_S);
   const out = launch(tree, ['compliant', '--dry']);
   assertDryPass(tree, out, 'unrelated dead claim'); // pinned by launcher-own-reads.test.mjs (a dead pid lock is stale)
   assert.equal(readFileSync(other, 'utf8'), content, 'the claim on another entry is left as it was'); // Spec 1, Spec 5
-  assert.deepEqual(lockEntries(tree), ['.lock-stale-1-2'], 'nothing else left in the archive folder'); // Spec 6
+  assert.deepEqual(lockEntries(tree), [`${LOCK_NAME}-stale-1-2`], 'nothing else left in the corridor folder'); // Spec 6
 });
 
 // ---------- one pass at a time, whatever the interleaving ----------
@@ -331,12 +334,12 @@ test('a dead claim and four launchers, two paused before a removal: one pass at 
   const ls = [];
   try {
     // L1 judges the claim dead and pauses before it removes anything at a claim path.
-    const l1 = startLauncher(t, tree, 'L1', { PAUSE_PREFIX: '.lock-stale-' }); ls.push(l1);
+    const l1 = startLauncher(t, tree, 'L1', { PAUSE_PREFIX: `${LOCK_NAME}-stale-` }); ls.push(l1);
     const s1 = await settle(tree, l1);
     // L2 finds the same dead claim; L3 pauses before it removes the lock path, whatever it holds by then.
     const l2 = startLauncher(t, tree, 'L2'); ls.push(l2);
     await settle(tree, l2);
-    const l3 = startLauncher(t, tree, 'L3', { PAUSE_EXACT: '.lock' }); ls.push(l3);
+    const l3 = startLauncher(t, tree, 'L3', { PAUSE_EXACT: LOCK_NAME }); ls.push(l3);
     await settle(tree, l3);
     letGo(l1);
     await settle(tree, l1);

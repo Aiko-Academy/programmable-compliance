@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0
-// Witness of the launcher's own reads (live-pass-launcher.mjs): its pass lock (.lock in the archive folder) and the two
+// Witness of the launcher's own reads (live-pass-launcher.mjs): its pass lock (examples/corridor-fx/.live-pass.lock in
+// the tree it plays, unit OA) and the two
 // vLEI roots it compares (the keystore's root and the root the verifier pins).
 // - The lock is only ever created with wx: nothing is written into an entry that exists at its path (a link, a file
 //   another name shares). A lock is read non-blocking and checked to be a regular file before any byte is read: a FIFO,
@@ -8,7 +9,8 @@
 // - Each root is read the same way: a FIFO, fed or not, gives no root at once, so the launcher refuses (exit 69) and
 //   starts no witness.
 // Offline and keyless: the real launcher runs on a fake tree (PC_ROOT) whose children are stubs that record their call,
-// with a stub runner (PC_LIVE_PASS_RUNNER) and the archive and its lock (PC_LIVE_PASS_ARCHIVE) in a temp folder. A
+// with a stub runner (PC_LIVE_PASS_RUNNER) and the archive (PC_LIVE_PASS_ARCHIVE) in a temp folder, the lock in the fake
+// tree. A
 // launcher that blocks is killed after KILL_AFTER_MS; a FIFO is fed by a shell loop killed after the test.
 // Run: node --test examples/corridor-fx/launcher-own-reads.test.mjs
 import test from 'node:test';
@@ -33,9 +35,9 @@ const ROOT_AID = 'EStubRootAid';
 const USAGE = 'usage : funds|compliant|theft [--amount N] [--execute]';
 /** A launcher that has not ended after this long is killed: it waits on something, it did not answer by itself. */
 const KILL_AFTER_MS = 10000;
-// The texts the launcher gives for its lock (lead ruling of unit LR): fixed, no path.
-const NOT_REGULAR = 'the pass lock (.lock in the archive folder) is not a regular file (a FIFO, a directory or another entry): nothing is read from it; remove it by hand';
-const FS_ERROR = (code) => `the pass lock (.lock in the archive folder) cannot be taken: file system error ${code}`;
+// The texts the launcher gives for its lock, at its place in the tree: fixed, no path of the host.
+const NOT_REGULAR = 'the pass lock (examples/corridor-fx/.live-pass.lock in the tree) is not a regular file (a FIFO, a directory or another entry): nothing is read from it; remove it by hand';
+const FS_ERROR = (code) => `the pass lock (examples/corridor-fx/.live-pass.lock in the tree) cannot be taken: file system error ${code}`;
 
 /** PATH and HOME only, node's folder first: no key, no RPC URL, no operator variable reaches a child. */
 function bareEnv() {
@@ -64,7 +66,10 @@ const shq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
  *  the root the verifier pins agree, and the archive folder exists, empty. */
 function fakeTree(t) {
   const dir = mkdtempSync(join(tmpdir(), 'pc-launcher-reads-'));
-  t.after(() => { try { chmodSync(join(dir, 'archive'), 0o700); } catch { /* absent */ } rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => {
+    for (const d of [join(dir, 'archive'), join(dir, 'tree', 'examples', 'corridor-fx')]) { try { chmodSync(d, 0o700); } catch { /* absent */ } }
+    rmSync(dir, { recursive: true, force: true });
+  });
   const calls = join(dir, 'calls.jsonl');
   const root = join(dir, 'tree');
   const cfx = join(root, 'examples', 'corridor-fx');
@@ -85,7 +90,7 @@ function fakeTree(t) {
   writeFileSync(runner, stubRunner(calls));
   const archive = join(dir, 'archive');
   mkdirSync(archive);
-  return { dir, calls, root, runner, archive, lock: join(archive, '.lock'), state, verifier };
+  return { dir, calls, root, cfx, runner, archive, lock: join(cfx, '.live-pass.lock'), state, verifier };
 }
 
 /** Runs the real launcher on the fake tree, killed after KILL_AFTER_MS; returns its exit, its signal, how long it ran,
@@ -200,12 +205,12 @@ test('a directory at the lock path: exit 69 with a report, not a crash, the dire
   assert.equal(kind(tree.lock), 'directory', 'the directory is left in place');
 });
 
-test('an archive folder the launcher cannot write in: exit 69 naming the file system error, not a crash', (t) => {
+test('a corridor folder where the lock cannot be made: exit 69 naming the file system error, not a crash', (t) => {
   if (typeof process.getuid === 'function' && process.getuid() === 0) { t.skip('root writes in a folder of mode 500'); return; }
   const tree = fakeTree(t);
-  chmodSync(tree.archive, 0o500);
+  chmodSync(tree.cfx, 0o500);
   const out = launch(tree, ['compliant', '--dry']);
-  assertLockRefused(tree, out, FS_ERROR('EACCES'), 'archive folder of mode 500');
+  assertLockRefused(tree, out, FS_ERROR('EACCES'), 'corridor folder of mode 500'); // OA Spec 5
 });
 
 // ---------- the lock: stale ----------

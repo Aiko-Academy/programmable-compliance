@@ -7,17 +7,18 @@
 //
 // The service runs it when a zone of the corridor map is clicked (server/src/lz-pass.ts); an operator runs this same
 // file by hand. One launcher: a second one that works would diverge. It plays on the tree it lives in (PC_ROOT
-// overrides).
+// overrides). The pass lock is examples/corridor-fx/.live-pass.lock in the tree it plays, whatever archive folder its
+// environment names, so a pass started by hand and one started by the service on one tree exclude each other.
 //
 // It CALLS examples/corridor-fx/live-pass.mjs and rewrites none of it. Order: guard (vLEI keystore on
 // the pinned root, one pass at a time), witnesses up, dry read, then --execute unless --dry (owner's choice of
 // 2026-11-06: one command plays the pass). The result files the runner writes into the tree are archived
 // outside it, then put back to their state before the pass (--keep leaves them in the tree).
 // Last stdout line, the seam with the chat and the map page: PC_LIVE_PASS={json}.
-// Exit: the runner's code; 64 usage or a mode the runner does not list; 69 runner or vLEI ecosystem unusable here;
-// 75 another pass is running.
+// Exit: the runner's code; 64 usage or a mode the runner does not list; 69 runner, vLEI ecosystem, archive folder or
+// pass lock unusable here; 75 another pass is running.
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, statSync, mkdirSync, copyFileSync, rmSync, writeFileSync, openSync, fstatSync, closeSync, unlinkSync, linkSync, lstatSync, constants } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync, mkdirSync, copyFileSync, rmSync, writeFileSync, openSync, fstatSync, closeSync, unlinkSync, linkSync, lstatSync, accessSync, constants } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join, dirname, resolve } from 'node:path';
 import { homedir } from 'node:os';
@@ -28,8 +29,9 @@ const TK = ROOT;
 const CFX = join(TK, 'examples', 'corridor-fx');
 const RUNNER = process.env.PC_LIVE_PASS_RUNNER || join(CFX, 'live-pass.mjs'); // override: a test double only
 const VLEI = join(TK, 'vlei');
+// the history of the result files a pass writes, nothing else
 const ARCHIVE = process.env.PC_LIVE_PASS_ARCHIVE || join(homedir(), '.local', 'share', 'pc-live-pass');
-const LOCK = join(ARCHIVE, '.lock');
+const LOCK = join(CFX, '.live-pass.lock'); // the tree's: server/src/lz-pass.ts reads this same path
 const ORES = process.env.ONCHAIN_RESULTS || ''; // optional reader of the transactions, named by the operator
 const FX_INIT = process.env.PC_FX_INIT || ''; // optional wrapper of the reset that sources the keys by name
 // The modes that send nothing (vLEI refusals) or are the funding itself need no start position.
@@ -125,20 +127,21 @@ function readRegular(path, keep = false) {
 // regular lock holding a live positive pid refuses with 75; any other regular lock, or a dangling link, is stale. A lock
 // that is not a regular file refuses with 69, nothing read from it and nothing removed.
 // One rule for every stale entry the launcher takes, the lock or a claim: only the one launcher that holds the claim
-// `.lock-stale-<dev>-<ino>` named after that entry removes it, once the path still names the entry read, and then
-// creates its own entry there, complete. A dead claim is so taken over by claiming the claim itself. Nothing at the
-// lock path or at a claim path is ever moved or put back.
-const LOCK_NOT_REGULAR = 'the pass lock (.lock in the archive folder) is not a regular file (a FIFO, a directory or another entry): nothing is read from it; remove it by hand';
+// `.live-pass.lock-stale-<dev>-<ino>` named after that entry removes it, once the path still names the entry read, and
+// then creates its own entry there, complete. A dead claim is so taken over by claiming the claim itself. Nothing at the
+// lock path or at a claim path is ever moved or put back. The claims and the private names sit beside the lock, in the
+// corridor folder of the tree.
+const LOCK_NOT_REGULAR = 'the pass lock (examples/corridor-fx/.live-pass.lock in the tree) is not a regular file (a FIFO, a directory or another entry): nothing is read from it; remove it by hand';
 const LOCK_TAKEN_FIRST = 'another pass took the lock first';
 /** A claim this old or more, either way, is dead whatever its pid: a live claimant holds one for a handful of system
  *  calls, and the pid of a claimant that died is given to another process once the host restarts. A claim dated ahead
  *  of the clock proves the clock was stepped back, not that its claimant died, so the same bound applies ahead as
- *  behind. Ages are read against this host's clock: the archive folder is expected on a local file system. */
+ *  behind. Ages are read against this host's clock: the tree is expected on a local file system. */
 const CLAIM_MAX_AGE_MS = 60000;
 /** How many dead claims in a chain one pass takes over; a longer chain is left in place for an operator (exit 75). */
 const CLAIM_DEPTH = 4;
-/** A name in the archive folder that only this launcher uses. */
-const privateName = () => join(ARCHIVE, `.lock-${process.pid}-${randomUUID()}`);
+/** A name beside the lock, in the corridor folder of the tree, that only this launcher uses. */
+const privateName = () => `${LOCK}-${process.pid}-${randomUUID()}`;
 /** Creates the file at `path` complete, holding this launcher's pid: { fd, dev, ino } once the link to `path` is made,
  *  null when an entry already exists there. The descriptor stays open for the caller to close, so the file's inode
  *  number cannot be given to another file while the launcher may still remove it. The private name is removed in every
@@ -202,11 +205,12 @@ const namesStale = (path, id) => {
   return !!l && l.isSymbolicLink() && l.dev === id.dev && l.ino === id.ino && !statSync(path, { throwIfNoEntry: false });
 };
 /** Takes the stale entry `id` at `path` (the lock, or a claim `depth` claims deep): `create`'s result once this launcher
- *  holds its own entry there, a falsy value when another pass got there first. The claim `.lock-stale-<dev>-<ino>` is
- *  created complete, or taken over when it is dead; under it the path is checked, then unlinked (a link is removed,
- *  never its target) and the entry created. The claim is removed in every path once it is held. */
+ *  holds its own entry there, a falsy value when another pass got there first. The claim
+ *  `.live-pass.lock-stale-<dev>-<ino>`, beside the lock, is created complete, or taken over when it is dead; under it the
+ *  path is checked, then unlinked (a link is removed, never its target) and the entry created. The claim is removed in
+ *  every path once it is held. */
 const takeStale = (path, id, depth, create) => {
-  const claim = join(ARCHIVE, `.lock-stale-${id.dev}-${id.ino}`);
+  const claim = `${LOCK}-stale-${id.dev}-${id.ino}`;
   const mine = createComplete(claim) || takeDeadClaim(claim, depth + 1);
   if (!mine) return null;
   try {
@@ -233,7 +237,14 @@ const takeDeadClaim = (claim, depth) => {
     closeSync(read.fd);
   }
 };
-mkdirSync(ARCHIVE, { recursive: true });
+// The archive folder is made and checked writable and searchable before the lock: one that cannot be used ends the
+// launcher before anything runs, its report naming the file system error and no path.
+try {
+  mkdirSync(ARCHIVE, { recursive: true });
+  accessSync(ARCHIVE, constants.W_OK | constants.X_OK);
+} catch (e) {
+  finish({ mode, refused: `the archive folder cannot be used: file system error ${e?.code || 'unknown'}` }, 69);
+}
 try {
   if (!createLock()) {
     const read = readRegular(LOCK, true);
@@ -257,7 +268,7 @@ try {
     if (!taken) finish({ mode, refused: LOCK_TAKEN_FIRST }, 75);
   }
 } catch (e) {
-  finish({ mode, refused: `the pass lock (.lock in the archive folder) cannot be taken: file system error ${e?.code || 'unknown'}` }, 69);
+  finish({ mode, refused: `the pass lock (examples/corridor-fx/.live-pass.lock in the tree) cannot be taken: file system error ${e?.code || 'unknown'}` }, 69);
 }
 
 // The witnesses must serve the keystore whose root the policies pin; another root fails at the attester, later and less clearly.

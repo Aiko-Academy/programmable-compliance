@@ -6,8 +6,8 @@
 // second copy in the launcher.
 // Offline and keyless: the real launcher runs on a fake tree (PC_ROOT) where every child it can start is a stub that
 // records its call (the vLEI witnesses, the sanctions guard, reset.mjs), with a stub runner (PC_LIVE_PASS_RUNNER) that
-// prints the real runner's usage line, a stub reset wrapper (PC_FX_INIT), the archive and its lock
-// (PC_LIVE_PASS_ARCHIVE) in a temp folder, and an environment that holds no key. The fake tree lets a mode reach the
+// prints the real runner's usage line, a stub reset wrapper (PC_FX_INIT), the archive (PC_LIVE_PASS_ARCHIVE) in a temp
+// folder, the lock in the fake tree (examples/corridor-fx/.live-pass.lock, unit OA), and an environment that holds no key. The fake tree lets a mode reach the
 // start position, so a launcher that resets before it refuses is seen calling the stub reset.
 // Run: node --test examples/corridor-fx/live-pass-launcher.test.mjs
 import test from 'node:test';
@@ -88,7 +88,7 @@ function fakeTree(t, { usage = REAL_USAGE } = {}) {
   const runner = join(dir, 'runner.mjs');
   writeFileSync(runner, stubRunner(calls, usage));
   const archive = join(dir, 'archive');
-  return { dir, calls, root, runner, fxInit, archive, lock: join(archive, '.lock'), listed: modesOf(usage) };
+  return { dir, calls, root, runner, fxInit, archive, lock: join(cfx, '.live-pass.lock'), listed: modesOf(usage) };
 }
 
 /** Runs the real launcher on the fake tree; returns its exit, its last stdout line read as the PC_LIVE_PASS report, and
@@ -122,7 +122,7 @@ function assertUnknownRefused(tree, out, mode, label) {
   assert.equal(typeof out.report.refused, 'string', `${label}: the report carries a refused text: ${brief(out.last)}`);
   assert.match(out.report.refused, /unknown/i, `${label}: the refused text says the mode is unknown: ${brief(out.report.refused)}`);
   assert.ok(out.report.refused.includes(mode), `${label}: the refused text names the mode: ${brief(out.report.refused)}`);
-  assert.equal(existsSync(tree.lock), false, `${label}: no lock file left in the archive`);
+  assert.equal(existsSync(tree.lock), false, `${label}: no lock file left in the tree`);
   assert.deepEqual(archiveFiles(tree), [], `${label}: nothing written in the archive`);
   assert.deepEqual(out.calls.filter((c) => c.who !== 'runner').map((c) => c.who), [],
     `${label}: no reset, no vLEI witnesses, no sanctions guard before the refusal`);
@@ -182,7 +182,6 @@ for (const [label, args] of UNKNOWN) {
 
 test('an unknown mode is refused before the lock: with another pass running, it still gets 64 and the lock is untouched', (t) => {
   const tree = fakeTree(t);
-  mkdirSync(tree.archive, { recursive: true });
   writeFileSync(tree.lock, String(process.pid)); // a live pid: another pass is running
   const out = launch(tree, ['nonsense']);
   assert.equal(out.status, 64, `the mode is refused before the lock is read (exit 75 means the lock came first); got ${out.status}, ${brief(out.last)}`);
@@ -193,7 +192,6 @@ test('an unknown mode is refused before the lock: with another pass running, it 
 
 test('a listed mode is not refused by the check: with another pass running it meets the lock (75)', (t) => {
   const tree = fakeTree(t);
-  mkdirSync(tree.archive, { recursive: true });
   writeFileSync(tree.lock, String(process.pid));
   const out = launch(tree, ['compliant', '--dry']);
   assert.equal(out.status, 75, `compliant --dry meets the running pass's lock: ${brief(out.last)}`);

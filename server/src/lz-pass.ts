@@ -1,7 +1,7 @@
 // The LayerZero corridor played live from the map (owner, 2026-11-10: « faire fonctionner de bout en bout la démo
 // programmable compliance avec layerzero. Interface web accessible via le menu gauche. Partie projets PC », prompt 15).
 // A click on a zone of /concept/corridor POSTs « lz:<mode> »; the service answers 202 at once, then spawns the launcher
-// (examples/corridor-fx/live-pass-launcher.mjs: start position, dry read, broadcast, one lock per host) on THIS
+// (examples/corridor-fx/live-pass-launcher.mjs: start position, dry read, broadcast, one lock per tree) on THIS
 // host (Q1: the host, inside the service, like the settlement node runs its own steps), translates the lines it prints into the
 // readable steps the page shows, and ends the run with the transactions of its last line PC_LIVE_PASS={json}.
 //
@@ -9,7 +9,6 @@
 // 2026-10-26); any other caller gets a 403 before anything runs, and the page offers the replay.
 import { spawn as spawnNode } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { readRegularFileOrNull } from './key-file.js';
@@ -81,12 +80,13 @@ export function launchedBy(peer: string | undefined, headers: Record<string, str
 
 export interface LzHost { root: string; launcher: string; lock: string }
 /** Where the launcher, its vLEI state and its lock live on this host (the service runs from the deployed tree, whose
- *  root carries the runners and the vLEI state: <root>/examples/corridor-fx/ and <root>/vlei/, no toolkit/ copy). */
+ *  root carries the runners and the vLEI state: <root>/examples/corridor-fx/ and <root>/vlei/, no toolkit/ copy). The
+ *  lock is the tree's, <root>/examples/corridor-fx/.live-pass.lock, whatever PC_LIVE_PASS_ARCHIVE names (the history
+ *  of the passes only): the launcher is spawned with PC_ROOT = root, so both name one file. */
 export function lzHost(env: NodeJS.ProcessEnv = process.env): LzHost {
   const root = env.PC_ROOT || process.cwd();
   const launcher = env.PC_LZ_LAUNCHER || join(root, 'examples', 'corridor-fx', 'live-pass-launcher.mjs');
-  const archive = env.PC_LIVE_PASS_ARCHIVE || join(homedir(), '.local', 'share', 'pc-live-pass');
-  return { root, launcher, lock: join(archive, '.lock') };
+  return { root, launcher, lock: join(root, 'examples', 'corridor-fx', '.live-pass.lock') };
 }
 
 /** A JSON file's content, or null when it is missing or unreadable or not JSON, or not a regular file (a FIFO or a
@@ -117,9 +117,9 @@ export function lzUnavailable(h: LzHost): string | null {
   return null;
 }
 
-/** A pass already holds the launcher's lock (its pid alive): the chat or a shell on the same host. A lock that is not a
- *  regular file (a FIFO, a directory) reads as not held, at once and nothing taken from it; the launcher keeps its own
- *  lock. */
+/** A pass already holds the tree's lock, <root>/examples/corridor-fx/.live-pass.lock (its pid alive): the chat or a
+ *  shell on the same tree, whatever archive folder it names. A lock that is not a regular file (a FIFO, a directory)
+ *  reads as not held, at once and nothing taken from it; the launcher keeps its own lock. */
 export function lzLockHeld(h: LzHost): boolean {
   try {
     const text = readRegularFileOrNull(h.lock);

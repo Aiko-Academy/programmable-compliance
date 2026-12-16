@@ -232,14 +232,16 @@ test('a refusal mode: the reducer\'s refusal words, its reverted transaction', a
   assert.deepEqual(end.txs, [{ chainId: 11155111, hash: H('e'), leg: 'send-refuse' }]);
 });
 
+// The launcher's lock is in the tree it plays: the archive folder PC_LIVE_PASS_ARCHIVE names is history only.
+const treeLock = () => join(root, 'examples', 'corridor-fx', '.live-pass.lock');
 test('the lock: a held lock answers 409 before anything runs; an exit 75 ends the run stopped', async () => {
   clearMarks();
-  writeFileSync(join(archive, '.lock'), String(process.pid));
+  writeFileSync(treeLock(), String(process.pid));
   const r = await post('lz:compliant');
   assert.equal(r.status, 409);
   assert.match(r.body.error!, /one pass at a time/);
   assert.equal(spawned('compliant'), false, 'nothing spawned');
-  rmSync(join(archive, '.lock'));
+  rmSync(treeLock());
   process.env.FAKE_CASE = 'busy';
   const r2 = await post('lz:compliant');
   assert.equal(r2.status, 202);
@@ -317,7 +319,9 @@ test('lzHost: the launcher at <root>/examples/corridor-fx/, PC_ROOT and PC_LZ_LA
   const h = lzHost({ PC_ROOT: '/srv/pc', PC_LIVE_PASS_ARCHIVE: '/srv/arch' });
   assert.equal(h.root, '/srv/pc');
   assert.equal(h.launcher, join('/srv/pc', 'examples', 'corridor-fx', 'live-pass-launcher.mjs'));
-  assert.equal(h.lock, join('/srv/arch', '.lock'));
+  // OA Spec 3: the lock is the tree's, the archive folder named or not
+  assert.equal(h.lock, join('/srv/pc', 'examples', 'corridor-fx', '.live-pass.lock'));
+  assert.equal(lzHost({ PC_ROOT: '/srv/pc' }).lock, join('/srv/pc', 'examples', 'corridor-fx', '.live-pass.lock'));
   assert.equal(lzHost({ PC_ROOT: '/srv/pc', PC_LZ_LAUNCHER: '/opt/other/l.mjs' }).launcher, '/opt/other/l.mjs');
   assert.equal(lzHost({}).root, process.cwd());
   assert.equal(lzHost({}).launcher, join(process.cwd(), 'examples', 'corridor-fx', 'live-pass-launcher.mjs'));

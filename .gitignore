@@ -20,3 +20,5 @@ out-lz/
 cache-lz/
 out-lz-runs*/
 cache-lz-runs*/
+# The live pass lock in the tree, its private names and its takeover claims (examples/corridor-fx/live-pass-launcher.mjs)
+/examples/corridor-fx/.live-pass.lock*
