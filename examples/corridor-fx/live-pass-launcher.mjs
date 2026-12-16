@@ -54,7 +54,10 @@ const say = (m) => console.log(`pc-live-pass: ${m}`);
 // no vLEI AID and no tool output: its detail goes to stderr for the operator, one line each, line breaks flattened. Each
 // line starts with fixed words, never as a line the service puts on the page (`live-pass : `, `Fatal: `, `Error: `).
 const detail = (...lines) => { for (const l of lines) console.error(String(l).replace(/[\r\n]+/g, ' ')); };
-let lockHeld = false;
+// The pass lock this launcher created ({ fd, dev, ino }), null until it holds one. finish removes it only while the lock
+// path still names that file (another pass's lock there, or a new file holding this pid, is left whole); its descriptor
+// stays open until then, so the lock's inode number cannot be given to another file meanwhile.
+let lockMine = null;
 // The descriptor of a stale lock's read, held open until the launcher has created its lock or refused: while it is
 // open, the inode read cannot be freed and its number given to a fresh lock (ext4 reuses a freed number at once).
 let lockReadFd = null;
@@ -67,7 +70,7 @@ function closeLockRead() {
 
 function finish(report, code) {
   closeLockRead();
-  if (lockHeld) { try { rmSync(LOCK); } catch { /* already gone */ } }
+  if (lockMine) dropOwn(LOCK, lockMine);
   console.log(`PC_LIVE_PASS=${JSON.stringify({ at: new Date().toISOString(), ...report })}`);
   process.exit(code);
 }
@@ -193,8 +196,7 @@ const dropOwn = (path, mine) => {
 const createLock = () => {
   const mine = createComplete(LOCK);
   if (!mine) return false;
-  lockHeld = true;
-  closeSync(mine.fd); // the lock is released by finish
+  lockMine = mine; // released by finish, its descriptor open until then
   return true;
 };
 /** A positive integer pid whose process answers signal 0, as the service reads a lock. */
