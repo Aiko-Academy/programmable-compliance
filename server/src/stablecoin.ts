@@ -16,6 +16,7 @@ import { ExampleRulesEngine, chargerSignataire, libelle } from './regles.js';
 import * as noeud from './noeud.js';
 import { diffuser } from './evenements.js';
 import { noter, records } from './transfert.js';
+import { publicError } from './public-error.js';
 
 export type Jambe = 'leg1' | 'leg2';
 export interface AttesteeStablecoin { leg: Jambe; attestation: ComplianceAttestation & { labels: Record<string, string> }; wrapper: Hex; symbol: string; from: Hex; to: Hex; amount: string; settledTx?: Hex }
@@ -91,7 +92,7 @@ routeur.post('/api/stablecoin', async (req, res) => {
     diffuser({ type: 'stablecoin-envelope', uetr: s.id, step: 1, detail: { amount: s.amount, symbol: s.symbolEurx } });
     noter({ actionType: 'eligibility-decision', transactionOrEventId: s.id, affectedObject: 'Identity Manager', actor: 'Identity Manager', outcome: evidence.every((e) => e.credentialValid) ? `${evidence.length} KYB credentials valid` : 'a party has no valid credential' });
     res.json(vue(s));
-  } catch (e) { res.status(500).json({ error: (e as Error).message }); }
+  } catch (e) { res.status(500).json({ error: publicError(e) }); }
 });
 
 /** Les deux jambes d'un transfert : qui paie quoi a qui, sur quel Policy Wrapper. */
@@ -171,7 +172,7 @@ routeur.post('/api/stablecoin/:uetr/evaluate', async (req, res) => {
     transferts2.put(s);
     diffuser({ type: s.status === 'evaluated' ? 'stablecoin-attestation' : 'stablecoin-attestation-reject', uetr: s.id, step: s.status === 'evaluated' ? 2 : 3, detail: {} });
     res.json(vue(s));
-  } catch (e) { res.status(500).json({ error: (e as Error).message }); }
+  } catch (e) { res.status(500).json({ error: publicError(e) }); }
 });
 
 function codeDe(s: Stablecoin, wallet: Hex): string {
@@ -233,7 +234,7 @@ routeur.post('/api/stablecoin/:uetr/settle', async (req, res) => {
     else { s.status = 'settled'; diffuser({ type: 'stablecoin-settled', uetr: s.id, step: 7, detail: {} }); }
     transferts2.put(s);
     res.json(vue(s));
-  } catch (e) { res.status(500).json({ error: (e as Error).message }); }
+  } catch (e) { res.status(500).json({ error: publicError(e) }); }
 });
 
 routeur.get('/api/stablecoin', (_req, res) => res.json(transferts2.all().sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map(vue)));

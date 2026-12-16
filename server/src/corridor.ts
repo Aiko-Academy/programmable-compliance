@@ -12,6 +12,7 @@ import { UC2C_RAMPES, labelRampe, type RampeUc2c } from './noeud.js';
 import { Collection } from './magasin.js';
 import { noter, records } from './transfert.js';
 import { diffuser } from './evenements.js';
+import { publicError } from './public-error.js';
 
 interface CorridorLeg {
   ramp: RampeUc2c; label: string; preValidationId: string; uetr: string;
@@ -47,7 +48,7 @@ routeur.post('/api/corridor', async (_req, res) => {
     noter({ actionType: 'envelope-construction', transactionOrEventId: c.id, affectedObject: 'VASP corridor French FI to Singapore FI', actor: 'French FI', outcome: `cross-border payment via a VASP corridor, ${legs.length} ramps (on-ramp, crossing, off-ramp), USDX end to end, pre-validation at the node` });
     diffuser({ type: 'corridor-envelope', uetr: c.id, step: 1, detail: { ramps: legs.length } });
     res.json(vue(c));
-  } catch (e) { res.status(500).json({ error: (e as Error).message }); }
+  } catch (e) { res.status(500).json({ error: publicError(e) }); }
 });
 
 /** M3 : lire le verdict du noeud sur chaque rampe (Compliance Rule Engine). */
@@ -75,7 +76,7 @@ routeur.post('/api/corridor/:id/evaluate', async (req, res) => {
     corridors.put(c);
     diffuser({ type: pass ? 'corridor-attestation' : 'corridor-attestation-reject', uetr: c.id, step: pass ? 2 : 3, detail: {} });
     res.json(vue(c));
-  } catch (e) { res.status(500).json({ error: (e as Error).message }); }
+  } catch (e) { res.status(500).json({ error: publicError(e) }); }
 });
 
 /** M4 : regler les trois rampes dans l'ordre (on-ramp, crossing, off-ramp) sur l'orchestrateur du noeud. */
@@ -104,7 +105,7 @@ routeur.post('/api/corridor/:id/settle', async (req, res) => {
     else diffuser({ type: 'corridor-refused', uetr: c.id, step: 4, detail: { reason: c.refusal.reason } });
     corridors.put(c);
     res.json(vue(c));
-  } catch (e) { res.status(500).json({ error: (e as Error).message }); }
+  } catch (e) { res.status(500).json({ error: publicError(e) }); }
 });
 
 routeur.get('/api/corridor', (_req, res) => res.json(corridors.all().sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map(vue)));

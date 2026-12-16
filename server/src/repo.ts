@@ -31,6 +31,7 @@ import { fournisseurPour, refusGaz } from './gaz.js';
 import { ExampleRulesEngine, libelle } from './regles.js';
 import { diffuser } from './evenements.js';
 import { noter, records } from './transfert.js';
+import { publicError } from './public-error.js';
 
 export type Variante = 'A' | 'B' | 'C' | 'D';
 /**
@@ -286,7 +287,7 @@ routeur.post('/api/repo', async (req, res) => {
     noter({ actionType: 'eligibility-decision', transactionOrEventId: r.id, affectedObject: 'Identity Manager', actor: 'Identity Manager', outcome: evidence.every((e) => e.credentialValid) ? `${evidence.length} KYB credentials valid` : `${evidence.filter((e) => !e.credentialValid).length} party without a valid credential` });
     diffuser({ type: 'repo-envelope', uetr: r.uetr, step: 1, detail: { id: r.id, variant: r.variant } });
     res.json(vue(r));
-  } catch (e) { res.status(500).json({ error: (e as Error).message }); }
+  } catch (e) { res.status(500).json({ error: publicError(e) }); }
 });
 
 /** Les jambes d'une operation : qui paie quoi a qui, sur quel wrapper. */
@@ -387,7 +388,7 @@ routeur.post('/api/repo/:id/evaluate', async (req, res) => {
     repos.put(r);
     diffuser({ type: r.status === 'evaluated' ? 'repo-attestation' : 'repo-attestation-reject', uetr: r.uetr, step: r.status === 'evaluated' ? 2 : 3, detail: { id: r.id, variant: r.variant } });
     res.json(vue(r));
-  } catch (e) { res.status(500).json({ error: (e as Error).message }); }
+  } catch (e) { res.status(500).json({ error: publicError(e) }); }
 });
 
 /** Un signataire par partie : la cle confiee au service, jamais affichee. */
@@ -583,7 +584,7 @@ routeur.post('/api/repo/:id/settle', async (req, res) => {
     } else { r.status = 'refused'; diffuser({ type: 'repo-refused', uetr: r.uetr, step: 3, detail: { id: r.id, variant: r.variant, reason: r.refusal?.reason } }); }
     repos.put(r);
     res.json(vue(r));
-  } catch (e) { res.status(500).json({ error: (e as Error).message }); }
+  } catch (e) { res.status(500).json({ error: publicError(e) }); }
 });
 
 /** M8, M9 : un nouveau prix signe, la sante relue. */
@@ -620,7 +621,7 @@ routeur.post('/api/repo/:id/price', async (req, res) => {
     }
     repos.put(r);
     res.json(vue(r));
-  } catch (e) { res.status(500).json({ error: (e as Error).message }); }
+  } catch (e) { res.status(500).json({ error: publicError(e) }); }
 });
 
 /**
@@ -677,7 +678,7 @@ routeur.post('/api/repo/:id/close', async (req, res) => {
     }
     repos.put(r);
     res.json(vue(r));
-  } catch (e) { res.status(500).json({ error: (e as Error).message }); }
+  } catch (e) { res.status(500).json({ error: publicError(e) }); }
 });
 
 /** M9 : la liquidation par un liquidateur : la jambe n'est soumise que si le liquidateur passe les controles. */
@@ -759,7 +760,7 @@ routeur.post('/api/repo/:id/liquidate', async (req, res) => {
     if (ok) { r.status = 'liquidated'; r.refusal = undefined; diffuser({ type: 'repo-liquidated', uetr: r.uetr, step: 6, detail: { id: r.id, variant: r.variant, liquidator: code } }); }
     repos.put(r);
     res.json(vue(r));
-  } catch (e) { res.status(500).json({ error: (e as Error).message }); }
+  } catch (e) { res.status(500).json({ error: publicError(e) }); }
 });
 
 routeur.get('/api/repo', (_req, res) => res.json(repos.all().sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map(vue)));
@@ -775,7 +776,7 @@ routeur.get('/api/repo-fx', async (req, res) => {
     const nav = String(req.query.nav ?? VARIANTES.C.nav!.defaultValue);
     if (!Number.isFinite(Number(nav)) || Number(nav) <= 0) { res.status(400).json({ error: 'nav must be a positive number (USD)' }); return; }
     res.json({ nav, currency: 'USD', ...(await prixDepuisVl(nav)) });
-  } catch (e) { res.status(500).json({ error: (e as Error).message }); }
+  } catch (e) { res.status(500).json({ error: publicError(e) }); }
 });
 
 /** La forme servie a l'ecran : les bigint en chaines, la sante calculee, les records de l'operation joints. */

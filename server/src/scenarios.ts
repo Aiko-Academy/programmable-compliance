@@ -13,6 +13,7 @@ import { LIQUIDATEUR_FI } from './config.js';
 import { diffuser } from './evenements.js';
 import { isLzOp, modeOf, playLz, allowed, clientAddress, launchedBy, lzHost, lzUnavailable, lzLockHeld, redact, secretValues, type LzTx, type LzBalances } from './lz-pass.js';
 import { ecouter, txDetail, checkDetails } from './annonces.js';
+import { publicError } from './public-error.js';
 
 /**
  * Les scenarios complets (transfer, repo-a, repo-b) et LES OPERATIONS DE L'OPERATEUR, une a une (proprietaire,
@@ -412,6 +413,6 @@ routeur.post('/api/run/:scenario', (req, res) => {
     const by = isLzOp(s) ? launchedBy(req.socket.remoteAddress, req.headers) : null;
     if (by) console.log(`[lz] ${run.id} ${s} launched by platform user ${by} through the api-server`);
     res.status(202).json(run);
-  } catch (e) { res.status(409).json({ error: (e as Error).message }); }
+  } catch (e) { res.status(409).json({ error: publicError(e) }); }
 });
 routeur.get('/api/run', (_req, res) => res.json({ current: courant && !courant.endedAt ? courant : null, runs: passes.slice(-5) }));

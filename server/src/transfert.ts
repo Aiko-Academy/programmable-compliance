@@ -15,6 +15,7 @@ import { ExampleRulesEngine, libelle } from './regles.js';
 import { diffuser, flux } from './evenements.js';
 import { annoncer, type Annonce, type AnnonceChecks, type AnnonceTx } from './annonces.js';
 import { keyFrom } from './private-key.js';
+import { publicError } from './public-error.js';
 
 export interface Transfert {
   id: string; // l'UETR
@@ -98,7 +99,7 @@ routeur.post('/api/transfer', async (req, res) => {
     diffuser({ type: 'envelope', uetr: t.id, step: 1, detail: { amount: t.amount, symbol: t.symbol } });
     noter({ actionType: 'eligibility-decision', transactionOrEventId: t.id, affectedObject: 'Identity Manager', actor: 'Identity Manager', outcome: evidence.every((e) => e.credentialValid) ? `${evidence.length} KYB credentials valid` : 'a party has no valid credential' });
     res.json(vue(t));
-  } catch (e) { res.status(500).json({ error: (e as Error).message }); }
+  } catch (e) { res.status(500).json({ error: publicError(e) }); }
 });
 
 /** M3 : l'evaluation par le Compliance Rules Engine, la Compliance Attestation. */
@@ -143,7 +144,7 @@ routeur.post('/api/transfer/:uetr/evaluate', async (req, res) => {
     noter({ actionType: 'compliance-evaluation', transactionOrEventId: t.id, affectedObject: 'Compliance Rules Engine', actor: CLES_DEV ? 'example rules engine' : 'settlement node', outcome: `${attestation.outcome}, ${results.map((r) => `${libelle(r.check)} ${r.outcome}`).join(', ')}, attestation ${attestation.id}, policy ${version.label} (v${version.number})` },
       { checks: { leg: 'payment', phase: 'evaluate', attestation: attestation.id, outcome: attestation.outcome, results } });
     res.json(vue(t));
-  } catch (e) { res.status(500).json({ error: (e as Error).message }); }
+  } catch (e) { res.status(500).json({ error: publicError(e) }); }
 });
 
 /** M4 : l'enforcement. En developpement, le SDK soumet avec la cle de l'emetteur ; en production le noeud regle. */
@@ -221,7 +222,7 @@ routeur.post('/api/transfer/:uetr/settle', async (req, res) => {
     }
     transferts.put(t);
     res.json(vue(t));
-  } catch (e) { res.status(500).json({ error: (e as Error).message }); }
+  } catch (e) { res.status(500).json({ error: publicError(e) }); }
 });
 
 routeur.get('/api/events', flux);
@@ -233,7 +234,7 @@ routeur.get('/api/transfer/:uetr', (req, res) => {
 });
 
 routeur.get('/api/parties', async (req, res) => {
-  try { res.json(await lireParties(req.query.wallets === 'repo' && jeuRepoPose() ? 'repo' : 'commun')); } catch (e) { res.status(500).json({ error: (e as Error).message }); }
+  try { res.json(await lireParties(req.query.wallets === 'repo' && jeuRepoPose() ? 'repo' : 'commun')); } catch (e) { res.status(500).json({ error: publicError(e) }); }
 });
 routeur.get('/api/wrappers', async (_req, res) => {
   try {
@@ -242,7 +243,7 @@ routeur.get('/api/wrappers', async (_req, res) => {
     // Le cash du cas 2C vit sur un autre registre : ses wrappers suivent, chacun avec sa chaine.
     if (CHAINE_CASH_2C !== CHAIN_ID) for (const w of wrappers(CHAINE_CASH_2C)) out.push(await lireWrapper(w.PolicyWrapper, CHAINE_CASH_2C));
     res.json(out);
-  } catch (e) { res.status(500).json({ error: (e as Error).message }); }
+  } catch (e) { res.status(500).json({ error: publicError(e) }); }
 });
 /**
  * Les positions de la seance : chaque partie sur chaque Policy Wrapper, le solde emballe et le sous-jacent,
@@ -265,10 +266,10 @@ routeur.get('/api/positions', async (req, res) => {
     })));
     res.set('Cache-Control', 'no-store');
     res.json({ chainId: CHAIN_ID, chainIds: chaines, at: new Date().toISOString(), positions: lignes });
-  } catch (e) { res.status(500).json({ error: (e as Error).message }); }
+  } catch (e) { res.status(500).json({ error: publicError(e) }); }
 });
 routeur.get('/api/balances/:wrapper/:account', async (req, res) => {
-  try { res.json(await soldes(req.params.wrapper as Hex, req.params.account as Hex)); } catch (e) { res.status(500).json({ error: (e as Error).message }); }
+  try { res.json(await soldes(req.params.wrapper as Hex, req.params.account as Hex)); } catch (e) { res.status(500).json({ error: publicError(e) }); }
 });
 
 /** La forme servie a l'ecran : les bigint en chaines, les records de la transaction joints. */

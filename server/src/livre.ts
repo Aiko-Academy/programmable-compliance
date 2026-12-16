@@ -11,6 +11,7 @@ import { CHAIN_ID, CHAINE_CASH_2C, NOEUD, RACINE, jeuRepoPose, marche, marcheDeb
 import { providerDe, lireWrapper } from './chaine.js';
 import { readRegularFileOrNull } from './key-file.js';
 import { transferts } from './transfert.js';
+import { publicError } from './public-error.js';
 
 export const INTERNATIONAL = 'International ledger';
 export const EUROSYSTEM = 'Shared ledger testnet';
@@ -234,5 +235,5 @@ routeur.get('/api/demo/book', async (req, res) => {
       } catch { return { ...r, decimals: null, raw: null, amount: null }; }
     }));
     res.set('cache-control', 'no-store').json({ map, at: new Date().toISOString(), rows: out });
-  } catch (e) { res.status(500).json({ error: (e as Error).message }); }
+  } catch (e) { res.status(500).json({ error: publicError(e) }); }
 });

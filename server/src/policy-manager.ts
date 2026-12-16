@@ -6,6 +6,7 @@ import { records } from './transfert.js';
 import { recordsDuJournal } from './journal.js';
 import { chargerSignataire, orgService } from './regles.js';
 import { oracle } from './repo.js';
+import { publicError } from './public-error.js';
 
 export const routeur = Router();
 
@@ -17,7 +18,7 @@ routeur.get('/api/policy-manager', async (_req, res) => {
     const controle = [];
     for (const w of ws) controle.push({ wrapper: w.symbol, address: w.address, ...(await lireControle(w.address, parties().map((p) => p.wallet))) });
     res.json({ policies: ws, identity: ps, trustDependencies: gouv?.trustDependencies, governance: gouv?.governance, administrativeControl: controle, socle: s });
-  } catch (e) { res.status(500).json({ error: (e as Error).message }); }
+  } catch (e) { res.status(500).json({ error: publicError(e) }); }
 });
 
 // Le point public du signataire du service (jamais la cle) : ce que le proprietaire enregistre dans le registre
@@ -25,7 +26,7 @@ routeur.get('/api/policy-manager', async (_req, res) => {
 // acceptees par l'AttestationValidatorPolicy. `priceSigner` : l'adresse de la cle qui signe les prix, celle que
 // l'oracle du marche Morpho Blue du cas 2D accepte (DeployMarket, ORACLE_SIGNER).
 routeur.get('/api/signer', (_req, res) => {
-  try { const s = chargerSignataire(); res.json({ orgId: orgService(), qx: s.qx, qy: s.qy, orgLabel: 'compliance-rules-engine (service)', priceSigner: oracle().address }); } catch (e) { res.status(500).json({ error: (e as Error).message }); }
+  try { const s = chargerSignataire(); res.json({ orgId: orgService(), qx: s.qx, qy: s.qy, orgLabel: 'compliance-rules-engine (service)', priceSigner: oracle().address }); } catch (e) { res.status(500).json({ error: publicError(e) }); }
 });
 
 // Les records du service (ce qu'il a fait) et ceux de la chaine (ce que les contrats ont ecrit), en une liste.
