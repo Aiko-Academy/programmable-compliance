@@ -69,10 +69,11 @@ function finish(report, code) {
 }
 const git = (...a) => spawnSync('git', ['-C', ROOT, ...a], { encoding: 'utf8' });
 const rel = (f) => `examples/corridor-fx/${f}`;
-// A result file is a regular file (a link to one included), its type read with stat, which never blocks: any other
-// entry at a result name (a FIFO, a directory, a socket) is never opened and is left as it is. An entry whose type
-// cannot be read stays listed, for its read or its archive to handle.
-const isResultFile = (f) => { try { return statSync(join(CFX, f)).isFile(); } catch { return true; } };
+// A result file is a regular file at the result name itself, its type read with lstat, which never opens it: any other
+// entry at a result name (a symbolic link, whatever it points to, a FIFO, a directory, a socket) is never opened nor
+// written through, and is left as it is. An entry whose type cannot be read stays listed, for its read or its archive
+// to handle.
+const isResultFile = (f) => { try { return lstatSync(join(CFX, f)).isFile(); } catch { return true; } };
 const resultNames = () => readdirSync(CFX).filter((f) => /^live-result.*\.json$/.test(f));
 const results = () => resultNames().filter(isResultFile);
 
