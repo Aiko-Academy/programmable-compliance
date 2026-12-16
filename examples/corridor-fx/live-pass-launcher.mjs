@@ -18,7 +18,7 @@
 // Exit: the runner's code; 64 usage or a mode the runner does not list; 69 runner, vLEI ecosystem, archive folder,
 // pass lock, wallet bindings or the tree's result files unusable here; 75 another pass is running.
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, statSync, mkdirSync, copyFileSync, rmSync, writeFileSync, openSync, fstatSync, closeSync, unlinkSync, linkSync, lstatSync, accessSync, constants } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync, mkdirSync, copyFileSync, rmSync, writeFileSync, openSync, fstatSync, fchmodSync, closeSync, unlinkSync, linkSync, renameSync, lstatSync, accessSync, constants } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join, dirname, resolve } from 'node:path';
 import { homedir } from 'node:os';
@@ -447,9 +447,32 @@ const copied = (f) => {
 // (its archive copy kept) and is listed in left_in_tree; the report names the first code, no path.
 let putBackError = null;
 const notPutBack = [];
+// Outside git a kept copy is written to a new temporary file in the corridor folder (a leading dot: neither a result
+// nor a lock name), given the result file's mode, and renamed over the result file only once written whole. On any
+// failure the temporary file is removed and the result file stays as the pass wrote it.
+const writeBack = (f) => {
+  const path = join(CFX, f);
+  const mode = lstatSync(path).mode & 0o7777;
+  const tmp = join(CFX, `.live-result-put-back-${process.pid}-${randomUUID()}.tmp`);
+  let fd = null;
+  let made = false;
+  try {
+    fd = openSync(tmp, 'wx', 0o600);
+    made = true;
+    writeFileSync(fd, copies.get(f));
+    fchmodSync(fd, mode);
+    closeSync(fd);
+    fd = null;
+    renameSync(tmp, path);
+  } catch (e) {
+    if (fd !== null) { try { closeSync(fd); } catch { /* already closed */ } }
+    if (made) { try { unlinkSync(tmp); } catch { /* the first failure is the one reported */ } }
+    throw e;
+  }
+};
 const putBack = (f) => {
   try {
-    if (!IN_GIT) { if (copies.has(f)) writeFileSync(join(CFX, f), copies.get(f)); else rmSync(join(CFX, f)); return true; }
+    if (!IN_GIT) { if (copies.has(f)) writeBack(f); else rmSync(join(CFX, f)); return true; }
     if (git('ls-files', '--error-unmatch', '--', rel(f)).status === 0) git('checkout', '--', rel(f));
     else rmSync(join(CFX, f));
     return true;

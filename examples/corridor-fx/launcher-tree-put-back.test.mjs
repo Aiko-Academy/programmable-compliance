@@ -49,7 +49,8 @@ const RESULTS = {
   'live-result.json': JSON.stringify({ issue: 'delivered', phases: [{ leg: 'send', chain: 'sepolia', tx: TX_SEND }] }),
   'live-result-arrival.json': JSON.stringify({ steps: [{ phase: 'swap', chainId: 421614, tx: TX_SWAP }] }),
 };
-const OLD = JSON.stringify({ issue: 'an earlier pass', phases: [] });
+const OLD_MARK = 'an earlier pass';
+const OLD = JSON.stringify({ issue: OLD_MARK, phases: [] });
 const SEND = { chainId: 11155111, tx: TX_SEND, leg: 'send' };
 const SWAP = { chainId: 421614, tx: TX_SWAP, leg: 'swap' };
 const inTree = (name) => `examples/corridor-fx/${name}`;
@@ -80,7 +81,8 @@ process.exit(2);
 
 /** A module loaded with `node --import` before the launcher: once the FAIL_MARK file exists (the pass has started), the
  *  fs function named by FAIL_OP throws EACCES, shaped as Node's own error, for a result file (live-result*.json), or for
- *  the corridor folder when FAIL_OP is readdirSync. */
+ *  the corridor folder when FAIL_OP is readdirSync; with FAIL_OP writeFileSync, any write of the kept copy's content
+ *  (writeFileSync or writeSync, whatever the file: the result file or a temporary one) throws. */
 const HOOK = `import fs from 'node:fs';
 import { basename } from 'node:path';
 import { syncBuiltinESMExports } from 'node:module';
@@ -98,7 +100,15 @@ const wrap = (name, when, syscall) => {
   };
 };
 wrap('rmSync', isResult, 'unlink');
-wrap('writeFileSync', isResult, 'open');
+const keptMark = ${JSON.stringify(OLD_MARK)};
+const isKept = (d) => d != null && (typeof d === 'string' ? d : ArrayBuffer.isView(d) ? Buffer.from(d.buffer, d.byteOffset, d.byteLength).toString('utf8') : '').includes(keptMark);
+for (const name of ['writeFileSync', 'writeSync']) {
+  const orig = fs[name];
+  fs[name] = function (target, data, ...rest) {
+    if (op === 'writeFileSync' && armed() && isKept(data)) throw fail('open', typeof target === 'string' ? target : 'a descriptor');
+    return orig.call(this, target, data, ...rest);
+  };
+}
 wrap('statSync', isResult, 'stat');
 wrap('readdirSync', isFolder, 'scandir');
 syncBuiltinESMExports();
