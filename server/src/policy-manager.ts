@@ -6,7 +6,7 @@ import { records } from './transfert.js';
 import { recordsDuJournal } from './journal.js';
 import { chargerSignataire, orgService } from './regles.js';
 import { oracle } from './repo.js';
-import { publicError } from './public-error.js';
+import { publicError, publicLog } from './public-error.js';
 
 export const routeur = Router();
 
@@ -42,7 +42,7 @@ routeur.get('/api/records', async (req, res) => {
   let chaine: Awaited<ReturnType<typeof recordsDuJournal>> = [];
   if (!id) {
     try { chaine = await recordsDuJournal(); } catch (e) {
-      console.error('GET /api/records: the chain journal could not be read:', e instanceof Error ? e.message : String(e));
+      console.error('GET /api/records: the chain journal could not be read:', publicLog(e));
       res.set('x-journal-error', JOURNAL_ERROR);
     }
   }

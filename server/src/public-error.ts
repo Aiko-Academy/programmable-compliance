@@ -50,6 +50,11 @@ function logLine(e: unknown, message: string): string {
   return line.replace(URL_PARTS_RE, '$1$2').replace(/[\r\n\u2028\u2029]+/g, ' ');
 }
 
+/** The service log's one line for `e`: its code (or its cause's) and its message with each URL cut to its origin. */
+export function publicLog(e: unknown): string {
+  return logLine(e, e instanceof Error ? e.message : String(e));
+}
+
 /** Logs one line when `text` differs from `message`, and returns `text`. */
 function report(e: unknown, message: string, text: string): string {
   if (text !== message) console.error(`a route answered with a public error text; ${logLine(e, message)}`);

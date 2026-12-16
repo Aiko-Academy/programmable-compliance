@@ -185,3 +185,31 @@ test('GET /api/records?id=... with a malformed tracker named with a line feed: t
   // what stays (policy-manager.ts:38: `if (!id)`): with an id the journal is not read, so no header
   assert.deepEqual({ answered: o.answered, status: o.status, journalError: o.journalError, unhandledRejections: o.rejected }, { answered: true, status: 200, journalError: null, unhandledRejections: 0 });
 });
+
+test('GET /api/records, the journal failing with a URL whose path and query carry run-time canaries: the service log keeps the origin or the error words and code, never the canary nor the URL path, and the header stays the fixed text', async () => {
+  const canary = randomBytes(12).toString('hex');
+  const queryCanary = randomBytes(12).toString('hex');
+  headError = `stub refusal https://rpc.example.invalid/v2/${canary}?token=${queryCanary} extra words`;
+  let o: Awaited<ReturnType<typeof call>>;
+  try { o = await call('/api/records'); } finally { headError = null; }
+  const logged = o.logs.join('\n');
+  assert.deepEqual(
+    {
+      answered: o.answered, status: o.status, bodyIsTheRecords: isArrayBody(o.text),
+      journalError: o.journalError, unhandledRejections: o.rejected,
+      canaryInTheLog: logged.includes(canary),
+      urlPathInTheLog: logged.includes('/v2/'),
+      queryCanaryInTheLog: logged.includes(queryCanary),
+      originOrWordsAndCodeInTheLog: logged.includes('rpc.example.invalid') || (logged.includes('stub refusal') && logged.includes('32000')),
+    },
+    {
+      // contract: "the log line carries the origin (rpc.example.invalid) or at least the error's domain words and code,
+      // and NEVER the canary or the URL path segment"; the header stays FIXED_TEXT and the status 200 (existing property,
+      // policy-manager.ts:39, 45-47, pinned by the cases above)
+      answered: true, status: 200, bodyIsTheRecords: true,
+      journalError: FIXED_TEXT, unhandledRejections: 0,
+      canaryInTheLog: false, urlPathInTheLog: false, queryCanaryInTheLog: false,
+      originOrWordsAndCodeInTheLog: true,
+    },
+  );
+});
