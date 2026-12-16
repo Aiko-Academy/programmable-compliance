@@ -155,14 +155,16 @@ function assertDryPass(tree, out, label) {
     { mode: 'compliant', executed: false, stage: 'dry', exit: 0 }, `${label}: the dry report; ${ended(out)}`);
   assert.equal(kind(tree.lock), 'nothing', `${label}: the lock is released at the end`);
 }
-/** The launcher refused on the vLEI roots: exit 69 with its existing text, where the side read from the entry under
- *  test (`state`: the keystore's root, `verifier`: the pinned root) reads none, no witness started, the lock released. */
+/** The launcher refused on the vLEI roots: exit 69 with its fixed text (no root named), where the stderr line of the
+ *  two roots shows the side read from the entry under test (`state`: the keystore's root, `verifier`: the pinned root)
+ *  as none, no witness started, the lock released. */
 function assertRootRefused(tree, out, side, label) {
   assert.equal(out.signal, null, `${label}: ${ended(out)}`);
   assert.equal(out.status, 69, `${label}: exit 69, no root read from a FIFO; ${ended(out)}`);
-  assert.match(out.report?.refused || '', /^vLEI keystore on root /, `${label}: the existing root refusal; ${ended(out)}`);
-  assert.match(out.report.refused, side === 'state' ? /^vLEI keystore on root none, / : /, the verifier pins none: /,
-    `${label}: no root taken from the ${side} entry: ${brief(out.report.refused)}`);
+  assert.equal(out.report?.refused, 'the vLEI keystore is not on the root the verifier pins: see vlei/README.md',
+    `${label}: the fixed root refusal; ${ended(out)}`);
+  assert.match(out.stderr, side === 'state' ? /vLEI keystore root none, / : /, the verifier pins none\b/,
+    `${label}: no root taken from the ${side} entry: ${brief(out.stderr)}`);
   assert.deepEqual(out.calls.filter((c) => c.who !== 'runner').map((c) => c.who), [], `${label}: no witness, no guard, no reset`);
   assert.equal(kind(tree.lock), 'nothing', `${label}: the lock is released`);
 }

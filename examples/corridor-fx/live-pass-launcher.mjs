@@ -50,6 +50,10 @@ const argv = process.argv.slice(2);
 const flag = (n) => argv.includes(n);
 const opt = (n) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : undefined; };
 const say = (m) => console.log(`pc-live-pass: ${m}`);
+// The service shows a refusal's text on the public run page (server/src/lz-pass.ts), so a refusal names no host path,
+// no vLEI AID and no tool output: its detail goes to stderr for the operator, one line each, line breaks flattened. Each
+// line starts with fixed words, never as a line the service puts on the page (`live-pass : `, `Fatal: `, `Error: `).
+const detail = (...lines) => { for (const l of lines) console.error(String(l).replace(/[\r\n]+/g, ' ')); };
 let lockHeld = false;
 // The descriptor of a stale lock's read, held open until the launcher has created its lock or refused: while it is
 // open, the inode read cannot be freed and its number given to a fresh lock (ext4 reuses a freed number at once).
@@ -77,7 +81,10 @@ const isResultFile = (f) => { try { return lstatSync(join(CFX, f)).isFile(); } c
 const resultNames = () => readdirSync(CFX).filter((f) => /^live-result.*\.json$/.test(f));
 const results = () => resultNames().filter(isResultFile);
 
-if (!existsSync(RUNNER)) finish({ refused: `runner missing: ${RUNNER}` }, 69);
+if (!existsSync(RUNNER)) {
+  detail(`runner missing: ${RUNNER}`);
+  finish({ refused: 'the corridor runner is missing' }, 69);
+}
 
 if (flag('--list')) {
   const r = spawnSync('node', [RUNNER], { cwd: TK, encoding: 'utf8' });
@@ -92,7 +99,10 @@ if (!mode || mode.startsWith('--')) finish({ refused: 'usage: live-pass-launcher
 // read from the runner this launcher calls, never a second copy here. A runner that prints no usage line lists nothing.
 const listRun = spawnSync('node', [RUNNER], { cwd: TK, encoding: 'utf8' });
 const usageLine = `${listRun.stdout || ''}\n${listRun.stderr || ''}`.split('\n').find((l) => /^usage : \S/.test(l));
-if (!usageLine) finish({ mode, refused: `the runner printed no usage line, so it lists no mode: ${RUNNER}` }, 69);
+if (!usageLine) {
+  detail(`runner printed no usage line: ${RUNNER}`);
+  finish({ mode, refused: 'the corridor runner printed no usage line, so it lists no mode' }, 69);
+}
 const runnerModes = usageLine.replace(/^usage : /, '').split(' ')[0].split('|');
 // The mode is named once, in the refused text: an unknown one can be long, and on macOS a pipe takes 8 KiB before exit.
 if (!runnerModes.includes(mode)) finish({ refused: `unknown mode: ${mode} (the runner lists ${runnerModes.join('|')})` }, 64);
@@ -284,10 +294,15 @@ const readRegularJson = (f) => { try { const r = readRegular(f); return r?.regul
 const localRoot = readRegularJson(join(VLEI, '.etat', 'registre.json'))?.aids?.racine || null;
 const pinnedRoot = readRegularJson(join(VLEI, 'sorties', 'config-verificateur.json'))?.rootAid || null;
 if (!localRoot || localRoot !== pinnedRoot) {
-  finish({ mode, refused: `vLEI keystore on root ${localRoot || 'none'}, the verifier pins ${pinnedRoot || 'none'}: see vlei/README.md` }, 69);
+  detail(`vLEI keystore root ${localRoot || 'none'}, the verifier pins ${pinnedRoot || 'none'}`);
+  finish({ mode, refused: 'the vLEI keystore is not on the root the verifier pins: see vlei/README.md' }, 69);
 }
 const up = spawnSync(join(VLEI, 'ecosystem.sh'), ['up'], { cwd: VLEI, encoding: 'utf8' });
-if (up.status !== 0) finish({ mode, refused: `vLEI witnesses did not start: ${`${up.stdout}${up.stderr}`.trim().split('\n').slice(-3).join(' | ')}` }, 69);
+if (up.status !== 0) {
+  // the last lines of its output, split where the service's line reader splits (\n, \r\n or \r), each under fixed words
+  detail(...`${up.stdout || ''}${up.stderr || ''}`.trim().split(/\r\n|\r|\n/).slice(-3).map((l) => `vLEI witnesses: ${l}`));
+  finish({ mode, refused: "the vLEI witnesses did not start; the detail is on the launcher's stderr" }, 69);
+}
 say(`vLEI witnesses and schema server up on 127.0.0.1, root ${localRoot}`);
 
 // Two dates outside the pass decide it, and a lapse looks like a refusal of what the demo shows: the SAN01 sanctions
